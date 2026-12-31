@@ -1,0 +1,43 @@
+#import "DAProvider.h"
+
+@implementation DAProvider
+@synthesize providerId=_providerId, name=_name, homeURL=_homeURL, bridgeResource=_bridgeResource,
+            handlerName=_handlerName, state=_state, r=_r, g=_g, b=_b, proxyHint=_proxyHint, note=_note;
+- (void)dealloc {
+    [_providerId release]; [_name release]; [_homeURL release]; [_bridgeResource release];
+    [_handlerName release]; [_note release]; [super dealloc];
+}
+@end
+
+static DAProvider *mk(NSString *pid, NSString *name, NSString *url, NSString *bridge,
+                      NSInteger state, CGFloat r, CGFloat g, CGFloat b, BOOL proxy, NSString *note) {
+    DAProvider *p = [[DAProvider alloc] init];
+    p.providerId = pid; p.name = name; p.homeURL = url; p.bridgeResource = bridge;
+    p.handlerName = [NSString stringWithFormat:@"daBridge_%@", pid];
+    p.state = state; p.r = r; p.g = g; p.b = b; p.proxyHint = proxy; p.note = note;
+    return [p autorelease];
+}
+
+@implementation DAProviderRegistry
++ (NSArray *)allProviders {
+    static NSArray *all = nil;
+    if (!all) {
+        all = [[NSArray alloc] initWithObjects:
+            /* 顺序与宿主 kMxAssistants 一致:Muse/豆包/DeepSeek/Kimi/Gemini/ChatGPT */
+            mk(@"muse", @"Muse" /* build325 providerId小写:旧大写Muse致_isMuse318恒NO+handler daBridge_Muse与桥daBridge_muse对不上,post永不到原生 */, @"https://muse.ai/", @"bridge-claude", 0,
+               0.16, 0.42, 0.95, YES, @"已接入：数据来自 muse.ai 网页版，可能需代理"),
+            mk(@"doubao", @"豆包", @"https://www.doubao.com/chat/", @"bridge-doubao", 0,
+               0.13, 0.62, 0.55, NO, @"已接入：数据来自 doubao.com 网页版，云电脑开启时切网页层接管"),
+            mk(@"deepseek", @"DeepSeek", @"https://chat.deepseek.com/", @"bridge-deepseek", 0,
+               0.30, 0.36, 0.92, NO, @"已接入：数据来自 chat.deepseek.com 网页版"),
+            mk(@"kimi", @"Kimi", @"https://www.kimi.com/", @"bridge-kimi", 0,
+               0.55, 0.35, 0.90, NO, @"已接入：数据来自 kimi.com 网页版，手机号/邮箱登录"),
+            mk(@"gemini", @"Gemini", @"https://gemini.google.com/app", @"bridge-gemini", 0,
+               0.20, 0.45, 0.95, YES, @"已接入：数据来自 gemini.google.com 网页版，可能需代理；Google 登录可能被网页版拦截"),
+            mk(@"chatgpt", @"ChatGPT", @"https://chatgpt.com/", @"bridge-chatgpt", 0,
+               0.05, 0.55, 0.48, YES, @"已接入：数据来自 chatgpt.com 网页版，可能需代理；Google 登录被拦时改邮箱密码"),
+            nil];
+    }
+    return all;
+}
+@end

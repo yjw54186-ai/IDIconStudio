@@ -1,0 +1,4322 @@
+/* Muse web bridge build319: rewritten from scratch, single scrape path.
+   Old selector-stack + dual-path arbitration removed.
+   Page (muse.ai mobile, from device screenshots): avatar/name header,
+   optional connection card, user bubble right (pink), assistant bubble
+   left (grey), "..." action row under bubbles, composer "+ 消息 mic"
+   at bottom, bottom nav. Class names unknown, so scraping is DOM
+   semantic: leaf text units in document order, role by multi-signal
+   vote (structure class / bubble tint / geometry / sent-text anchor),
+   no single signal may veto a whole batch. Background (real-size,
+   moved offscreen) scrapes the same: no visibility/geometry gates. */
+(function () {
+  if (window.__daBridge) return;
+  var HANDLER = 'daBridge_muse';
+  /* build320 子框架同注:聊天若在iframe内主框架刮空,子框架桥负责
+     刮消息;会话/侧栏/登录只认主框架,子框架空表不许覆盖原生。 */
+  var IN_FRAME = false;
+  try { IN_FRAME = window !== window.top; } catch (e) { IN_FRAME = true; }
+  var scrapeSeq320 = 0;
+  var HOME = 'https://muse.ai/';
+
+  var lastHash = '', lastConvHash = '', lastDiagByKind = {};
+  var lastLoginState = '', lastLoginCheckAt = 0;
+  var sentTexts = [];
+  var lastTail = '', lastGrowAt = 0, genSince = 0, wasGen = false;
+  var lastGroups = [];
+  var sideIndex = {};
+  var convIndex333 = {}; /* build333 历史行元素索引(muse-row切换点击) */
+  var convOverride333 = ''; /* 侧聊无路由浮层时点击行id作cid防串主聊天 */
+  var lastSideHash333 = '', lastLeftAt333 = 0;
+  var convTitles333 = [], convTitlesAt333 = 0;
+  var observer = null, timer = null, pollTimer = null;
+  /* build431:刮取确认轮/登录证据过期/失败发送留档(附件+会话) */
+  var lastPostedCount431 = -1, lastPostedCid431 = '', lastPostAt431 = 0;
+  var repostLeft431 = 0, loginEvidenceAt431 = 0, lastNeedPostAt431 = 0;
+  var pendingSend431 = null;
+
+  function post(action, data) {
+    /* build431 发送终态留档:成功清档,失败保留附件/会话供重试校验,
+       不许重试只剩文本把附件丢了 */
+    if (action === 'sendResult' && pendingSend431 && data) {
+      if (data.ok) pendingSend431 = null;
+      else pendingSend431.failedAt = Date.now();
+    }
+    try {
+      window.webkit.messageHandlers[HANDLER].postMessage(
+        { action: action, data: data });
+    } catch (e) {}
+  }
+  function diag(s) {
+    /* 降噪:只状态翻转post。seq是流水号不进dedup(旧版seq每刮
+       +1,exact比对永不命中,每轮刮取都post);按diag类别记上次
+       状态,gate/avatar/conversations交替post也不互相顶掉dedup。 */
+    var key = String(s).replace(/seq=\d+/g, 'seq=');
+    var m = /^(\S+)(?:\s+([^\s=]+))?/.exec(key);
+    var kind = m ? (m[1] + ' ' + (m[2] || '')) : key;
+    if (lastDiagByKind[kind] === key) return;
+    lastDiagByKind[kind] = key;
+    post('diagnostic', s);
+  }
+  function norm(s) {
+    /* 零宽/BOM/软连字符不算内容:只含这类字符的叶子曾造空气泡 */
+    return String(s == null ? '' : s)
+      .replace(/[\u200b\u200c\u200d\ufeff\u00ad]/g, '')
+      .replace(/ /g, ' ').replace(/[ \t]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function flat(s) { return norm(s).replace(/\s+/g, ''); }
+  function hash(s) {
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    return h + ':' + s.length;
+  }
+  function all(sel, root) {
+    try {
+      return Array.prototype.slice.call(
+        (root || document).querySelectorAll(sel));
+    } catch (e) { return []; }
+  }
+  function rect(el) {
+    try {
+      var r = el.getBoundingClientRect();
+      return { left: r.left || 0, top: r.top || 0,
+               width: r.width || 0, height: r.height || 0,
+               right: (r.left || 0) + (r.width || 0),
+               bottom: (r.top || 0) + (r.height || 0) };
+    } catch (e) {
+      return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+    }
+  }
+  function style(el) {
+    try { return daStyle346(el) || {}; }
+    catch (e) { return {}; }
+  }
+  function attr(el, n) {
+    try { return el.getAttribute ? (el.getAttribute(n) || '') : ''; }
+    catch (e) { return ''; }
+  }
+  function label(el) {
+    return norm(attr(el, 'aria-label') || attr(el, 'title') ||
+                attr(el, 'placeholder') || attr(el, 'data-placeholder'));
+  }
+  function directText(el) {
+    var t = '';
+    var kids = el.childNodes || [];
+    for (var i = 0; i < kids.length; i++)
+      if (kids[i].nodeType === 3) t += kids[i].nodeValue || '';
+    return norm(t);
+  }
+  /* 行内文本:directText只收文本节点,<strong>/<em>/<code>等
+     行内元素不在leafUnits选择器里,其文本整段丢失(加粗词/
+     行内代码消失,句子断裂)。按childNodes顺序把文本节点与
+     行内元素文本拼回;span/a/div/p等已匹配元素各自成叶子,
+     不在此重复收。 */
+  var INLINE_TAGS = { STRONG: 1, B: 1, EM: 1, I: 1, CODE: 1,
+    MARK: 1, SMALL: 1, SUB: 1, SUP: 1, S: 1, U: 1, DEL: 1,
+    INS: 1, ABBR: 1, CITE: 1, Q: 1, TIME: 1, KBD: 1, SAMP: 1,
+    VAR: 1, DFN: 1, FONT: 1, A: 1, SPAN: 1 };
+  /* span/a也按行内并入父叶子:旧版父直文先出、链接/span叶子
+     后出,句中链接文本被挪到句尾(「见 说明 文档」)。反应徽标/
+     状态/时间类span不并,仍走各自排除路;含块级后代的不并。 */
+  function mergeableInline(k) {
+    if (!k || k.nodeType !== 1 || !INLINE_TAGS[k.tagName]) return false;
+    /* 多行code是独立代码单元,不并入父叶子防重复+压平缩进 */
+    if (k.tagName === 'CODE' &&
+        (/\n/.test(k.textContent || '') ||
+         /language-|lang-/i.test(String(k.className || ''))))
+      return false;
+    var hint = String(k.className || '') + ' ' +
+               attr(k, 'data-testid') + ' ' + attr(k, 'aria-label');
+    if (/reaction|badge|emoji|avatar|status|timer|timestamp/i
+          .test(hint)) return false;
+    if (attr(k, 'aria-hidden') === 'true') return false;
+    if (k.querySelector &&
+        k.querySelector('div, p, li, td, th, pre, blockquote, ' +
+                        'section, article, button, table, ul, ol'))
+      return false;
+    return true;
+  }
+  function inlineText(el) {
+    var t = '';
+    var kids = el.childNodes || [];
+    for (var i = 0; i < kids.length; i++) {
+      var k = kids[i];
+      if (k.nodeType === 3) t += k.nodeValue || '';
+      else if (k.nodeType === 1 && k.tagName === 'BR') t += '\n';
+      else if (mergeableInline(k)) t += k.textContent || '';
+    }
+    return norm(t);
+  }
+  function fullText(el) { return norm(el ? (el.textContent || '') : ''); }
+  /* build431 Muse代码块(五桥contentOf含pre整段直出的等价路):
+     pre/code整块取全量,逐行div重建换行,三路取最长;头栏
+     (语言+复制/运行)剥掉并留lang/run;围栏长于代码内最长
+     反引号串,代码含```不被网页层截断/占位吞掉后文。 */
+  function fence431(code, lang, run) {
+    var longest = 0, m, re = /`+/g;
+    while ((m = re.exec(String(code || ''))))
+      longest = Math.max(longest, m[0].length);
+    var fence = '';
+    for (var i = 0; i < Math.max(3, longest + 1); i++) fence += '`';
+    var safeLang = String(lang || 'code').toLowerCase()
+      .replace(/[^\w+#.-]/g, '') || 'code';
+    return fence + safeLang + (run ? ' run' : '') + '\n' +
+      String(code || '').replace(/\n+$/, '') + '\n' + fence;
+  }
+  function codeTextOf431(el) {
+    var codeEl = el.tagName === 'CODE' ? el
+      : (el.querySelector ? el.querySelector('code') : null);
+    var cands = [];
+    [codeEl ? codeEl.textContent : '', codeEl ? codeEl.innerText : '',
+     el.textContent || '', el.innerText || ''].forEach(function (v) {
+      if (v) cands.push(String(v));
+    });
+    try {
+      var lineEls = (codeEl || el).querySelectorAll(
+        '[class*="line"], [class*="Line"]');
+      if (lineEls.length > 1) {
+        var joined = [];
+        for (var i = 0; i < lineEls.length; i++)
+          joined.push(lineEls[i].textContent || '');
+        cands.push(joined.join('\n'));
+      }
+    } catch (e) {}
+    cands.sort(function (a, b) { return b.length - a.length; });
+    var code = (cands[0] || '').replace(/\r\n?/g, '\n')
+      .replace(/\n+$/, '');
+    /* 头栏粘进pre首行:「python 复制 运行」整行剥掉 */
+    var lines = code.split('\n');
+    if (lines.length > 1 &&
+        /^[A-Za-z][\w+#.-]{0,19}(\s+(复制|下载|运行|Copy|Download|Run|复制代码|content_copy|play_arrow|file_download))+\s*$/
+          .test(lines[0].trim()))
+      code = lines.slice(1).join('\n');
+    return code;
+  }
+  function codeMetaOf431(el, code) {
+    var lang = '', run = false;
+    var chain = ancestors(el, 4);
+    for (var i = 0; i < chain.length && !lang; i++) {
+      var hint = String(chain[i].className || '');
+      var m = /language-([\w+#-]+)/i.exec(hint) ||
+              /lang-([\w+#-]+)/i.exec(hint);
+      if (m) lang = m[1];
+      if (!lang) lang = attr(chain[i], 'data-language') ||
+                        attr(chain[i], 'data-lang') || '';
+    }
+    /* 头栏在pre的父容器/前兄弟里:语言词+复制/运行 */
+    var scope = el.parentElement;
+    if (scope) {
+      var headText = '';
+      Array.prototype.slice.call(scope.children || []).forEach(
+        function (ch) {
+          if (ch !== el && !(ch.contains && ch.contains(el)) &&
+              flat(ch.textContent || '').length <= 48)
+            headText += ' ' + norm(ch.textContent || '');
+        });
+      if (/(^|\s)(运行|Run)(\s|$)/.test(headText)) run = true;
+      if (!lang) {
+        var lm = /(?:^|\s)(python|javascript|typescript|java|c\+\+|c#|go|rust|swift|kotlin|php|ruby|html|css|json|xml|sql|bash|shell|sh|yaml|yml|toml|markdown|md|objective-c|dart|lua|perl|scala|vue|jsx|tsx)(?=\s|$)/i
+          .exec(headText);
+        if (lm) lang = lm[1];
+      }
+    }
+    if (!lang) {
+      var t = String(code || '').replace(/^\s+/, '');
+      if (/^<!doctype\s+html/i.test(t) || /^<html[\s>]/i.test(t))
+        lang = 'html';
+      else if (/^<svg[\s>]/i.test(t)) lang = 'svg';
+      else if (/^<\?xml/i.test(t)) lang = 'xml';
+    }
+    return { lang: lang ? lang.toLowerCase() : '', run: run };
+  }
+  /* 长代码折叠占位:pre只剩占位/首行且旁有展开钮时点一次展开,
+     展开后mutation重刮拿全量;已展开不点(防点成折叠)。 */
+  function maybeExpandCode431(el, code) {
+    try {
+      if (el.__daExpanded431) return;
+      var t = String(code || '').trim();
+      var placeholder = t.length < 200 &&
+        (/^(代码块|代码|code|show code|查看代码|展开代码)[.…]*$/i.test(t) ||
+         /[…]$/.test(t) || t.split('\n').length <= 2);
+      if (!placeholder) return;
+      var scope = el.parentElement;
+      for (var up = 0; up < 3 && scope; up++) {
+        var btns = all('button, [role="button"], a', scope);
+        for (var i = 0; i < btns.length; i++) {
+          var lb = flat(label(btns[i]) || directText(btns[i]) ||
+                        fullText(btns[i]));
+          if (/^(展开|展开全部|查看全部|显示全部|showmore|expand|viewall)$/i
+                .test(lb)) {
+            el.__daExpanded431 = 1;
+            clickEl(btns[i]);
+            return;
+          }
+        }
+        scope = scope.parentElement;
+      }
+    } catch (e) {}
+  }
+  function ancestors(el, max) {
+    var out = [], n = el;
+    while (n && out.length < (max || 8)) { out.push(n); n = n.parentElement; }
+    return out;
+  }
+  function clickEl(el) {
+    if (!el) return false;
+    try {
+      ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
+        .forEach(function (t) {
+          try {
+            el.dispatchEvent(new MouseEvent(t,
+              { bubbles: true, cancelable: true, view: window }));
+          } catch (e) {}
+        });
+      return true;
+    } catch (e) {
+      try { el.click(); return true; } catch (e2) { return false; }
+    }
+  }
+  /* build332 findByText 精确优先:trim 全等 > startsWith 边界 > 子串
+     (同六桥口径;旧版只有全等,带后缀文案的按钮找不到)。每档内按
+     words 顺序、再按 DOM 顺序;flat 已去空白,全等即 trim 全等。 */
+  function findByText(words, root) {
+    if (!words || !words.length) return null;
+    var els = all('button, [role="button"], a, div, span', root);
+    var cand = [];
+    for (var i = 0; i < els.length; i++) {
+      var tg = (els[i].tagName || '').toUpperCase();
+      cand.push({ el: els[i],
+                  /* div/span 只认全等:其 fullText 是整块容器文本,
+                     前缀/子串档会命中最外层容器误点 */
+                  btn: tg === 'BUTTON' || tg === 'A' ||
+                       els[i].getAttribute('role') === 'button',
+                  t: flat(directText(els[i]) || fullText(els[i])) });
+    }
+    function boundary(f, w) {
+      if (f.indexOf(w) !== 0 || f.length <= w.length) return false;
+      var c = f.charAt(w.length);
+      return !/[0-9A-Za-z_\u4e00-\u9fff]/.test(c);
+    }
+    /* 同档内真按钮/链接优先于div/span叶子:消息正文里恰好有
+       「新对话/搜索/登录」整行时,旧版按DOM序先点中正文叶子,
+       真入口在抽屉里反而点不到 */
+    for (var tier = 0; tier < 3; tier++)
+      for (var j = 0; j < words.length; j++) {
+        var w = flat(words[j] == null ? '' : String(words[j]));
+        if (!w) continue;
+        for (var pass = 0; pass < 2; pass++)
+          for (var k = 0; k < cand.length; k++) {
+            if (tier > 0 && !cand[k].btn) continue;
+            if (pass === 0 && !cand[k].btn) continue;
+            var f = cand[k].t;
+            if (!f) continue;
+            if (tier === 0 ? f === w
+                : tier === 1 ? boundary(f, w)
+                : f.indexOf(w) >= 0) return cand[k].el;
+          }
+      }
+    return null;
+  }
+  function buttons() { return all('button, [role="button"]'); }
+
+  function composer() {
+    var cands = all('textarea, [contenteditable="true"], [role="textbox"]');
+    var best = null, bestScore = -1;
+    cands.forEach(function (el) {
+      if (el.tagName === 'INPUT') return;
+      if (el.disabled || el.readOnly ||
+          attr(el, 'aria-disabled') === 'true') return;
+      var lb = label(el);
+      var r = rect(el);
+      var score = 0;
+      if (/消息|message/i.test(lb)) score += 10;
+      /* 搜索框不是composer:主输入框缺席时宁可报no-composer,
+         不许把发送文填进搜索框 */
+      if (/搜索|search/i.test(lb)) score -= 20;
+      if (el.isContentEditable) score += 3;
+      if (r.width > 120) score += 2;
+      if (r.top > (window.innerHeight || 800) * 0.4) score += 2;
+      if (score > bestScore) { bestScore = score; best = el; }
+    });
+    return best;
+  }
+  function composerText(c) {
+    if (!c) return '';
+    return norm(c.value != null && c.tagName === 'TEXTAREA'
+      ? c.value : (c.textContent || ''));
+  }
+  function fillComposer(c, text) {
+    var beforeFill = flat(composerText(c));
+    var targetFill = flat(text);
+    /* 填字确认口径:框里原有草稿时必须全等才算填好——旧版只查
+       contains,selectAll失效时insertText把发送文拼在旧草稿后
+       也判ok,实际发出的是草稿+发送文。原框为空时允许contains
+       (附件chip等非正文文本可能同框)。 */
+    function fillOk() {
+      var now = flat(composerText(c));
+      return now === targetFill ||
+        (!beforeFill && now.indexOf(targetFill) >= 0);
+    }
+    try { c.focus(); } catch (e) {}
+    var ok = false;
+    /* 焦点没落进输入框时selectAll选的是整页,insertText会改
+       页面选区;此时跳过exec路走setter兜底 */
+    var focused = false;
+    try {
+      focused = document.activeElement === c ||
+        (c.contains && c.contains(document.activeElement));
+    } catch (e) {}
+    if (focused) {
+      try {
+        document.execCommand('selectAll', false, null);
+        ok = document.execCommand('insertText', false, text);
+      } catch (e) { ok = false; }
+    }
+    if (!ok || !fillOk()) {
+      try {
+        if (c.tagName === 'TEXTAREA' || c.tagName === 'INPUT') {
+          var proto = c.tagName === 'TEXTAREA'
+            ? window.HTMLTextAreaElement.prototype
+            : window.HTMLInputElement.prototype;
+          var setter = Object.getOwnPropertyDescriptor(proto, 'value');
+          if (setter && setter.set) setter.set.call(c, text);
+          else c.value = text;
+        } else {
+          c.textContent = text;
+        }
+      } catch (e) {}
+      try {
+        c.dispatchEvent(new InputEvent('input',
+          { bubbles: true, inputType: 'insertText', data: text }));
+      } catch (e) {
+        try { c.dispatchEvent(new Event('input', { bubbles: true })); }
+        catch (e2) {}
+      }
+      try { c.dispatchEvent(new Event('change', { bubbles: true })); }
+      catch (e) {}
+    }
+    return fillOk();
+  }
+  function btnDisabled(el) {
+    return !!(el.disabled || attr(el, 'aria-disabled') === 'true');
+  }
+  function sendButton(c) {
+    var btns = buttons();
+    var i, lb;
+    for (i = 0; i < btns.length; i++) {
+      /* aria-label缺席时按钮文本也是标签(纯文本发送钮) */
+      lb = label(btns[i]) || norm(directText(btns[i]));
+      if (/^(发送|发送消息|send( message)?)$/i.test(lb) && !btnDisabled(btns[i]))
+        return btns[i];
+    }
+    if (!c) return null;
+    var cr = rect(c), best = null, bestD = 1e9;
+    for (i = 0; i < btns.length; i++) {
+      lb = label(btns[i]) || norm(directText(btns[i]));
+      if (/语音|麦克风|mic|voice|添加|附件|attach|表情|emoji|停止|stop/i
+            .test(lb)) continue;
+      if (btnDisabled(btns[i])) continue;
+      var r = rect(btns[i]);
+      if (!r.width || r.width > 72 || r.height > 72) continue;
+      var dy = Math.abs((r.top + r.height / 2) - (cr.top + cr.height / 2));
+      if (dy > 60) continue;
+      var d = dy + Math.max(0, cr.right - r.left);
+      if (r.left >= cr.left && d < bestD) { bestD = d; best = btns[i]; }
+    }
+    return best;
+  }
+  function enterKey(c) {
+    ['keydown', 'keypress', 'keyup'].forEach(function (t) {
+      try {
+        var ev = new KeyboardEvent(t, { key: 'Enter', code: 'Enter',
+          bubbles: true, cancelable: true });
+        try {
+          Object.defineProperty(ev, 'keyCode', { get: function () { return 13; } });
+          Object.defineProperty(ev, 'which', { get: function () { return 13; } });
+        } catch (e) {}
+        c.dispatchEvent(ev);
+      } catch (e) {}
+    });
+  }
+  function stopButton() {
+    /* 生成判定双信号之一,必须严:旧版任意钮标签含停止/stop
+       (停止分享/停止播放/菜单残留钮/disabled钮)都判生成中,
+       且gen在stop存在时不超时,一次误报永久卡生成态。
+       只认停止生成类整词标签,disabled/aria-disabled不算,
+       display:none的残留钮不算(后台离屏是移位不是display)。 */
+    var btns = buttons();
+    for (var i = 0; i < btns.length; i++) {
+      if (btnDisabled(btns[i])) continue;
+      var lb = label(btns[i]) || norm(directText(btns[i]));
+      if (!/^(停止|停止生成|停止回复|停止输出|停止生成回复|stop|stop generating|stop generation|stop response|stop generating response)$/i
+            .test(lb)) continue;
+      var cs = style(btns[i]);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      return btns[i];
+    }
+    return null;
+  }
+  function thinkingClassEl() {
+    var els = all('[class*="thinking"], [class*="reasoning"], ' +
+                  '[class*="warm-up"], [class*="warmup"], ' +
+                  '[class*="warming"], [class*="preheat"], ' +
+                  '[data-testid*="thinking"], [data-testid*="warm"]');
+    for (var j = 0; j < els.length; j++) {
+      /* 已完成/折叠残留的思考容器不是生成信号:类名带done/
+         complete或display:none的跳过,防gen永久卡住 */
+      var hint = String(els[j].className || '') + ' ' +
+                 attr(els[j], 'data-testid');
+      if (/done|complete|finished/i.test(hint)) continue;
+      var cs = style(els[j]);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      return els[j];
+    }
+    return null;
+  }
+  function thinkingEl() {
+    /* 预热也认thinking/generating:预热期generatingState靠这里
+       判gen,旧版只认思考词,预热时原生显空闲且状态词成气泡 */
+    var byClass = thinkingClassEl();
+    if (byClass) return byClass;
+    var leaves = leafUnits();
+    for (var i = 0; i < leaves.length; i++)
+      if (/^(正在思考|思考中|thinking|正在预热|预热中|准备中|唤醒中|启动中|warming)/i
+            .test(leaves[i].text))
+        return leaves[i].el;
+    return null;
+  }
+
+  var sending = false;
+  /* build431 附件chip确认:注入file input不等于网页收下附件。
+     发送前在composer容器内找文件名/chip/缩略图/移除钮新增,
+     且无上传进度;确认不到不发(不许只发文本假报成功)。 */
+  function composerScope431() {
+    var c = composer();
+    if (!c) return null;
+    var n = c, prev431 = c;
+    for (var up = 0; up < 6 && n && n !== document.body; up++) {
+      if (up >= 2 && rect(n).height > 460) return prev431;
+      if (n.tagName === 'FORM') return n;
+      if (n.querySelector &&
+          n.querySelector('input[type="file"]')) return n;
+      prev431 = n;
+      n = n.parentElement;
+    }
+    return c.parentElement || c;
+  }
+  function chipSnapshot431() {
+    var scope = composerScope431();
+    if (!scope || !scope.querySelectorAll)
+      return { scope: scope, text: '', chips: 0, imgs: 0, removes: 0 };
+    var chips = all('[class*="attachment"], [class*="file-chip"], ' +
+      '[class*="upload"], [data-testid*="attachment"], ' +
+      '[data-testid*="file"]', scope).filter(function (el) {
+        var cs = style(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden';
+      }).length;
+    var imgs = all('img', scope).filter(function (im) {
+      var src = im.currentSrc || im.src || '';
+      return /^(blob|data):/i.test(src);
+    }).length;
+    var removes = buttons().filter(function (b) {
+      return scope.contains && scope.contains(b) &&
+        /(remove|delete|移除|删除).*(file|attachment|文件|附件|图片)|附件.*(删除|移除)/i
+          .test(label(b));
+    }).length;
+    return { scope: scope, text: flat(scope.textContent || ''),
+             chips: chips, imgs: imgs, removes: removes };
+  }
+  function chipEvidence431(files, before) {
+    var now = chipSnapshot431();
+    var nameHits = 0;
+    (files || []).forEach(function (f) {
+      var name = flat(String(f.name || '').replace(/\.[^.]+$/, ''));
+      if (name && now.text.indexOf(name) >= 0 &&
+          before.text.indexOf(name) < 0) nameHits++;
+      else if (name && now.text.indexOf(name) >= 0 &&
+               now.chips > before.chips) nameHits++;
+    });
+    var generic = Math.max(now.chips - before.chips,
+      now.imgs - before.imgs, now.removes - before.removes);
+    var scope = now.scope;
+    var uploading = false;
+    if (scope && scope.querySelector) {
+      uploading = !!scope.querySelector(
+        '[role="progressbar"], [aria-busy="true"], ' +
+        '[class*="uploading"], [class*="progress"], [class*="spinner"]') ||
+        /上传中|uploading/i.test(scope.textContent || '');
+    }
+    return { found: nameHits >= (files || []).length ||
+              (generic >= 1 && nameHits + generic >= (files || []).length) ||
+              generic >= (files || []).length,
+             nameHits: nameHits, generic: generic,
+             uploading: uploading };
+  }
+  function doSend(text, isRetry, sig347, gated347) { /*347*/ try{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}catch(e){} /*349 发送优先关左菜单*/
+    text = String(text || '');
+    /* build431 重试校验轮次:旧失败留档会话与当前会话不同,
+       不许自动重试把旧消息发进当前对话;附件留档由cmd路转
+       sendWithFiles,这里只拦串会话。 */
+    if (isRetry && pendingSend431 &&
+        flat(pendingSend431.text || '') === flat(text) &&
+        pendingSend431.cid && convId333() &&
+        pendingSend431.cid !== convId333()) {
+      pendingSend431 = null;
+      post('sendResult', { ok: false, method: 'retry-stale-conversation',
+        detail: 'build431 失败消息属于原对话，未发进当前对话' });
+      return;
+    }
+    if (!text.trim()) {
+      post('sendResult', { ok: false, method: 'empty', detail: '空文本' });
+      return;
+    }
+    var sendKey347 = '347|' +
+      String(text).replace(/\s+/g, ' ').trim() + '|' + (sig347 || '');
+    if (!gated347 && !daSendOnce347(sendKey347)) { /*347 同文本+附件签名短窗只发一次*/
+      diag('build347 send-dup-skip');
+      post('sendResult', { ok: true, method: 'already-sent',
+        detail: 'build347 同文本/附件短窗内已发送，未二次转发' });
+      return;
+    }
+    /* 明确未发出的失败必须释放幂等键:旧版busy/no-composer/
+       fill失败后3s内重试被dedup假报already-sent ok,消息丢失。
+       unverified不释放(可能真已发出,防重复)。gated路键由
+       sendWithFiles登记,同一键释放同样生效。 */
+    if (sending && !isRetry) { /* build339 busy真拦不并发verify互串 */
+      daSendRelease347(sendKey347);
+      post('sendResult', { ok: false, method: 'busy', detail: '上一条发送未结束' }); return; }
+    sending = true;
+    if (!gated347 && !(isRetry && pendingSend431 &&
+        flat(pendingSend431.text || '') === flat(text)))
+      pendingSend431 = { text: text, files: null,
+        cid: convId333(), at: Date.now() };
+    if (sentTexts.indexOf(flat(text)) < 0) sentTexts.push(flat(text));
+    if (sentTexts.length > 40) sentTexts.shift();
+    var before = scrapeCore().list;
+    var beforeUsers = before.filter(function (m) {
+      return m.role === 'user' && flat(m.content) === flat(text);
+    }).length;
+    /* 重试防重复:留档时用户条数已增=其实已发出,不重发 */
+    if (isRetry && pendingSend431 &&
+        flat(pendingSend431.text || '') === flat(text) &&
+        pendingSend431.beforeUsers != null &&
+        beforeUsers > pendingSend431.beforeUsers) {
+      sending = false;
+      post('sendResult', { ok: true, method: 'already-sent',
+        detail: 'build431 网页上已有该条，未重复发送' });
+      scrapeMessages(true);
+      return;
+    }
+    if (pendingSend431 &&
+        flat(pendingSend431.text || '') === flat(text) &&
+        pendingSend431.beforeUsers == null)
+      pendingSend431.beforeUsers = beforeUsers;
+    var c = composer();
+    if (!c) {
+      sending = false;
+      daSendRelease347(sendKey347);
+      post('sendResult', { ok: false, method: 'no-composer',
+        detail: 'build319 没找到输入框（页面未加载/未登录）' });
+      diag('build319 send断点 no-composer path=' + location.pathname);
+      return;
+    }
+    var filled = fillComposer(c, text);
+    post('sendLog', { step: 'fill', detail: filled ? 'ok' : 'verify-miss' });
+    if (!filled) { sending = false; /* build339 填字未证不点发送防发旧草稿 */
+      daSendRelease347(sendKey347);
+      post('sendResult', { ok: false, method: 'fill', detail: '填字未确认，未发送' }); return; }
+    var attempts = [
+      { name: 'send-button', run: function () {
+          var b = sendButton(c); return b ? clickEl(b) : false; } },
+      { name: 'enter-key', run: function () {
+          var cc = composer() || c;
+          if (flat(composerText(cc)).indexOf(flat(text)) < 0)
+            return false;
+          enterKey(cc); return true; } },
+      { name: 'refill-button', run: function () {
+          /* 框里已无此文=可能已发出(只是证据没刮到),不重填
+             防同一条发两遍;框里还有才重填逼编辑器提交 */
+          var cc = composer() || c;
+          if (flat(composerText(cc)).indexOf(flat(text)) < 0)
+            return false;
+          fillComposer(cc, text);
+          var b = sendButton(cc); return b ? clickEl(b) : false; } }
+    ];
+    var idx = 0;
+    function verify(left) {
+      var list = scrapeCore().list;
+      var users = list.filter(function (m) {
+        return m.role === 'user' && flat(m.content) === flat(text);
+      }).length;
+      /* composer可能已remount:认新框文本,旧节点detach后文本
+         永远含发送文,cleared证据恒假 */
+      var cleared = flat(composerText(composer() || c))
+        .indexOf(flat(text)) < 0;
+      if (users > beforeUsers || (cleared && (stopButton() || thinkingEl()))) {
+        sending = false;
+        post('sendResult', { ok: true, method: attempts[idx].name,
+          detail: 'build319 证据确认 users=' + users });
+        scrapeMessages(true);
+        return;
+      }
+      if (left > 0) { setTimeout(function () { verify(left - 1); }, 300); return; }
+      idx++;
+      if (idx < attempts.length) {
+        post('sendLog', { step: 'retry', detail: attempts[idx].name });
+        try { attempts[idx].run(); } catch (e) {}
+        setTimeout(function () { verify(8); }, 300);
+      } else {
+        sending = false;
+        post('sendResult', { ok: false, method: 'unverified',
+          detail: 'build319 发送未获证据（气泡未现/框未清）' });
+        diag('build319 send断点 unverified filled=' + (filled ? 1 : 0));
+        scrapeMessages(true);
+      }
+    }
+    try { attempts[0].run(); } catch (e) {}
+    setTimeout(function () { verify(8); }, 300);
+  }
+  function sendWithFiles(args) {
+    pendingSend431 = { text: (args && args.text) || '',
+      files: ((args && args.files) || []).slice(),
+      cid: convId333(), at: Date.now() };
+    var sig347 = daAttachSig347(args && args.files); /*347*/
+    var sendKey347 = '347|' +
+      String((args && args.text) || '').replace(/\s+/g, ' ').trim() +
+      '|' + sig347; /*347*/
+    if (!daSendOnce347(sendKey347)) { /*347 附件发送幂等不二次注入*/
+      diag('build347 send-files-dup-skip');
+      post('sendResult', { ok: true, method: 'already-sent',
+        detail: 'build347 同文本/附件短窗内已发送，未二次转发' });
+      return;
+    }
+    var files = (args && args.files) || [];
+    /* file input按accept选:页面可能另有头像/资料上传input,
+       旧版拿DOM第一个,附件可能注入错入口被吞 */
+    var input = null;
+    all('input[type="file"]').forEach(function (inp) {
+      if (input) return;
+      var acc = (attr(inp, 'accept') || '').toLowerCase();
+      if (!acc) { input = inp; return; }
+      var mime = String((files[0] &&
+        (files[0].mime || files[0].type)) || '').toLowerCase();
+      var ext = String((files[0] && files[0].name) || '')
+        .split('.').pop().toLowerCase();
+      if ((mime && (acc.indexOf(mime) >= 0 ||
+            acc.indexOf(mime.split('/')[0] + '/*') >= 0)) ||
+          (ext && acc.indexOf('.' + ext) >= 0)) input = inp;
+    });
+    if (!input) input = document.querySelector('input[type="file"]');
+    if (!files.length) {
+      if (args && args.text) { doSend(args.text, false, sig347, true); return; }
+      daSendRelease347(sendKey347);
+      post('sendResult', { ok: false, method: 'no-files',
+        detail: 'build431 附件数据没传到网页层，没发送' });
+      return;
+    }
+    if (!input) {
+      /* 有附件却无入口:不许退化成只发文本假报成功 */
+      daSendRelease347(sendKey347);
+      post('sendResult', { ok: false, method: 'no-file-input',
+        detail: 'build431 没找到文件输入，附件未发送（文本也未单独发送）' });
+      return;
+    }
+    if (files.some(function (f) { return !(f.b64 || f.data); })) {
+      daSendRelease347(sendKey347);
+      post('sendResult', { ok: false, method: 'file-data-missing',
+        detail: 'build431 附件数据不完整，未发送' });
+      return;
+    }
+    var chipBefore431 = chipSnapshot431();
+    try {
+      var dt = new DataTransfer();
+      files.forEach(function (f) {
+        /* 发送附件字段双读:原生下发b64/mime(五桥口径),旧版只读
+           data/type读到空串,附件注入的是0字节文件 */
+        var bin = atob(f.b64 || f.data || '');
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        dt.items.add(new File([bytes], f.name || 'file',
+          { type: f.mime || f.type || 'application/octet-stream' }));
+      });
+      input.files = dt.files;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (e) {
+      daSendRelease347(sendKey347); /*347 未发出释放*/
+      post('sendResult', { ok: false, method: 'file-inject-fail',
+        detail: 'build319 附件注入失败 ' + (e && e.message || e) });
+      return;
+    }
+    /* build431 等附件chip确认+上传完成再发:chip未现/上传未完
+       超时明示失败,不发文本冒充带附件成功。 */
+    var waitStarted431 = Date.now();
+    (function waitReady() {
+      var ev431 = chipEvidence431(files, chipBefore431);
+      var exactBtn = null;
+      buttons().forEach(function (b) {
+        var lb = label(b) || norm(directText(b));
+        if (/^(发送|发送消息|send( message)?)$/i.test(lb)) exactBtn = b;
+      });
+      var btnWait431 = exactBtn && btnDisabled(exactBtn);
+      if (ev431.found && !ev431.uploading && !btnWait431) {
+        if (args.text) { doSend(args.text, false, sig347, true); return; }
+        var beforeList431 = scrapeCore().list;
+        var beforeUsers431 = beforeList431.filter(function (m) {
+          return m.role === 'user'; }).length;
+        var beforeGen431 = !!(stopButton() || thinkingEl());
+        var b = sendButton(composer());
+        if (!b) {
+          daSendRelease347(sendKey347);
+          post('sendResult', { ok: false, method: 'files-only',
+            detail: 'build431 附件已确认但未找到发送钮，未发送' });
+          return;
+        }
+        clickEl(b);
+        var left431 = 16;
+        (function verifyFiles431() {
+          var list431 = scrapeCore().list;
+          var users431 = list431.filter(function (m) {
+            return m.role === 'user'; }).length;
+          var chipGone431 = !chipEvidence431(files, chipBefore431).found;
+          if (users431 > beforeUsers431 ||
+              (!beforeGen431 && (stopButton() || thinkingEl())) ||
+              (chipGone431 && users431 >= beforeUsers431 &&
+               list431.some(function (m) {
+                 return m.role === 'user' && m.attachments &&
+                        m.attachments.length; }))) {
+            post('sendResult', { ok: true, method: 'files-only',
+              detail: 'build431 附件已确认发送' });
+            scrapeMessages(true);
+            return;
+          }
+          if (--left431 <= 0) {
+            post('sendResult', { ok: false, method: 'files-only-unverified',
+              detail: 'build431 附件已点发送但未获证据，请展开网页版确认' });
+            scrapeMessages(true);
+            return;
+          }
+          setTimeout(verifyFiles431, 350);
+        })();
+        return;
+      }
+      if (Date.now() - waitStarted431 > 15000) {
+        daSendRelease347(sendKey347);
+        post('sendResult', { ok: false, method: 'attachment-unconfirmed',
+          detail: ev431.found
+            ? 'build431 附件上传未完成，未发送'
+            : 'build431 网页未确认收到附件，未发送（文本未单独发送）' });
+        return;
+      }
+      setTimeout(waitReady, 400);
+    })();
+  }
+
+  /* build329 chrome状态词:121159日志/截图实锤「空闲中」「消息\n空闲中」
+     成气泡——连接状态区叶子不在nav/header内,词表又缺状态词,相邻
+     叶子被分组拼成一条。词表补全+整条由chrome词拼合才丢,真消息
+     长文含这些词不误杀。 */
+  var CHROME_EXACT = ['…', '...', '复制', '分享', '朗读', '重新生成',
+    '赞', '踩', '编辑', '已接受', '接受', '拒绝', 'JW', 'Muse',
+    /* 长按菜单词:截图实锤「回复」不在词表被刮成气泡(复制在,
+       回复不在);与五桥 MENU_CHROME_WORDS 同口径,锚点豁免
+       在 isChromeText 开头,用户真发同文不误杀 */
+    '回复', '引用', '转发', '删除', '撤回', '多选', '收藏', '置顶',
+    '举报', '翻译', '点赞', '点踩', '好评', '差评', '更多',
+    'Reply', 'Quote', 'Forward', 'Delete', 'Recall', 'Pin',
+    'Report', 'Translate', 'Read aloud', 'More',
+    '思考已完成', '来源', 'Copy', 'Share', 'Edit', 'Regenerate',
+    '消息', '空闲中', '空闲', '忙碌中', '等待中', '排队中', '已就绪',
+    '聊天', '旁聊', '助手', '旁聊助手', '打开聊天和旁聊', '打开聊天',
+    '聊天和旁聊', '已登录', '已同步', '思考中', '正在思考',
+    '正在预热', '预热中', '准备中', '唤醒中', '启动中', 'Warming up',
+    '正在回复', '努力工作中', '工作中', '回复中', '正在处理',
+    '处理中', '请稍候', '请稍等', '稍等一下',
+    '生成中', '正在生成', '加载中', '正在加载', '连接中', '已连接',
+    '未连接', '离线', '在线', '同步中', '发送中', '已发送',
+    '新对话', '新建对话', '搜索', '设置', '登录', '网页版',
+    '历史对话', '全部对话', '最近对话', '对话列表', '聊天列表',
+    '暂无历史对话', '搜索对话', '侧边对话', '未读聊天',
+    '发送消息', '输入消息', '停止生成', '深度思考', '智能搜索',
+    '联网搜索', 'Idle', 'Online', 'Offline', 'Connected',
+    'Disconnected', 'Loading', 'Generating', 'Thinking', 'Synced',
+    'Logged in', 'Messages', 'New chat'];
+  /* 思考计时整条:「思考了12秒」「已思考1:23」「用时12秒」
+     「Thought for 12s」。纯时长(12秒/1分23秒)不在此判,可能是
+     真回复,只在计时容器上下文里由scrapeCore排除。 */
+  function isTimingText(t) {
+    var f = flat(t).toLowerCase().replace(/[，。…]/g, '');
+    if (!f) return false;
+    var dur = '(\\d+分\\d+秒|\\d+小时\\d+分(\\d+秒)?|' +
+              '\\d+(\\.\\d+)?(秒|分钟|分|小时|s|sec|secs|second|seconds|' +
+              'min|mins|minute|minutes|h|hr|hrs)?|\\d{1,2}:\\d{2}(:\\d{2})?)';
+    if (new RegExp('^(正在思考|思考中|已思考|思考了|思考完成|思考已完成|' +
+          '深度思考|thinking|thought)(用时|耗时|时间|for)?[:：]?' + dur +
+          '[.…]*$').test(f)) return true;
+    if (new RegExp('^(用时|耗时|思考用时|思考耗时|思考时间|elapsed)[:：]?' +
+          dur + '[.…]*$').test(f)) return true;
+    return false;
+  }
+  function isPureDurationText(t) {
+    var f = flat(t).toLowerCase();
+    return /^(\d+(\.\d+)?(秒|分钟|分|小时|s|sec|secs|seconds?|mins?|minutes?|h|hrs?)|\d+分\d+秒|\d{1,2}:\d{2}(:\d{2})?)$/
+      .test(f);
+  }
+  /* 纯表情/表情+计数(反应徽标形态)。返回{count}或null;
+     是否反应由scrapeCore结合结构证据判,真表情回复不误杀。 */
+  function pureEmojiInfo(t) {
+    var f = flat(t).replace(/[\uFE0F\u200d]/g, '');
+    if (!f) return null;
+    var rest = f.replace(
+      /[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF\u2B00-\u2BFF]|[\u203C\u2049\u3030\u303D\u3297\u3299]|[0-9#*]\u20E3/g,
+      '');
+    if (rest === f) return null; /* 一个表情都没有 */
+    if (!rest) return { count: 0 };
+    if (/^\+?\d{1,4}$/.test(rest))
+      return { count: parseInt(rest.replace('+', ''), 10) };
+    return null;
+  }
+  /* chrome拼合分词:整条能被chrome词完全切分才丢,如
+     「聊天打开聊天和旁聊助手空闲中」=聊天+打开聊天和旁聊+助手+
+     空闲中(相邻叶子被拼成一条时词表全等/分隔拆分都命不中)。
+     真消息只要多一个非chrome字就切不完,不误杀;锚点豁免在前。 */
+  var CHROME_SEG = null;
+  function chromeSegmented(f) {
+    var s = String(f || '').toLowerCase()
+      .replace(/[·•|/／，。…:：;；、\-—_()（）\[\]【】'"“”‘’]/g, '');
+    if (s.length < 4 || s.length > 48) return false;
+    if (!CHROME_SEG) {
+      CHROME_SEG = {};
+      CHROME_EXACT.concat(['打开', '主聊天', '正在', 'chat', 'side',
+        'sidechat', 'assistant', 'open', 'and', 'idle'])
+        .forEach(function (w) {
+          var fw = flat(w).toLowerCase();
+          if (fw.length >= 2) CHROME_SEG[fw] = 1;
+        });
+    }
+    /* DP:dp[i]=前i字可切分的段数(取最大,要求>=2段) */
+    var dp = [0];
+    for (var i = 1; i <= s.length; i++) {
+      dp[i] = -1;
+      for (var j = Math.max(0, i - 12); j < i; j++) {
+        if (dp[j] >= 0 && CHROME_SEG[s.slice(j, i)])
+          dp[i] = Math.max(dp[i], dp[j] + 1);
+      }
+    }
+    return dp[s.length] >= 2;
+  }
+  function isChromeText(t) {
+    var f = flat(t);
+    if (!f) return true;
+    /* sentTexts锚点豁免:用户真发了「预热中」这类状态词原文,
+       锚点命中不许当chrome误杀 */
+    if (sentTexts.indexOf(f) >= 0) return false;
+    if (CHROME_EXACT.indexOf(t.trim()) >= 0) return true;
+    if (isTimingText(t)) return true;
+    /* 纯标点/分隔符叶子不算内容(空气泡来源之一) */
+    if (/^[·•|/\\\-—–_.,，。…:：;；'"“”‘’()（）\[\]【】+＋]+$/.test(f))
+      return true;
+    if (chromeSegmented(f)) return true;
+    /* 整条由chrome词以换行/分隔符拼成才丢(消息\n空闲中/已登录·已同步;
+       拆分符补，。…:「正在预热…」「预热中，请稍候」类拼合) */
+    var parts = String(t).split(/[\n·•|/／，。…]+/)
+      .map(function (x) { return x.trim(); }).filter(Boolean);
+    if (parts.length > 1 && parts.every(function (p) {
+          return CHROME_EXACT.indexOf(p) >= 0; })) return true;
+    if (parts.length === 1 && CHROME_EXACT.indexOf(parts[0]) >= 0)
+      return true;
+    if (/^\d{1,2}:\d{2}$/.test(f)) return true;
+    /* 长按菜单表情反应行/拼合:整条纯表情(>=2)或时间戳+表情+
+       菜单词拼合=chrome;单表情可能是真回复不丢,靠浮层整树排 */
+    var noTimeM = f.replace(/(今天|昨天|星期.|周.)?\d{1,2}:\d{2}(:\d{2})?/g, '');
+    var emojiCntM = (noTimeM.match(
+      /[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF]/g) || []).length;
+    var restM = noTimeM.replace(
+      /[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF\uFE0F+＋]/g, '');
+    if (!restM && emojiCntM >= 2) return true;
+    if (restM && restM !== f && CHROME_EXACT.indexOf(restM) >= 0)
+      return true;
+    if (/^(今天|昨天|星期.|周.)\s*\d{0,2}:?\d{0,2}$/.test(f)) return true;
+    if (/允许我与对方|分享内容的方式|已接受前调整/.test(t)) return true;
+    /* 整条状态词正则(flat已去空格,Warming up=flat后warmingup) */
+    if (/^(正在思考|思考中|thinking|正在预热|预热中|准备中|唤醒中|启动中|warmingup)[.…]*$/i
+          .test(f)) return true;
+    if (/^(助手|muse|jw)?(正在思考|思考中|空闲中|工作中|正在回复|回复中|生成中|加载中|已登录|已同步)[.…]*$/i
+          .test(f)) return true;
+    return false;
+  }
+  function subtreeHasMedia(n) {
+    if (/^(IMG|VIDEO)$/.test(n.tagName || '')) return true;
+    try {
+      return !!(n.querySelector && n.querySelector('img, video'));
+    } catch (e) { return false; }
+  }
+  /* 反应小子树:只有表情/计数、没有图片视频的徽标容器。
+     Muse给消息标表情后,反应标记可能挂在消息行祖先上
+     (has-reaction类),旧版见reaction整树排除,把原消息文本
+     和图片一起吞掉,只剩反应表情成气泡。判据:命中reaction
+     的祖先若还装着正文/媒体,它是消息行不是徽标,不许整树排;
+     徽标叶子本身再由scrapeCore按纯表情+结构证据排除。 */
+  function isSmallReactionSubtree(n) {
+    if (subtreeHasMedia(n)) return false;
+    return flat(n.textContent || '').length <= 16;
+  }
+  function inExcludedTree(el, comp, forMedia) {
+    var chain = ancestors(el, 10);
+    for (var i = 0; i < chain.length; i++) {
+      var n = chain[i], tag = n.tagName || '';
+      /* 媒体排除口径:不排button/aria-live——图/视频常挂在可点
+         按钮或aria-live消息区内,按文本口径排会整张丢 */
+      if (/^(SCRIPT|STYLE|NOSCRIPT|NAV|HEADER|FOOTER|ASIDE|SELECT|TEXTAREA|INPUT)$/
+            .test(tag)) return true;
+      /* build338 历史用户条整条消失:用户气泡本体/祖先是BUTTON
+         (可点开菜单)时旧版整树排除,只剩助手条。按钮装着气泡
+         正文(非操作标签、非chrome、尺寸像气泡)不排除;操作钮
+         (复制/删除/已接受等短标签)照旧排除。媒体路同口径。 */
+      if (!forMedia && tag === 'BUTTON') {
+        var btnT338 = flat(n.textContent || '');
+        var btnR338 = rect(n);
+        var btnBubble338 = btnT338 && !isChromeText(btnT338) &&
+          btnT338.length > 1 &&
+          !/^(复制|删除|编辑|分享|重试|重新生成|已接受|接受|拒绝|发送|停止|更多|菜单|返回|关闭|确认|取消|登录|设置|搜索|新对话|历史对话|网页版|收起|展开)$/
+            .test(btnT338) &&
+          btnR338.width >= 40 && btnR338.height >= 24;
+        if (!btnBubble338) return true;
+      }
+      var cls = String(n.className || '');
+      if (/sidebar|drawer|bottom-nav|tab-?bar|composer|input-?bar/i
+            .test(cls)) return true;
+      /* build333 首页/历史列表/侧栏永不进消息模型:path=/主聊天
+         消息区要刮,但同页历史列表容器/会话行整树排除(只排明确
+         历史容器,不排chat-list/messages消息列表本体防误杀回复) */
+      var hint333 = cls + ' ' + attr(n, 'data-testid');
+      if (/history|conversation-?list|conversations|thread-?list|session-?list|recent-?chat|side-?chats/i
+            .test(hint333)) return true;
+      if (attr(n, 'data-conversation-id') || attr(n, 'data-chat-id') ||
+          attr(n, 'data-thread-id') || attr(n, 'data-session-id'))
+        return true;
+      if (tag === 'A' && isConvHref333(attr(n, 'href'))) return true;
+      /* build333 头像区媒体排除(thread页keep0却list1:顶部头像
+         图/视频被当附件造幻影助手条);只排媒体路,文本口径不变 */
+      if (forMedia && /avatar|profile|top-?bar|app-?header/i
+            .test(hint333)) return true;
+      /* build329 结构优先:状态/连接/在场区整树排除,不靠词表兜底;
+         预热区class warm/preheat同样整树排除(词界匹配,防warm-theme
+         类主题容器误排整页) */
+      var role = attr(n, 'role');
+      if (/^(status|alert|banner|navigation|complementary|toolbar)$/i
+            .test(role)) return true;
+      /* 长按菜单/浮层整树排除(与五桥 inMenuOverlay 同口径):
+         role 语义、aria-modal、class/testid/id 浮层标记、fixed+
+         高z小浮层(子树文本短且不含输入框,整页 shell 不误排);
+         文本/媒体两路同排,菜单表情图不算附件 */
+      if (/^(menu|menuitem|menubar|listbox|dialog|alertdialog|tooltip)$/i
+            .test(role)) return true;
+      if (attr(n, 'aria-modal') === 'true') return true;
+      var hintMenu = cls + ' ' + attr(n, 'data-testid') + ' ' +
+                     attr(n, 'id');
+      /* reaction单独判:小徽标子树整树排;装着正文/图片的消息行
+         (has-reaction等)不排,原消息+附件保留 */
+      if (/reaction|react-badge|emoji-badge/i.test(hintMenu) &&
+          isSmallReactionSubtree(n)) return true;
+      if (/(context-?menu|menu-?item|menubar|popover|dropdown|drop-down|action-?sheet|emoji-?picker|long-?press|press-?menu|tooltip|toast|(^|[\s_-])(menu|overlay|modal|popup)([\s_-]|$))/i
+            .test(hintMenu)) {
+        /* class软标记装着图文消息时不整树吞(反应浮层锚在消息行
+           上同理);role/aria-modal语义硬标记已在上面排掉 */
+        if (!(subtreeHasMedia(n) &&
+              flat(n.textContent || '').length > 40)) return true;
+      }
+      var csMenu = style(n);
+      if (csMenu.position === 'fixed' &&
+          parseInt(csMenu.zIndex, 10) >= 100 &&
+          String(n.textContent || '').length <= 600 &&
+          !(comp && n.contains && n.contains(comp)) &&
+          !(n.querySelector &&
+            n.querySelector('textarea, [contenteditable="true"]')))
+        return true;
+      if (!forMedia && attr(n, 'aria-live')) return true;
+      /* 状态/预热软标记同理:装着图文/长正文的是消息容器不是
+         状态区,不整树吞;真状态区文本短且无媒体 */
+      var softChromeTree =
+        /presence|connection|conn-?status|status-?bar|status-?dot|idle|typing-?indicator/i
+          .test(cls) ||
+        /(^|[\s_-])(warm|preheat)([\s_-]|$)|warm-?up|warming|preheating/i
+          .test(cls);
+      if (softChromeTree && !subtreeHasMedia(n) &&
+          flat(n.textContent || '').length <= 60) return true;
+      if (comp && n === comp) return true;
+    }
+    return false;
+  }
+  function leafUnits() {
+    var comp = composer();
+    var els = all('div, p, span, li, td, th, h1, h2, h3, h4, pre, code, ' +
+                  'blockquote, a, section, article, hr, button');
+    var out = [], order = 0;
+    els.forEach(function (el) {
+      order++;
+      /* 已被父叶子inlineText按序并入的span/a不重复出叶子;
+         父不在叶子选择器内(strong等)或不可并时照常出 */
+      if ((el.tagName === 'SPAN' || el.tagName === 'A') &&
+          mergeableInline(el) && el.parentElement &&
+          /^(DIV|P|SPAN|LI|TD|TH|H1|H2|H3|H4|BLOCKQUOTE|SECTION|ARTICLE|BUTTON|A)$/
+            .test(el.parentElement.tagName || '') &&
+          !(el.parentElement.closest &&
+            el.parentElement.closest('pre')))
+        return;
+      /* 被排除分隔节点(hr/role=separator/divider)透出为separator
+         标记:旧版直接丢,相邻两条同role消息无分隔被拼成巨型条 */
+      if (el.tagName === 'HR' || attr(el, 'role') === 'separator' ||
+          /(^|[\s_-])(divider|separator)([\s_-]|$)/i
+            .test(String(el.className || ''))) {
+        out.push({ el: el, text: '', separator: true,
+                   order: order, rect: rect(el) });
+        return;
+      }
+      /* build351 代码完整刮取:pre整块一单元,子行叶子不再逐行成段。
+         build431:无pre包裹的多行code同路;行内code仍并入父叶子。
+         代码文本不走norm(压平缩进毁Python/YAML),原样保留。 */
+      if (el.tagName !== 'PRE' && el.closest && el.closest('pre')) return;
+      var isCodeUnit431 = el.tagName === 'PRE' ||
+        (el.tagName === 'CODE' &&
+         (/\n/.test(el.textContent || '') ||
+          /language-|lang-/i.test(String(el.className || '')) ||
+          attr(el, 'data-language')));
+      if (el.tagName === 'CODE' && !isCodeUnit431) return;
+      if (isCodeUnit431 && el.tagName === 'CODE' && el.closest &&
+          el.closest('pre')) return;
+      var t = isCodeUnit431 ? codeTextOf431(el) : inlineText(el);
+      if (!t || !t.trim()) return;
+      var codeMeta431 = isCodeUnit431 ? codeMetaOf431(el, t) : null;
+      if (isCodeUnit431) maybeExpandCode431(el, t);
+      /* build338 按钮气泡放行后防双份:按钮直文与子叶子同文时
+         只留子叶子(位置/底色信号更准),按钮本体不重复出条 */
+      if (el.tagName === 'BUTTON' && el.querySelector &&
+          el.querySelector('div, p')) {
+        /* span/a已并入按钮inlineText且自身不出叶子,只认
+           div/p子叶子同文才算重复(否则按钮与span双双被吞) */
+        var dup338 = false;
+        all('div, p', el).forEach(function (k338) {
+          if (flat(inlineText(k338)) === flat(t)) dup338 = true;
+        });
+        if (dup338) return;
+      }
+      /* 父节点直文照常出叶子,不因孩子有文本就丢:反应徽标span
+         挂进气泡div时,旧版气泡直文被孩子顶掉,只剩😂成气泡、
+         原消息消失。直文与孩子文本是不同文本节点,不重复。 */
+      if (inExcludedTree(el, comp)) {
+        /* 被排除叶子(操作行按钮/状态区/时间戳等chrome)同样置
+           separator,让scrapeCore置breakNext;非chrome的排除叶子
+           (侧栏/导航文案)不算消息分隔,免得误拆 */
+        if (!isCodeUnit431 && isChromeText(t))
+          out.push({ el: el, text: t, separator: true,
+                     order: order, rect: rect(el) });
+        return;
+      }
+      out.push({ el: el, text: t, order: order, rect: rect(el),
+                 pre: !!isCodeUnit431,
+                 lang: codeMeta431 ? codeMeta431.lang : '',
+                 run: codeMeta431 ? codeMeta431.run : false });
+    });
+    return out;
+  }
+  /* bubbleKey:消息容器身份。向上找气泡/消息行容器(角色标记/
+     message·bubble·turn类/粉灰气泡底色),身份变=新组;长回复
+     多段同容器不拆碎。找不到容器返回null,回落旧role/gap/
+     breakNext逻辑,不凭空拆。列表级容器(messages/chat-list等)
+     是整页身份,爬到即停,不拿它当气泡。 */
+  function bubbleKey(el) {
+    var chain = ancestors(el, 8);
+    var best = null, bestScore = 0;
+    for (var i = 0; i < chain.length; i++) {
+      var n = chain[i];
+      if (n === document.body || n.tagName === 'MAIN') break;
+      var cls = String(n.className || '');
+      var hint = cls + ' ' + attr(n, 'data-role') + ' ' +
+                 attr(n, 'data-testid') + ' ' +
+                 attr(n, 'data-message-author-role');
+      if (/messages|message-list|msg-list|chat-list|conversation|thread-list|scroll/i
+            .test(cls)) break;
+      var score = 0;
+      if (attr(n, 'data-role') || attr(n, 'data-message-author-role'))
+        score += 3;
+      if ((/message|bubble/i.test(hint) ||
+           /(^|[\s_-])(turn|msg)([\s_-]|$)/i.test(hint)) &&
+          !/paragraph|content|markdown|prose/i.test(cls)) score += 2;
+      var bg = parseRgb(style(n).backgroundColor);
+      var r = rect(n), W = window.innerWidth || 430;
+      /* 底色只认窄于整页的气泡:整页浅灰底容器同色,拿它当key
+         全页一个身份,分隔全被同容器豁免拼回巨型条 */
+      if (bg && bg.a > 0.05 && r.width > 0 && r.width < W * 0.96 &&
+          ((bg.r > 180 && bg.r - bg.g > 15 && bg.r - bg.b > 10) ||
+           (Math.abs(bg.r - bg.g) < 12 && Math.abs(bg.g - bg.b) < 12 &&
+            bg.r > 200 && bg.r < 252))) score += 2;
+      /* 同分取最内层:气泡本体身份,长回复各段同气泡不拆;
+         行容器同分不覆盖,免得爬到列表级 */
+      if (score > bestScore) { best = n; bestScore = score; }
+    }
+    return best;
+  }
+  function parseRgb(s) {
+    var m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(s || '');
+    if (!m) return null;
+    return { r: +m[1], g: +m[2], b: +m[3],
+             a: m[4] == null ? 1 : parseFloat(m[4]) };
+  }
+  function roleVote(unit, prevRole) {
+    /* build338 历史只剩助手条根因:旧版底色逐祖先累加(用户粉
+       +3,外层整页灰+2)且几何认叶子框——用户叶子常是整行宽
+       flex行(cx居中/left贴左)再给助手+2,粉气泡被灰+宽反超
+       判成助手并入助手组,历史用户条整批消失(实发有sentTexts
+       锚点+5才正常,重启/下拉历史无锚点全丢)。修:底色只认
+       最近一层有色祖先;几何认气泡容器框(bubbleKey)不认叶子
+       整行框;补右对齐/align-self/justify-content信号;祖先
+       放宽10层+aria/data-author等角色标记。 */
+    var score = { user: 0, assistant: 0 }, why = [];
+    var chain = ancestors(unit.el, 10);
+    var bgDone338 = false, clsDone339 = false, alignDone339 = false;
+    chain.forEach(function (n) {
+      var hint = String(n.className || '') + ' ' +
+                 attr(n, 'data-role') + ' ' + attr(n, 'data-testid') +
+                 ' ' + attr(n, 'data-message-author-role') + ' ' +
+                 attr(n, 'data-author') + ' ' + attr(n, 'data-sender') +
+                 ' ' + attr(n, 'aria-label');
+      if (!clsDone339 && /user-message|message-user|outgoing|from-me|self-message|my-message|(^|[\s_-])(user|human|mine|sent)([\s_-]|$)/i
+            .test(hint)) { score.user += 4; why.push('clsU'); clsDone339 = true; }
+      else if (!clsDone339 && /assistant-message|message-assistant|incoming|bot-message|from-ai|from-assistant|(^|[\s_-])(assistant|bot|ai)([\s_-]|$)/i
+            .test(hint)) { score.assistant += 4; why.push('clsA'); clsDone339 = true; }
+      if (!bgDone338) {
+        var bg = parseRgb(style(n).backgroundColor);
+        if (bg && bg.a > 0.05) {
+          if (bg.r > 180 && bg.r - bg.g > 15 && bg.r - bg.b > 10) {
+            score.user += 4; why.push('pink'); bgDone338 = true;
+          } else if (Math.abs(bg.r - bg.g) < 12 &&
+                     Math.abs(bg.g - bg.b) < 12 &&
+                     bg.r > 200 && bg.r < 252) {
+            /* 最近灰只在窄于整页时算助手气泡底;整页浅灰底
+               不算,不给助手白送分反超用户粉 */
+            var nr338 = rect(n), W338 = window.innerWidth || 430;
+            if (nr338.width > 0 && nr338.width < W338 * 0.96) {
+              score.assistant += 3; why.push('grey'); bgDone338 = true;
+            }
+          }
+        }
+      }
+      var cs338 = style(n);
+      if (!alignDone339 && (cs338.textAlign === 'right' || cs338.alignSelf === 'flex-end' ||
+          cs338.justifyContent === 'flex-end' ||
+          cs338.marginLeft === 'auto')) {
+        score.user += 2; why.push('alignR'); alignDone339 = true;
+      }
+    });
+    var W = window.innerWidth || 430;
+    var key338 = bubbleKey(unit.el);
+    var r = key338 ? rect(key338) : unit.rect;
+    if (r.width > 0 && r.width < W * 0.98) {
+      var cx = r.left + r.width / 2;
+      if (cx > W * 0.58 && r.left > W * 0.3) {
+        score.user += 3; why.push('right');
+      } else if (cx < W * 0.45) {
+        score.assistant += 3; why.push('left');
+      } else if (r.width > W * 0.75 && r.left < W * 0.12) {
+        score.assistant += 2; why.push('wide');
+      }
+    } else if (unit.rect.width > 0 && unit.rect.width < W * 0.7) {
+      var ucx338 = unit.rect.left + unit.rect.width / 2;
+      if (ucx338 > W * 0.58 && unit.rect.left > W * 0.3) {
+        score.user += 3; why.push('rightLeaf');
+      } else if (ucx338 < W * 0.45) {
+        score.assistant += 3; why.push('leftLeaf');
+      }
+    }
+    if (sentTexts.indexOf(flat(unit.text)) >= 0) {
+      score.user += 5; why.push('anchor');
+    }
+    if (score.user === score.assistant) {
+      /* build339 平局不继承prevRole:短caption被并入助手根因 */
+      return { role: 'assistant', why: 'tie-independent' };
+    }
+    return { role: score.user > score.assistant ? 'user' : 'assistant',
+             why: why.join('+') || 'vote' };
+  }
+  /* 媒体移植五桥attachmentsOf口径:source子元素/data-src/srcset/
+     file-card/a[href]文件判定、blob图转data、blob视频url空+
+     blob:true(原生点开走playMsg页内播)、cover/poster绝对化、
+     媒体排除不排button/aria-live、去顶部小图绝对过滤(改五桥
+     avatar/emoji+<32小图口径,顶部真图不再被位置误杀)。 */
+  var imgDataCache = {};
+  function absUrl(u) {
+    if (!u) return '';
+    if (/^data:/i.test(u)) return u;
+    if (/^blob:/i.test(u)) return ''; /* blob出不了页面,给原生也是死链 */
+    if (/^[a-z][\w+.-]*:/i.test(u) && !/^https?:/i.test(u)) return '';
+    try { return new URL(u, location.href).href; } catch (e) { return u; }
+  }
+  function convertImg(img, src) {
+    var _c334=imgDataCache[src]; if (_c334 && !(_c334.indexOf && _c334.indexOf('fail:')===0 && Date.now()-parseInt(_c334.slice(5),10)>8000)) return; /* build334 失败隔轮重试不永久灰 */
+    daImgPut346(src, 'pending');
+    function done(d) {
+      daImgPut346(src, d || ('fail:'+Date.now()));
+      if (d) schedule();
+    }
+    try {
+      var w = img.naturalWidth || img.clientWidth || 0;
+      var h = img.naturalHeight || img.clientHeight || 0;
+      if (w && h) {
+        var sc = Math.min(1, 1280 / Math.max(w, h));
+        var cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(w * sc));
+        cv.height = Math.max(1, Math.round(h * sc));
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        done(cv.toDataURL('image/jpeg', 0.82));
+        return;
+      }
+    } catch (e) {}
+    try {
+      fetch(src, { credentials: 'include' })
+        .then(function (r) { return r.blob(); })
+        .then(function (b) {
+          if (b.size > 3000000) { done(''); return; }
+          var fr = new FileReader();
+          fr.onload = function () { done(fr.result); };
+          fr.onerror = function () { done(''); };
+          fr.readAsDataURL(b);
+        }).catch(function () { done(''); });
+    } catch (e) { done(''); }
+  }
+  function srcsetFirst(el) {
+    var ss = attr(el, 'srcset') || attr(el, 'data-srcset') || '';
+    if (!ss || /^data:/i.test(ss)) return '';
+    var cands = ss.split(',');
+    return cands[cands.length - 1].trim().split(/\s+/)[0] || '';
+  }
+  function mediaUnits() {
+    var comp = composer();
+    var out = [], seen = {};
+    function push(u) {
+      /* 同url去重(blob占位url空不去重,靠元素身份区分不互相吞) */
+      var dk = u.kind + '|' + (u.url || '');
+      if (u.url && seen[dk]) return;
+      if (u.url) seen[dk] = 1;
+      out.push(u);
+    }
+    all('video').forEach(function (vd) {
+      if (inExcludedTree(vd, comp, true)) return;
+      var vr333 = rect(vd);
+      /* build333 顶部小视频=头像(日志tag=VIDEO cy=40 w=56),
+         不是消息视频;消息视频宽度远大于头像 */
+      if (vr333.top < 160 && vr333.width > 0 && vr333.width <= 120)
+        return;
+      var vsrc = vd.currentSrc || vd.src || attr(vd, 'data-src') || '';
+      if (!vsrc && vd.querySelector) {
+        var sEl = vd.querySelector('source');
+        if (sEl) vsrc = sEl.src || attr(sEl, 'src') ||
+                       attr(sEl, 'data-src') || '';
+      }
+      var blob = /^(blob|data):/i.test(vsrc);
+      var cover = absUrl(vd.poster || attr(vd, 'poster') ||
+                         attr(vd, 'data-poster') ||
+                         attr(vd, 'data-cover') ||
+                         attr(vd, 'data-thumb') || '');
+      push({ el: vd, kind: 'video', url: blob ? '' : absUrl(vsrc),
+        name: attr(vd, 'title') || '视频', cover: cover, blob: blob });
+    });
+    all('img[src], img[data-src], img[srcset]').forEach(function (im) {
+      if (inExcludedTree(im, comp, true)) return;
+      var src = im.currentSrc || im.src || attr(im, 'data-src') ||
+                srcsetFirst(im) || '';
+      if (!src || /^data:image\/svg/i.test(src)) return;
+      if (src.length > 8192 && !/^data:/i.test(src)) return;
+      var cls = String(im.className || '');
+      if (/avatar|emoji/i.test(cls) || /\/avatar/i.test(src)) return;
+      /* build431 头像抽动桥侧:alt为助手名的小方图/头像语义祖先图
+         不当附件(滚动后top>=160旧门失效,头像进出附件致条数振荡) */
+      var alt431 = norm(attr(im, 'alt') || '');
+      var rAlt431 = rect(im);
+      if ((alt431 === 'Muse' || alt431 === 'JW') &&
+          rAlt431.width > 0 && rAlt431.width <= 110 &&
+          Math.abs(rAlt431.width - rAlt431.height) <= 8) return;
+      /* alt纯表情的图=反应/表情图,不是消息附件,不造幻影条 */
+      if (pureEmojiInfo(attr(im, 'alt') || '')) return;
+      var r = rect(im);
+      if (r.width && r.width < 32 && r.height < 32) return;
+      if (r.top < 160 && r.width > 0 && r.width <= 96 &&
+          r.height > 0 && r.height <= 96) return; /* build333 顶部头像图 */
+      var name = attr(im, 'alt') || '图片';
+      if (/^(data|blob):/i.test(src)) {
+        if (/^data:/i.test(src) && src.length < 1500000) {
+          push({ el: im, kind: 'image', url: src, name: name, cover: '' });
+        } else {
+          var cached = imgDataCache[src];
+          if (cached && cached !== 'pending' && cached.indexOf('fail')!==0)
+            push({ el: im, kind: 'image', url: cached, name: name,
+                   cover: '' });
+          else {
+            /* 转换已失败的不再推空url占位(永久空气泡);后台重试,
+               转出data后schedule重刮自然回填。首次pending保留占位。 */
+            var wasFail = cached && cached.indexOf('fail') === 0;
+            convertImg(im, src);
+            if (!wasFail)
+              push({ el: im, kind: 'image', url: '', name: name,
+                     cover: '', blob: true });
+          }
+        }
+        return;
+      }
+      push({ el: im, kind: 'image', url: absUrl(src), name: name,
+             cover: '' });
+    });
+    all('a[download], a[href], [class*="file-card"], ' +
+        '[data-testid*="file"], [class*="attachment"], ' +
+        '[data-url], [data-href]').forEach(function (fe) {
+      if (inExcludedTree(fe, comp, true)) return;
+      var href = fe.href || attr(fe, 'data-url') ||
+                 attr(fe, 'data-href') || '';
+      var dl = fe.getAttribute ? fe.getAttribute('download') : null;
+      var isFile = (dl !== null && dl !== undefined) ||
+        /\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|txt|md|csv|mp3|wav|m4a|mp4|mov|png|jpe?g|gif|webp)(\?|#|$)/i
+          .test(href) ||
+        /file-card|attachment/i.test(String(fe.className || ''));
+      if (!isFile) return;
+      var t = dl || fullText(fe).split('\n')[0];
+      /* 全局刮取无href的attachment容器不推,防托盘/容器幻影文件卡 */
+      if (t && href) push({ el: fe, kind: 'file', url: absUrl(href),
+                    name: t.slice(0, 60), cover: '' });
+    });
+    return out;
+  }
+  /* 反应徽标结构证据:纯表情叶子本身分不清反应/真回复,靠
+     小反应子树/aria标记/绝对定位小徽标/压在上一条气泡角上/
+     紧贴上一条的小药丸(无消息气泡容器或容器只比叶子大一圈)。
+     真表情回复在粉/灰气泡里(容器明显大于叶子)不命中。 */
+  function reactionEvidence(u, groups, lastBottom) {
+    var chain = ancestors(u.el, 6);
+    for (var i = 0; i < chain.length; i++) {
+      var hint = String(chain[i].className || '') + ' ' +
+                 attr(chain[i], 'data-testid') + ' ' +
+                 attr(chain[i], 'id') + ' ' +
+                 attr(chain[i], 'aria-label');
+      if (/reaction|react-badge|emoji-badge|反应|标记表情/i.test(hint) &&
+          isSmallReactionSubtree(chain[i])) return true;
+    }
+    var r = u.rect;
+    var pos = style(u.el).position;
+    if ((pos === 'absolute' || pos === 'fixed') &&
+        r.width <= 72 && r.height <= 72) return true;
+    var last = groups[groups.length - 1];
+    if (last && r.width > 0 && r.width <= 72 && r.height <= 72) {
+      var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      var prevRects = [rect(last.el)];
+      if (last.key) prevRects.push(rect(last.key));
+      for (var j = 0; j < prevRects.length; j++) {
+        var p = prevRects[j];
+        if (p.width > 0 && cx >= p.left - 14 && cx <= p.right + 14 &&
+            cy >= p.top - 14 && cy <= p.bottom + 14) return true;
+      }
+    }
+    if (last && r.height > 0 && r.height <= 34 && r.width <= 64 &&
+        lastBottom >= 0 && r.top - lastBottom >= -24 &&
+        r.top - lastBottom <= 40) {
+      var fs = parseFloat(style(u.el).fontSize) || 0;
+      if (fs && fs > 16.5) return false;
+      var key = bubbleKey(u.el);
+      if (!key) return true;
+      var kr = rect(key);
+      if (kr.width <= r.width + 20 && kr.height <= r.height + 12)
+        return true;
+    }
+    return false;
+  }
+  /* 首尾junk行剥离:计时/chrome状态/表情计数行混进正文首尾时
+     只剥首尾,中间行(真回复列表等)不动;整条junk返回空。 */
+  function cleanJunkLines(content) {
+    /* build431 围栏内原样保留:旧版整条norm把代码缩进压成单空格,
+       Python/YAML直接毁;只对围栏外文本norm/剥首尾junk行。 */
+    var raw = String(content == null ? '' : content);
+    if (!raw.trim()) return '';
+    if (sentTexts.indexOf(flat(raw)) >= 0) return norm(raw);
+    function junkLine(line) {
+      var t = line.trim();
+      if (!t) return true;
+      if (/^`{3,}/.test(t)) return false;
+      var pure = pureEmojiInfo(t);
+      if (pure) return pure.count > 0;
+      return isChromeText(t);
+    }
+    var lines = raw.split('\n');
+    var out = [], inFence = 0;
+    lines.forEach(function (line) {
+      var fm = /^\s*(`{3,})/.exec(line);
+      if (fm && (!inFence || fm[1].length >= inFence)) {
+        inFence = inFence ? 0 : fm[1].length;
+        out.push(line.trim());
+        return;
+      }
+      out.push(inFence ? line.replace(/\s+$/, '') : norm(line));
+    });
+    while (out.length && junkLine(out[0])) out.shift();
+    while (out.length && junkLine(out[out.length - 1])) out.pop();
+    /* 围栏外连续空行收敛,围栏内空行保留 */
+    var res = [], fence2 = 0, blankRun = 0;
+    out.forEach(function (line) {
+      var fm2 = /^(`{3,})/.exec(line);
+      if (fm2 && (!fence2 || fm2[1].length >= fence2))
+        fence2 = fence2 ? 0 : fm2[1].length;
+      if (!fence2 && !line) { if (++blankRun > 1) return; }
+      else blankRun = 0;
+      res.push(line);
+    });
+    return res.join('\n').trim();
+  }
+  function scrapeCore() {
+    var units = leafUnits();
+    var cand = units.filter(function (u) { return !u.separator; }).length;
+    var chrome = 0, keep = 0;
+    var groups = [], prevRole = null, breakNext = true, pendingThink = '';
+    var breakHard431 = true; /* 硬分隔(hr/操作行/思考)vs代码chrome软分隔 */
+    var pendingThinkEl = null, thinkHint = false;
+    var lastBottom = -1, afterReactionSkip = false;
+    /* 代码块语言头叶子(「python」+复制钮在pre上方)不是正文:
+       旧版成独立条或拼在```前。紧邻pre的语言名单词叶子跳过,
+       且不置breakNext免得把代码从本条拆出去。 */
+    var codeHeadSkip = {};
+    var codeChromeSep431 = {};
+    units.forEach(function (u, ui) {
+      /* 代码头栏操作钮(复制/运行/下载)紧邻pre:是代码chrome不是
+         消息分隔,旧版置breakNext把正文与代码拆成两条,流式时
+         首段被原生前缀合并留住、代码段进不来 */
+      if (u.separator &&
+          /^(复制|复制代码|运行|下载|copy|copycode|run|download)$/i
+            .test(flat(u.text || ''))) {
+        for (var ci431 = ui + 1; ci431 < units.length &&
+             ci431 <= ui + 3; ci431++) {
+          if (units[ci431].pre ||
+              (units[ci431].el && units[ci431].el.tagName === 'PRE')) {
+            codeChromeSep431[ui] = 1; break;
+          }
+          if (!units[ci431].separator &&
+              !/^(python|javascript|typescript|java|c|c\+\+|c#|go|rust|swift|kotlin|php|ruby|html|css|json|xml|sql|bash|shell|sh|yaml|yml|toml|markdown|md|text|plaintext|objective-c|objc|dart|lua|perl|r|scala|vue|jsx|tsx)$/i
+                .test(flat(units[ci431].text || ''))) break;
+        }
+      }
+    });
+    units.forEach(function (u, ui) {
+      if (u.separator) return;
+      /* 用户真发了「python」且回复带代码块时不许跳过用户条 */
+      if (sentTexts.indexOf(flat(u.text)) >= 0) return;
+      if (!/^(python|javascript|typescript|java|c|c\+\+|c#|go|rust|swift|kotlin|php|ruby|html|css|json|xml|sql|bash|shell|sh|yaml|yml|toml|markdown|md|text|plaintext|objective-c|objc|dart|lua|perl|r|scala|vue|jsx|tsx)$/i
+            .test(flat(u.text))) return;
+      for (var ni = ui + 1; ni < units.length && ni <= ui + 3; ni++) {
+        if (units[ni].separator) continue;
+        var nel = units[ni].el;
+        if (units[ni].pre || nel.tagName === 'PRE' ||
+            (nel.closest && nel.closest('pre'))) {
+          codeHeadSkip[ui] = 1;
+          if (!units[ni].lang) units[ni].lang = flat(u.text).toLowerCase();
+        }
+        break;
+      }
+    });
+    units.forEach(function (u, ui) {
+      if (codeHeadSkip[ui]) { chrome++; return; }
+      /* 被排除分隔节点置breakNext:操作行/状态区/hr夹在两条
+         同role消息间时必须断组,防多条拼巨型条 */
+      if (u.separator) {
+        chrome++;
+        if (!codeChromeSep431[ui]) { breakNext = true; breakHard431 = true; }
+        if (/^(正在思考|思考中|thinking|正在预热|预热中|准备中|唤醒中|启动中|warming)/i
+              .test(u.text || '')) thinkHint = true;
+        return;
+      }
+      var chain = ancestors(u.el, 5);
+      var anchored = sentTexts.indexOf(flat(u.text)) >= 0;
+      /* 纯表情反应:计数形态(😂1)或结构证据命中才丢,且不置
+         breakNext(徽标贴在原消息上,断组会把原消息拆碎);
+         无证据的纯表情是真回复,照常进(绕过chrome多表情规则)。
+         紧跟反应徽标的纯数字叶子是计数,一并丢。 */
+      var pure = pureEmojiInfo(u.text);
+      if (pure && !anchored &&
+          (pure.count > 0 || reactionEvidence(u, groups, lastBottom))) {
+        chrome++; afterReactionSkip = true; return;
+      }
+      if (afterReactionSkip && !anchored &&
+          /^\+?\d{1,4}$/.test(flat(u.text))) {
+        chrome++; afterReactionSkip = false; return;
+      }
+      afterReactionSkip = false;
+      if (!pure && isChromeText(u.text)) {
+        chrome++; breakNext = true; breakHard431 = true; return;
+      }
+      /* 计时容器里的时长/思考词是计时不是正文,也不进thinking */
+      var isTimer = !anchored && chain.some(function (n) {
+        return /timer|elapsed|think(ing)?[-_ ]?time|计时/i
+          .test(String(n.className || '') + ' ' +
+                attr(n, 'data-testid'));
+      });
+      if (isTimer && flat(u.text).length <= 24 &&
+          (isTimingText(u.text) || isPureDurationText(u.text) ||
+           /思考|thinking|thought/i.test(u.text))) {
+        chrome++; breakNext = true; breakHard431 = true; return;
+      }
+      var isThink = !anchored && chain.some(function (n) {
+        return /thinking|reasoning/i.test(String(n.className || ''));
+      });
+      if (isThink) {
+        /* thinking容器内的计时叶子不许覆盖/冒充思考正文;
+           多段思考累积保留,不被后一段顶掉 */
+        if (isTimingText(u.text) || isPureDurationText(u.text)) {
+          chrome++; breakNext = true; breakHard431 = true; return;
+        }
+        thinkHint = true;
+        pendingThinkEl = u.el;
+        pendingThink = pendingThink
+          ? pendingThink + '\n' + u.text : u.text;
+        breakNext = true; breakHard431 = true; return;
+      }
+      /* 预热叶子不进气泡也不当thinking正文,只断组;
+         generating由thinkingEl认预热 */
+      var isWarm = !anchored && chain.some(function (n) {
+        return /(^|[\s_-])(warm|preheat)([\s_-]|$)|warm-?up|warming|preheating/i
+          .test(String(n.className || ''));
+      });
+      if (isWarm) { chrome++; breakNext = true; breakHard431 = true; thinkHint = true; return; }
+      var v = roleVote(u, prevRole);
+      /* 思考后紧跟用户条=该轮已取消/思考作废,不许把陈旧
+         pendingThink挂到下一条助手回复上 */
+      if (v.role === 'user') { pendingThink = ''; pendingThinkEl = null; }
+      var gap = (lastBottom >= 0 && u.rect.height > 0)
+        ? u.rect.top - lastBottom : 0;
+      var last = groups[groups.length - 1];
+      var sameLine = last && u.rect.height > 0 &&
+        Math.abs(u.rect.top - last.lastTop) < 8;
+      /* bubbleKey容器身份:变了即新组(同role相邻两条也断);
+         同容器时长回复多段不被分隔/gap拆碎;任一侧无容器
+         回落旧breakNext/gap逻辑 */
+      var key = bubbleKey(u.el);
+      var sameBox = !!(last && last.key && key && last.key === key);
+      var boxChanged = !!(last && last.key && key && last.key !== key);
+      /* build431 代码段并回本条助手:代码容器key与正文气泡不同/
+         头栏软分隔时旧版拆条,原生只留首段。无硬分隔、无待挂
+         思考、间隔不大时强制同组;硬分隔后新条以代码开头不并。 */
+      var isPre431 = !!(u.pre || chain.some(function (n) {
+        return n.tagName === 'PRE'; }));
+      var forceCodeMerge431 = !!(isPre431 && last &&
+        last.role === 'assistant' && v.role === 'assistant' &&
+        !pendingThink && !breakHard431 && gap <= 160);
+      if (!last || v.role !== last.role ||
+          ((boxChanged || (breakNext && !sameBox) ||
+            (gap > 90 && !sameBox)) && !forceCodeMerge431)) {
+        last = { role: v.role, parts: [], el: u.el, order: u.order,
+                 thinking: '', sources: [], attachments: [], key: key,
+                 lastTop: u.rect.top };
+        if (v.role === 'assistant' && pendingThink) {
+          last.thinking = pendingThink;
+          pendingThink = ''; pendingThinkEl = null;
+        }
+        groups.push(last);
+      }
+      if (!last.key && key) last.key = key;
+      last.parts.push({ text: u.text, sameLine: !!sameLine,
+                        pre: isPre431,
+                        run: !!u.run,
+                        lang: u.lang || (function () {
+                          for (var i = 0; i < chain.length; i++) {
+                            var m = /language-([\w+#-]+)/
+                              .exec(String(chain[i].className || ''));
+                            if (m) return m[1];
+                          }
+                          return '';
+                        })() });
+      last.lastTop = u.rect.top;
+      if (u.rect.height > 0) lastBottom = u.rect.bottom;
+      prevRole = v.role;
+      breakNext = false; breakHard431 = false;
+      keep++;
+      if (v.role === 'assistant') {
+        /* 链接已并入父叶子文本,来源从本叶子后代a[href]收;
+           叶子本身是a时chain路照旧 */
+        var anchors = chain.filter(function (n) {
+          return n.tagName === 'A';
+        });
+        if (u.el.querySelectorAll)
+          anchors = anchors.concat(
+            Array.prototype.slice.call(u.el.querySelectorAll('a[href]')));
+        anchors.forEach(function (n) {
+          var href = attr(n, 'href');
+          if (/^https?:/i.test(href) &&
+              !last.sources.some(function (s) { return s.url === href; }))
+            last.sources.push({
+              title: norm(n.textContent || '') || u.text,
+              url: href, site: '', date: '', snippet: '', icon: '' });
+        });
+      }
+    });
+    /* 尾部pendingThink(生成中只有思考、正文未出)旧版整段丢,
+       原生只见generating不见思考。末组是用户/无组/仍有停止钮
+       时建thinking-only助手组;末组已是助手且无停止信号时
+       多半是排在回复下方的已完成思考,挂回该组不另造条。 */
+    if (pendingThink) {
+      var tailGroup = groups[groups.length - 1];
+      if (!tailGroup || tailGroup.role === 'user' || stopButton()) {
+        groups.push({ role: 'assistant', parts: [],
+          el: pendingThinkEl || document.body, order: 0,
+          thinking: pendingThink, sources: [], attachments: [],
+          key: null, lastTop: pendingThinkEl
+            ? rect(pendingThinkEl).top : 0 });
+      } else if (!tailGroup.thinking) {
+        tailGroup.thinking = pendingThink;
+      } else if (tailGroup.thinking.indexOf(pendingThink) < 0) {
+        tailGroup.thinking += '\n' + pendingThink;
+      }
+      pendingThink = ''; pendingThinkEl = null;
+    }
+    var media = mediaUnits();
+    media.forEach(function (md) {
+      /* build340 媒体按发送方归属:先认媒体自身发送方(标记/底色/
+         右对齐几何 roleVote),强信号时只在同发送方组里选目标,
+         用户发的图/视频不因最近距离串到上一条助手回复;同容器
+         证据与发送方冲突时发送方为准。无强信号才同容器>最近。 */
+      var mv340 = roleVote({ el: md.el, text: '', rect: rect(md.el) }, '');
+      var strong340 = /clsU|clsA|pink|grey|alignR|right|left/.test(mv340.why || '');
+      var target = null, mdKey339 = bubbleKey(md.el);
+      groups.forEach(function (g) {
+        if (target) return;
+        if (strong340 && g.role !== mv340.role) return;
+        if (mdKey339 && g.key && mdKey339 === g.key) target = g;
+        else if (g.el && g.el.contains && g.el.contains(md.el)) target = g;
+        else if (md.el && md.el.contains && md.el.contains(g.el)) target = g;
+      });
+      if (!target && groups.length) {
+        var mr339 = rect(md.el), bestD339 = 1e18;
+        groups.forEach(function (g) {
+          if (strong340 && g.role !== mv340.role) return;
+          var gr339 = rect(g.el);
+          var d339 = Math.abs((gr339.top + gr339.height / 2) -
+                              (mr339.top + mr339.height / 2));
+          if (d339 < bestD339) { bestD339 = d339; target = g; }
+        });
+      }
+      if (!target) {
+        target = { role: mv340.role, parts: [], el: md.el, order: 0,
+                   thinking: '', sources: [], attachments: [],
+                   key: mdKey339, lastTop: rect(md.el).top };
+        /* 按视觉位置插入,不堆到表尾串序 */
+        var ins340 = groups.length, mt340 = rect(md.el).top;
+        for (var gi340 = 0; gi340 < groups.length; gi340++) {
+          if (rect(groups[gi340].el).top > mt340) { ins340 = gi340; break; }
+        }
+        groups.splice(ins340, 0, target);
+      }
+      /* url空的blob占位不按url去重(同组多张blob图各占一位,
+         转data后schedule重刮回填);blob标记带给原生走playMsg */
+      /* 组内媒体元素留档(不进post数据):playMsg按消息下标
+         定位本条video,旧版拿消息下标当video序号还回落最后一
+         个,点开的常是别条/头像视频 */
+      if (!target.mediaEls) target.mediaEls = [];
+      target.mediaEls.push(md.el);
+      if (!md.url || !target.attachments.some(function (a) {
+            return a.url === md.url; }))
+        target.attachments.push({ kind: md.kind, url: md.url,
+          link: md.url, name: md.name, size: '', cover: md.cover,
+          blob: !!md.blob });
+    });
+    /* 空条终检:正文剥首尾junk行后为空、且无可用附件
+       (url/cover/blob任一)的组整条丢,不造空气泡;有附件时
+       junk正文清成空串,图文消息只留图不留反应/chrome字。
+       entries与groups平行过滤,原生按list下标找组不串位。 */
+    var entries = groups.map(function (g, i) {
+      var content = '';
+      g.parts.forEach(function (p, pi) {
+        var t = p.pre ? fence431(p.text, p.lang, p.run) : p.text;
+        if (pi === 0) content = t;
+        else content += (p.sameLine && !p.pre ? ' ' : '\n') + t;
+      });
+      var atts = g.attachments.filter(function (a) {
+        return a.url || a.cover || a.blob;
+      });
+      /* 赞踩回读:旧版恒false,网页已赞/已踩原生永远显未选,
+         再点变取消却以为是选中。只认本组容器内aria-pressed=
+         true的赞/踩钮;容器装着别组时不读防串条。 */
+      var liked = false, disliked = false;
+      if (g.role !== 'user') {
+        /* 操作行在气泡外:逐层上扩到装有别组元素的祖先为止 */
+        var scope = g.key || g.el;
+        for (var up = 0; up < 6 && scope && !liked && !disliked; up++) {
+          all('button, [role="button"]', scope).forEach(function (b) {
+            if (attr(b, 'aria-pressed') !== 'true') return;
+            var lb = label(b) || norm(directText(b));
+            if (/^(踩|点踩|dislike|没用|不喜欢)$/i.test(lb))
+              disliked = true;
+            else if (/^(赞|点赞|like|有用|喜欢)$/i.test(lb))
+              liked = true;
+          });
+          if (liked || disliked) break;
+          var parent = scope.parentElement;
+          if (!parent || parent === document.body) break;
+          if (groups.some(function (og) {
+                return og !== g && og.el && parent.contains &&
+                  parent.contains(og.el) &&
+                  !(g.el && g.el.contains && g.el.contains(og.el));
+              })) break;
+          scope = parent;
+        }
+      }
+      return { g: g, m: { role: g.role,
+               content: cleanJunkLines(content),
+               thinking: cleanJunkLines(g.thinking || ''),
+               sources: g.sources, attachments: atts,
+               messageId: (g.role === 'user' ? 'u_' : 'a_') + i,
+               liked: liked, disliked: disliked } };
+    }).filter(function (e) {
+      return e.m.content || e.m.attachments.length || e.m.thinking; /* build339 thinking-only保留 */
+    });
+    var list = entries.map(function (e) { return e.m; });
+    /* build333 历史标题过滤(全日志对账:抽屉/历史打开时cand62
+       keep47 list39,历史整表成assistant进模型,关抽屉回list4
+       触发骤降守卫):与已刮历史标题全等/以标题开头的助手条
+       丢弃;锚点命中的用户原文豁免。标题缓存5s,刮取高频不重扫。 */
+    if (Date.now() - convTitlesAt333 > 5000) {
+      try { collectConversations333(); } catch (e) {}
+    }
+    var banned333 = convTitles333.filter(function (t) {
+      return t && t !== '主聊天';
+    }).map(function (t) { return flat(t); });
+    if (banned333.length) {
+      var before333 = list.length;
+      entries = entries.filter(function (e) {
+        var m = e.m;
+        if (m.role === 'user' ||
+            sentTexts.indexOf(flat(m.content)) >= 0) return true;
+        var f = flat(m.content);
+        return !banned333.some(function (b) {
+          return f === b || (b.length >= 6 && f.indexOf(b) === 0);
+        });
+      });
+      list = entries.map(function (e) { return e.m; });
+      if (list.length !== before333)
+        diag('build333 历史标题过滤丢=' + (before333 - list.length) +
+             ' list=' + list.length + ' cid=' + convId333());
+    }
+    list.forEach(function (m, i) {
+      m.messageId = (m.role === 'user' ? 'u_' : 'a_') + i;
+    });
+    return { list: list,
+             groups: entries.map(function (e) { return e.g; }),
+             cand: cand, chrome: chrome, keep: keep,
+             thinkHint: thinkHint };
+  }
+  var lastGenCid = '';
+  function generatingState(list, cid, thinkHint) {
+    var now = Date.now();
+    /* 切会话重置尾文基线:旧版拿上一会话尾文比新会话,更长
+       就误判生成中1.5s,wasGen也串到新会话 */
+    if (cid && cid !== lastGenCid) {
+      lastGenCid = cid;
+      lastTail = ''; lastGrowAt = 0; wasGen = false; genSince = 0;
+    }
+    var tail = '';
+    for (var i = list.length - 1; i >= 0; i--)
+      if (list[i].role !== 'user') {
+        tail = list[i].content || list[i].thinking || ''; break;
+      }
+    /* 尾文任意变化都算流式活动:旧版只认变长,流式改写/缩短
+       (纠错重排)时growing熄火,stop/think又没刮到就误报完成 */
+    if (tail && tail !== lastTail) {
+      if (lastTail) lastGrowAt = now;
+      lastTail = tail;
+    }
+    var stop = !!stopButton();
+    /* thinkHint来自本轮scrapeCore叶子扫描,不再为thinkingEl
+       整页leafUnits第二遍(流式50ms一刮时双倍开销) */
+    var think = thinkHint != null
+      ? (!!thinkHint || !!thinkingClassEl()) : !!thinkingEl();
+    var growing = !!(lastGrowAt && now - lastGrowAt < 1500);
+    var gen = !!(stop || think || growing);
+    if (gen && !wasGen) genSince = now;
+    wasGen = gen;
+    return { gen: gen, stop: stop, think: think };
+  }
+  function innerTextFallback320() {
+    /* build320 兜底:叶子刮取全空但body有文本(结构全变/文本节点
+       形态不同)时按innerText行序组条,锚点判user其余assistant合并,
+       chrome行排除;只在主路list为空时用,不与主路叠加重复。
+       build333:历史标题/侧栏标签行同样排除,首页兜底不许把
+       历史列表刮成回复(锚点行豁免,用户真发同文不误杀)。 */
+    var banned333 = {};
+    try {
+      collectConversations333().forEach(function (c) {
+        if (c.title) banned333[flat(c.title)] = 1;
+      });
+      collectSideItems333().forEach(function (s) {
+        if (s.label) banned333[flat(s.label)] = 1;
+      });
+    } catch (e) {}
+    var lines = String((document.body && document.body.innerText) || '')
+      .split(/\n+/).map(function (x) { return norm(x); })
+      .filter(function (x) {
+        return x && !isChromeText(x) &&
+          (sentTexts.indexOf(flat(x)) >= 0 || !banned333[flat(x)]);
+      });
+    /* 兜底无结构证据分反应/真表情回复:有其它正文行时纯表情
+       行按反应丢,只有表情行时保留(可能是真回复);
+       表情+计数形态恒丢。 */
+    if (lines.some(function (x) { return !pureEmojiInfo(x); }))
+      lines = lines.filter(function (x) {
+        return sentTexts.indexOf(flat(x)) >= 0 || !pureEmojiInfo(x);
+      });
+    else
+      lines = lines.filter(function (x) {
+        var p = pureEmojiInfo(x);
+        return !p || !p.count;
+      });
+    var out = [], prev = '';
+    lines.forEach(function (t) {
+      if (t === prev) return; prev = t;
+      var role = sentTexts.indexOf(flat(t)) >= 0 ? 'user' : 'assistant';
+      var last = out[out.length - 1];
+      if (last && last.role === role && role === 'assistant')
+        last.content += '\n' + t;
+      else out.push({ role: role, content: t, thinking: '',
+        sources: [], attachments: [],
+        messageId: (role === 'user' ? 'u_' : 'a_') + out.length,
+        liked: false, disliked: false });
+    });
+    return out;
+  }
+  /* build333 会话身份修正(332误判):Muse主聊天就在path=/
+     (125647日志cand16/keep11/list4/composer1/gen变化都在path=/,
+     332把/当非会话整表skip,原生回复全没)。区分口径:
+     path=/ 是主聊天当前会话,cid稳定=muse-main(与侧聊区分,
+     切换不串,过统一提交门无cid拦截);侧聊路径(/chat/<id>、
+     /side-chat/<id>等或?id=)cid=pathname+search;其余页面
+     (历史列表/设置/登录等无会话id)不刮消息。首页历史列表/
+     侧栏条目靠inExcludedTree整树排除永不进消息模型,不靠
+     整页不刮。 */
+  function isConvHref333(href) {
+    if (!href) return false;
+    var u = String(href);
+    if (/\/(side-?chat|chat|c|conversation|thread|session)\/[^/?#]+/i
+          .test(u)) return true;
+    if (/[?&#](chat|conversation|thread|session|side-?chat)(Id|_id)?=[^&#]+/i
+          .test(u)) return true;
+    return false;
+  }
+  function convId333() {
+    var p = location.pathname || '/';
+    if (p === '/' || p === '') {
+      /* 查询串带会话id时不是主聊天,是侧聊 */
+      if (isConvHref333(location.search || '') ||
+          isConvHref333(location.hash || ''))
+        return p + (location.search || '') + (location.hash || '');
+      if (convOverride333) return convOverride333;
+      return 'muse-main';
+    }
+    if (isConvHref333(p) || isConvHref333(location.search || '')) {
+      var routed = p + (location.search || '');
+      if (convOverride333 && convOverride333 !== routed)
+        convOverride333 = ''; /* 路由已定案,浮层覆盖失效 */
+      return routed;
+    }
+    return '';
+  }
+  function validConv332() { return !!convId333(); }
+  function scrapeMessages(force) {
+    try {
+      var cid333 = convId333();
+      if (!cid333) {
+        diag('build333 非会话页不刮消息 path=' + location.pathname);
+        checkLogin(); return;
+      }
+      /* build431 强登出证据(密码框/页眉或登录弹窗的登录钮)时不
+         再post旧消息表:旧表每post一次原生就续一次登录证据,
+         掉线被旧消息永久掩盖。先报needLogin,消息停报。 */
+      if (!IN_FRAME && strongLogout431()) {
+        checkLogin();
+        diag('build431 强登出停报旧消息 path=' + location.pathname);
+        return;
+      }
+      refreshLeft333(); /* build333 左卡数据源节流同步,不等打开抽屉 */
+      var core = scrapeCore();
+      var fallback320 = 0;
+      if (!core.list.length) {
+        var fb = innerTextFallback320();
+        if (fb.length) { core.list = fb; fallback320 = 1; }
+      }
+      if (IN_FRAME && !core.list.length) return; /* 子框架空表不覆盖 */
+      lastGroups = core.groups;
+      var gs = generatingState(core.list, cid333, core.thinkHint);
+      var asst = core.list.filter(function (m) {
+        return m.role !== 'user'; }).length;
+      /* 签名不整表JSON哈希:附件dataURL可达MB级,流式50ms一刮
+         时每轮stringify+逐字hash纯浪费。附件只取kind/url长度/
+         首尾指纹,正文/思考/赞踩照常入签。 */
+      var sig = hash(core.list.map(function (m) {
+        return m.role + '|' + m.content + '|' + m.thinking + '|' +
+          (m.liked ? 1 : 0) + (m.disliked ? 1 : 0) + '|' +
+          m.attachments.map(function (a) {
+            var u = a.url || '';
+            return a.kind + ':' + u.length + ':' +
+              u.slice(0, 48) + u.slice(-48) + ':' +
+              (a.cover || '').length + ':' + (a.blob ? 1 : 0);
+          }).join(',');
+      }).join('\n') + '|' + gs.gen + '|' + cid333);
+      scrapeSeq320++;
+      diag('build320门 seq=' + scrapeSeq320 +
+           ' frame=' + (IN_FRAME ? 'sub' : 'top') +
+           ' vis=' + (document.visibilityState || '?') +
+           ' cand=' + core.cand + ' chrome丢=' + core.chrome +
+           ' keep=' + core.keep + ' list=' + core.list.length +
+           ' asst=' + asst + ' user=' + (core.list.length - asst) + ' gen=' + (gs.gen ? 1 : 0) +
+           ' stop=' + (gs.stop ? 1 : 0) + ' think=' + (gs.think ? 1 : 0) +
+           ' fb=' + fallback320 + ' path=' + location.pathname +
+           ' cid=' + cid333);
+      if (!force && sig === lastHash) {
+        /* 消息没变也要节流复查登录:旧版直接return,登录态翻转
+           (掉线/登录完成)若消息表不变永远不报,登录轮询停后
+           无人发现 */
+        if (Date.now() - lastLoginCheckAt > 5000) checkLogin();
+        /* build431 刮取失效/条数骤降活锁:原生骤降守卫要同一低
+           条数连续确认才提交,旧版签名去重把确认轮全吞,条数
+           振荡时确认计数反复清零永不提交。有限次同表确认重报
+           (骤降2轮/终局1轮),重报完即停不刷屏。 */
+        if (repostLeft431 > 0 && Date.now() - lastPostAt431 >= 300) {
+          repostLeft431--;
+          lastPostAt431 = Date.now();
+          post('messages', { list: core.list,
+            conversationId: cid333, generating: gs.gen,
+            cloud: { on: false } });
+          if (repostLeft431 > 0)
+            setTimeout(function () { scrapeMessages(false); }, 450);
+        }
+        return;
+      }
+      var countDrop431 = cid333 === lastPostedCid431 &&
+        lastPostedCount431 >= 0 && core.list.length < lastPostedCount431;
+      lastHash = sig;
+      lastPostedCount431 = core.list.length;
+      lastPostedCid431 = cid333;
+      lastPostAt431 = Date.now();
+      /* 非前缀续长(代码围栏插入改写首段)终局同表再确认一轮,
+         原生合并有机会以全表覆盖首段,不卡在旧前缀 */
+      repostLeft431 = countDrop431 ? 2 : (gs.gen ? 0 : 1);
+      post('messages', { list: core.list,
+        conversationId: cid333, generating: gs.gen,
+        cloud: { on: false } });
+      if (repostLeft431 > 0)
+        setTimeout(function () { scrapeMessages(false); }, 450);
+      checkLogin();
+      avatarDiag();
+    } catch (e) {
+      diag('build319 scrape异常 ' + (e && e.message || e));
+      post('error', 'Muse刮取异常：' + (e && e.message || e));
+    }
+  }
+  function avatarDiag() {
+    var imgs = all('img');
+    var found = '';
+    for (var i = 0; i < imgs.length; i++) {
+      var r = rect(imgs[i]);
+      var src = imgs[i].currentSrc || imgs[i].src || attr(imgs[i], 'src') || '';
+      if (src && r.top < 220 && r.width > 24 && r.width < 140) {
+        found = src; break;
+      }
+    }
+    diag('build319 avatar=' + (found ? '有' : '无') +
+         ' loginComposer=' + (composer() ? 1 : 0));
+  }
+
+  /* build431 强登出证据:只认密码框,或页眉/导航/登录弹窗内
+     精确登录钮/登录链接;消息正文里的「登录」、菜单里的
+     切换账号不算。旧消息存在不续证据,证据只由当前
+     composer+无登出证据续,过期后判need。 */
+  function strongLoginBtn431() {
+    var els = all('button, [role="button"], a');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (btnDisabled(el)) continue;
+      var t = flat(label(el) || directText(el) || fullText(el));
+      if (!/^(登录|立即登录|login|signin)$/i.test(t)) continue;
+      var href = attr(el, 'href');
+      if (isConvHref333(href)) continue;
+      var cs = style(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      var r = rect(el);
+      var inHead = !!(el.closest &&
+        el.closest('header, nav, [role="banner"], [role="navigation"]'));
+      var inDialog = !!(el.closest &&
+        el.closest('[role="dialog"], [aria-modal="true"]'));
+      var loginHref = /login|sign-?in|auth/i.test(href);
+      if (inHead || inDialog || loginHref || (r.height > 0 && r.top < 220))
+        return el;
+    }
+    return null;
+  }
+  function visiblePwd431() {
+    var pwds = all('input[type="password"]');
+    for (var i = 0; i < pwds.length; i++) {
+      var cs = style(pwds[i]);
+      if (cs.display !== 'none' && cs.visibility !== 'hidden')
+        return pwds[i];
+    }
+    return null;
+  }
+  function strongLogout431() {
+    return !!(visiblePwd431() || strongLoginBtn431());
+  }
+  function checkLogin() {
+    if (IN_FRAME) return false; /* build320 登录只认主框架 */
+    lastLoginCheckAt = Date.now();
+    var comp = composer();
+    var pwd = visiblePwd431();
+    var loginBtn = strongLoginBtn431();
+    var bodyText = flat(fullText(document.body)).slice(0, 4000);
+    var state = '';
+    if (/验证码|captcha|verify you are human/i.test(bodyText) && !comp)
+      state = 'blocked';
+    else if (pwd || loginBtn) state = 'need';
+    else if (comp) {
+      state = 'in';
+      loginEvidenceAt431 = Date.now(); /* 只有当前实证续证据 */
+    } else if (loginEvidenceAt431 &&
+               Date.now() - loginEvidenceAt431 > 120000) {
+      state = 'need'; /* 证据过期:旧消息在场不续命 */
+    }
+    var flipped = state !== lastLoginState;
+    lastLoginState = state;
+    if (state === 'blocked') {
+      if (flipped)
+        post('loginBlocked', '网页版出现验证码，请展开网页版手动完成');
+      return true;
+    }
+    if (state === 'in') {
+      daStopLoginPoll347();
+      if (flipped) post('loggedIn', {});
+      return false;
+    }
+    if (state === 'need') {
+      daEnsureLoginPoll347();
+      /* 原生近120s证据会忽略首次needLogin;持续need时每30s
+         重报,证据过期后原生能真正落态,不被翻转去重吞掉 */
+      if (flipped || Date.now() - lastNeedPostAt431 > 30000) {
+        lastNeedPostAt431 = Date.now();
+        post('needLogin', {});
+      }
+      return true;
+    }
+    return false;
+  }
+  /* build333 历史/侧栏分流(截图实锤:左卡暂无历史,侧栏功能区
+     串入历史标题「IDIconStudio 2.1…」与底部导航「消息」):
+     旧历史只认a[href*=/chat/等],/side-chat/与非锚点行全漏
+     (conversations=0);旧侧栏把nav/aside内一切按钮照单全收。
+     新口径:历史=主聊天条目+会话链接(扩side-chat/查询id)+
+     历史/侧栏容器内会话行(data-id/会话类名/长标题截断行);
+     侧栏功能=短标签且非导航词/非历史标题。两边同源去重,
+     一条不许两处出现。 */
+  var SIDE_BAN333 = ['消息', '发现', '我的', '主页', '首页', '新对话',
+    '新建对话', '搜索', '搜索对话', '设置', '登录', '历史对话',
+    '全部对话', '最近对话', 'Muse', 'JW', '网页版', '主聊天',
+    '对话', '聊天', '侧聊', '未读', '通知', '个人中心', 'New chat'];
+  function firstLine333(el) {
+    var t = norm(fullText(el)).split('\n')[0].trim();
+    return t.length > 80 ? t.slice(0, 80) : t;
+  }
+  /* build422 历史时间分组:侧栏分组头(今天/昨天/过去7天…)在会话行
+     之前出现,取行前最近的分组头原文随会话上报,网页层按组渲染;
+     刮不到分组头回空,网页层不编造时间。800ms缓存防逐行全扫。 */
+  var daGroupCache422 = null, daGroupAt422 = 0;
+  function daGroup422(el) {
+    try {
+      if (!el || !document.body) return '';
+      var now = Date.now();
+      if (!daGroupCache422 || now - daGroupAt422 > 800) {
+        daGroupAt422 = now; daGroupCache422 = [];
+        var words422 = { '今天':1,'昨天':1,'过去7天':1,'过去 7 天':1,
+          '过去30天':1,'过去 30 天':1,'更早':1,'本周':1,'本月':1,
+          'Today':1,'Yesterday':1,'Previous 7 days':1,'Previous 30 days':1,
+          'Last 7 days':1,'Last 30 days':1,'Earlier':1,'This week':1,
+          'This month':1 };
+        var roots422 = document.querySelectorAll('nav, aside');
+        var scopes422 = roots422.length ? roots422 : [document.body];
+        for (var si = 0; si < scopes422.length; si++) {
+          var nodes422 = scopes422[si].querySelectorAll(
+            'div, span, p, h2, h3, h4, li');
+          for (var ni = 0; ni < nodes422.length && ni < 4000; ni++) {
+            var nd = nodes422[ni];
+            if (nd.querySelector && nd.querySelector('a[href]')) continue;
+            var tx = (nd.innerText || nd.textContent || '').trim()
+              .replace(/[:：]$/, '');
+            if (!words422[tx]) continue;
+            if (!nd.getClientRects || !nd.getClientRects().length) continue;
+            daGroupCache422.push({ el: nd, group: tx });
+          }
+        }
+      }
+      var best = '';
+      for (var gi = 0; gi < daGroupCache422.length; gi++) {
+        var h = daGroupCache422[gi];
+        if (h.el === el || (h.el.contains && h.el.contains(el))) continue;
+        if (el.compareDocumentPosition &&
+            (el.compareDocumentPosition(h.el) & 2)) best = h.group;
+      }
+      return best;
+    } catch (e422) { return ''; }
+  }
+  function collectConversations333() {
+    var seen = {}, seenTitle = {}, out = [];
+    var rowEls = [], titleCount = {};
+    convIndex333 = {};
+    function pushConv(id, title, el) {
+      if (!id || !title || SIDE_BAN333.indexOf(title) >= 0) return;
+      if (seen[id]) return; /* build339 同名侧聊不去重 */
+      seen[id] = 1; seenTitle[flat(title)] = 1;
+      if (el) convIndex333[id] = el;
+      out.push({ id: id, title: title, group: daGroup422(el), active: id === convId333() });
+    }
+    all('a[href]').forEach(function (a) {
+      var href = attr(a, 'href');
+      if (!isConvHref333(href)) return;
+      var id = href;
+      try {
+        var u = new URL(href, location.href);
+        id = u.pathname + u.search;
+      } catch (e) {}
+      pushConv(id, firstLine333(a), a);
+    });
+    var roots = all('nav, aside, [class*="sidebar"], [class*="drawer"],' +
+      ' [class*="history"], [class*="conversation-list"],' +
+      ' [class*="thread-list"], [class*="session-list"]');
+    roots.forEach(function (root) {
+      all('button, a, [role="button"], [role="listitem"], li,' +
+          ' [data-conversation-id], [data-chat-id], [data-thread-id]',
+          root).forEach(function (el) {
+        var title = firstLine333(el);
+        if (!title || title.length < 2) return;
+        if (el.querySelector) {
+          var inner = el.querySelector('a[href]');
+          if (inner && inner !== el && isConvHref333(attr(inner, 'href')))
+            return; /* 内含会话链接,锚点路已收 */
+        }
+        var dataId = attr(el, 'data-conversation-id') ||
+                     attr(el, 'data-chat-id') ||
+                     attr(el, 'data-thread-id') ||
+                     attr(el, 'data-session-id');
+        var hint = String(el.className || '') + ' ' +
+                   attr(el, 'data-testid');
+        var convHint = /conversation|chat-?item|thread|session|side-?chat/i
+          .test(hint);
+        /* 长标题/截断省略行=历史标题,不是侧栏功能短标签。
+           短标题历史行也收(build339),但侧栏功能钮(新建/搜索/
+           历史/账号)与chrome状态词不许串进历史——旧条件
+           title.length<2已被上方拦截恒假,nav里一切按钮都成
+           了历史行。 */
+        var longTitle = title.length > 16 || /…|\.\.\./.test(title);
+        if (!dataId && !convHint && !longTitle &&
+            (daSideKind346(title, el) || isChromeText(title))) return;
+        /* 嵌套root/li>button同行重复收集只留一条;同名不同行
+           按出现序编号——旧版id只hash标题,同名侧聊被seen去重
+           只剩一条,第二条点不到/删错条 */
+        var dupEl = rowEls.some(function (prev) {
+          return prev.el === el ||
+            (prev.title === title && prev.el.contains &&
+             (prev.el.contains(el) ||
+              (el.contains && el.contains(prev.el))));
+        });
+        if (dupEl) return;
+        rowEls.push({ el: el, title: title });
+        var rowId = dataId;
+        if (!rowId) {
+          var tk = flat(title);
+          titleCount[tk] = (titleCount[tk] || 0) + 1;
+          rowId = hash(tk) +
+            (titleCount[tk] > 1 ? '#' + titleCount[tk] : '');
+        }
+        pushConv('muse-row:' + rowId, title, el);
+      });
+    });
+    /* 主聊天条目:有输入框(已登录聊天面)或已刮到侧聊才给,
+       登录/列表页不冒充有历史;active跟当前cid */
+    if (composer() || out.length)
+      out.unshift({ id: 'muse-main', title: '主聊天', group: '今天',
+                    active: convId333() === 'muse-main' });
+    convTitles333 = out.map(function (c) { return c.title; });
+    convTitlesAt333 = Date.now();
+    return out;
+  }
+  function collectSideItems333() {
+    var out = [], convTitles = {}, seenKind = {};
+    /* build346 历史标题2s内复用,不为侧栏再全量collect一遍 */
+    if (Date.now() - convTitlesAt333 < 2000 && convTitles333.length) {
+      convTitles333.forEach(function (t) { convTitles[flat(t)] = 1; });
+    } else {
+      collectConversations333().forEach(function (c) {
+        convTitles[flat(c.title)] = 1;
+      });
+    }
+    sideIndex = {};
+    var roots = all('nav, aside, [class*="sidebar"], [class*="drawer"]');
+    roots.forEach(function (root) {
+      all('button, a, [role="button"]', root).forEach(function (el) {
+        var t = firstLine333(el);
+        if (!t && el.getAttribute)
+          t = String(attr(el, 'aria-label') || attr(el, 'title') || '').trim();
+        if (!t || t.length > 16 || /…|\.\.\./.test(t)) return;
+        var kind346 = daSideKind346(t, el); /* build346 只留新建/搜索/历史/账号设置 */
+        if (!kind346 || convTitles[flat(t)]) return;
+        if (el.tagName === 'A' && isConvHref333(attr(el, 'href')) &&
+            kind346 !== 'history') return;
+        if (attr(el, 'data-conversation-id') ||
+            attr(el, 'data-chat-id')) return;
+        var inHistory = ancestors(el, 8).some(function (n) {
+          return /history|conversation-?list|thread-?list/i
+            .test(String(n.className || '') + ' ' +
+                  attr(n, 'data-testid'));
+        });
+        if (inHistory) return;
+        var r346 = rect(el);
+        var vis346 = r346.width >= 8 && r346.height >= 8;
+        var key = 'side_' + kind346;
+        if (seenKind[kind346]) {
+          if (seenKind[kind346].vis || !vis346) return;
+          out[seenKind[kind346].idx] = { key: key, label: t, kind: kind346 };
+          sideIndex[key] = el;
+          seenKind[kind346].vis = true;
+          return;
+        }
+        seenKind[kind346] = { idx: out.length, vis: vis346 };
+        sideIndex[key] = el;
+        out.push({ key: key, label: t, kind: kind346 });
+      });
+    });
+    return out;
+  }
+  function scrapeConversations(force) {
+    if (IN_FRAME) return; /* build320 会话只认主框架 */
+    var out = collectConversations333();
+    var sig = hash(JSON.stringify(out));
+    if (!force && sig === lastConvHash) return;
+    lastConvHash = sig;
+    post('conversations', out);
+    diag('build333 conversations=' + out.length +
+         ' cid=' + convId333() + ' path=' + location.pathname);
+  }
+  function scrapeSideItems(force) {
+    if (IN_FRAME) return; /* build320 侧栏只认主框架 */
+    var out = collectSideItems333();
+    var sig = hash(JSON.stringify(out));
+    if (!force && sig === lastSideHash333) return;
+    lastSideHash333 = sig;
+    /* build333 空表也post:清原生陈旧串入条目,旧版只post非空,
+       串入的标题/消息永远清不掉 */
+    post('sideItems', out);
+    diag('build333 sideItems=' + out.length);
+  }
+  function refreshLeft333() {
+    if (IN_FRAME) return;
+    var now = Date.now();
+    if (now - lastLeftAt333 < 5000) return;
+    lastLeftAt333 = now;
+    scrapeConversations(false);
+    scrapeSideItems(false);
+  }
+  function clickConv(id) {
+    /* build333 主聊天回切:已在主聊天只重刮,不导航不丢消息;
+       在侧聊则回HOME(path=/主聊天) */
+    if (id === 'muse-main') {
+      if (convId333() === 'muse-main') convOverride333 = '';
+      /* 导航回HOME时不清override:清了之后导航完成前刮到的
+         侧聊消息会被记成主聊天;新页桥重注override自然归零,
+         导航失败则override保留与页面一致 */
+      else location.href = HOME;
+      return true;
+    }
+    /* 索引元素可能已detach(列表重渲染):旧版照点无反应却报
+       成功,还把override设成目标行,当前页消息串到目标会话。
+       detach先重刮历史重建索引。 */
+    if (convIndex333[id] && !convIndex333[id].isConnected)
+      collectConversations333();
+    if (convIndex333[id] && convIndex333[id].isConnected) {
+      /* href型id靠路由定cid,不预设override(预设后导航前
+         当前页消息会被记到目标cid);只有无路由的muse-row
+         浮层行才需要override */
+      if (/^muse-row:/.test(id || '')) convOverride333 = id;
+      return clickEl(convIndex333[id]);
+    }
+    var links = all('a[href]');
+    for (var i = 0; i < links.length; i++) {
+      var href = attr(links[i], 'href');
+      var path = href;
+      try {
+        var u = new URL(href, location.href);
+        path = u.pathname + u.search;
+      } catch (e) {}
+      if (path === id || href === id) {
+        return clickEl(links[i]);
+      }
+    }
+    /* muse-row行元素已换:重刮历史重建索引再点 */
+    if (/^muse-row:/.test(id || '')) {
+      collectConversations333();
+      if (convIndex333[id] && convIndex333[id].isConnected) {
+        convOverride333 = id;
+        return clickEl(convIndex333[id]);
+      }
+    }
+    return false;
+  }
+  /* build340 六家删除真生效。build339 真机 DeepSeek
+     stage=menu-no-item 试=contextmenu,longpress:more 路根本没生成,
+     即行内更多钮没被定位到。339 的 more339 只认行内
+     button/icon/svg 且要求尺寸>=8、中心在行右55%、单次扫描:
+     钮在 <a> 外的同行兄弟节点、hover 才露(display:none/零尺寸,
+     合成 hover 无坐标且触发不了 CSS :hover)、哈希类名 div 图标钮
+     全被过滤;豆包/Muse 同类菜单没找到删除。340 改:
+     ①不点开会话:行域向上扩到不含别会话的最高祖先(钮常是链接的
+       兄弟),标记行域注入 reveal 样式拉回 opacity/visibility;
+       候选多路:标签/aria-haspopup/选择器/elementFromPoint 行右端/
+       svg 图标/行内任意小方块(cursor:pointer),零尺寸隐藏钮也收
+       (合成点击对 display:none 元素照样触发 React 处理器),
+       按最右优先排序,前三个候选逐个试,不只试第一个。
+     ②真实指针序列:带坐标 hover(pointerover/mouseover/mouseenter/
+       pointermove/mousemove 到行右端+祖先链)后轮询等钮露出来再扫;
+       点击 pointerdown/mousedown/pointerup/mouseup/click 全序列
+       (PointerEvent+坐标+buttons),另备 touch 序列与纯 click 路;
+       contextmenu/longpress 带坐标打在行域上;点击 capture 阶段
+       preventDefault 挡住钮在 <a> 内时冒泡导航点开会话(不 stop,
+       菜单处理器照常收到)。
+     ③菜单 portal 轮询:容器含 role=menu/listbox、menu/dropdown/
+       popover/popup/portal/overlay 类、Radix popper、body 末尾直子
+       portal 与行域本身;菜单项只认精确白名单(删除/删掉/Delete
+       及删除对话/移入回收站等整词,逐行文本比对防快捷键后缀),
+       开菜单前快照排除全局同名,残留菜单贴近本行才认;别会话行内
+       同名元素不点。每路等 1.5s 轮询,路间 Escape 关残留。
+     ④确认弹窗限定 daConfirmDelete340:只点删除类弹窗(dialog/
+       alertdialog/aria-modal/modal 类,或含删除文案且有取消钮的
+       popconfirm/portal)内的精确白名单钮,轮询等弹窗,不全局找。
+     ⑤回读行消失才成功:daDeleteOne334 连续两轮列表无此行(同 id
+       归一比对)且删前在列表/请求2xx/确认已点之一才报成功。
+     主聊天 muse-main 入口即拒,不碰。诊断 stage 保留
+     (row-not-found/menu-no-item)+试过的路+钮数+菜单文本样本。 */
+  /* build347 只删真实cid/去重节流/发送幂等共用件(六桥同口径)。
+     虚拟键local:无真实cid不开菜单;id只认精确相等或路径段相等,
+     不用endsWith/includes后缀误判;pendingDelete防重入;
+     发送同文本+附件签名3s短窗只发一次;登录轮询单例登录后清理。 */
+  function daIsVirtual347(id) { /*347*/
+    return /^local:/i.test(String(id || ''));
+  }
+  function daSeg347(s) { /*347 路径末段(裸cid即本身) */
+    s = String(s == null ? '' : s).replace(/^muse-row:/, '');
+    try { s = new URL(s, location.href).pathname; } catch (e) {}
+    s = s.replace(/[?#].*$/, '').replace(/\/+$/, '');
+    var parts = s.split('/').filter(function (p) { return p; });
+    var seg = parts.length ? parts[parts.length - 1] : '';
+    try { seg = decodeURIComponent(seg); } catch (e2) {}
+    return seg;
+  }
+  function daExactId347(a, b) { /*347 精确/路径段相等,后缀不算 */
+    if (a == null || b == null) return false;
+    var sa = String(a), sb = String(b);
+    if (!sa || !sb) return false;
+    if (daIsVirtual347(sa) || daIsVirtual347(sb)) return sa === sb;
+    if (sa === sb) return true;
+    var na = daIdNorm340(sa), nb = daIdNorm340(sb);
+    if (na && na === nb) return true;
+    var ga = daSeg347(sa), gb = daSeg347(sb);
+    if (!ga || ga !== gb) return false;
+    if (/^(chat|c|app|main|new|home|index)$/i.test(ga)) return false;
+    return sa.indexOf('/') >= 0 || sb.indexOf('/') >= 0 ||
+      /^muse-row:/.test(sa) || /^muse-row:/.test(sb);
+  }
+  function daPathHasSeg347(path, id) { /*347 路径段集合查id */
+    var seg = daSeg347(id);
+    if (!seg) return false;
+    var set = new Set(String(path || '').split('/').filter(Boolean));
+    return set.has(seg);
+  }
+  function daPendingSet347() { /*347 pendingDelete集合 */
+    if (!window.__daPendingDelete347)
+      window.__daPendingDelete347 = new Set();
+    return window.__daPendingDelete347;
+  }
+  function daPendingAdd347(id) { /*347 已在删/排队返回false防重入 */
+    var s = daPendingSet347(), k = String(id || '');
+    if (s.has(k)) return false;
+    s.add(k); return true;
+  }
+  function daPendingDel347(id) { /*347 */
+    try { daPendingSet347().delete(String(id || '')); } catch (e) {}
+  }
+  function daAttachSig347(files) { /*347 附件签名:名/类型/长度/首尾哈希 */
+    return (files || []).map(function (f) {
+      var b = String((f && (f.b64 || f.data)) || '');
+      var h = 0, sample = b.slice(0, 64) + b.slice(-64);
+      for (var i = 0; i < sample.length; i++)
+        h = ((h << 5) - h + sample.charCodeAt(i)) | 0;
+      return [(f && f.name) || '', (f && (f.mime || f.type)) || '',
+        b.length, h].join(':');
+    }).join('|');
+  }
+  function daSendOnce347(key) { /*347 同键3s短窗只发一次 */
+    var now = Date.now();
+    var m = window.__daSendOnce347 ||
+      (window.__daSendOnce347 = new Map());
+    if (m.has(key) && now - m.get(key) < 3000) return false;
+    m.set(key, now);
+    if (m.size > 64) m.forEach(function (at, k) {
+      if (now - at >= 3000) m.delete(k);
+    });
+    return true;
+  }
+  function daSendRelease347(key) { /*347 明确未发出时释放幂等键*/
+    try { if (window.__daSendOnce347) window.__daSendOnce347.delete(key); }
+    catch (e) {}
+  }
+  function daStopLoginPoll347() { /*347 登录后清理轮询 */
+    if (window.__daLoginPoll347) clearInterval(window.__daLoginPoll347);
+    if (window.__daLoginPoll286) clearInterval(window.__daLoginPoll286);
+    window.__daLoginPoll347 = null;
+    window.__daLoginPoll286 = null;
+  }
+  function daEnsureLoginPoll347() { /*347 登录轮询单例 */
+    if (window.__daLoginPoll347 || window.__daLoginPoll286) return;
+    if (window.__daLoginState286 === 1) return;
+    try {
+      if (typeof lastLoginState !== 'undefined' &&
+          lastLoginState === 'in') return;
+    } catch (e) {}
+    window.__daLoginPoll347 = setInterval(function () {
+      try {
+        var need347 = checkLogin();
+        var logged347 = window.__daLoginState286 === 1;
+        try {
+          if (typeof lastLoginState !== 'undefined' &&
+              lastLoginState === 'in') logged347 = true;
+        } catch (e2) {}
+        if (!need347 && logged347) daStopLoginPoll347(); /*347*/
+      } catch (e3) {}
+    }, 5000);
+  }
+  function daNorm340(s) {
+    return String(s == null ? '' : s).replace(/\s+/g, '')
+      .replace(/[›»>…·]+$/, '');
+  }
+  function daText340(el) {
+    return el ? (el.innerText || el.textContent || '') : '';
+  }
+  function daRect340(el) {
+    try { return el.getBoundingClientRect(); }
+    catch (e) {
+      return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    }
+  }
+  function daVis340(el) {
+    if (!el) return false;
+    var r = daRect340(el);
+    if (r.width <= 0 || r.height <= 0) return false;
+    try {
+      var st = daStyle346(el);
+      if (st.display === 'none' || st.visibility === 'hidden') return false;
+    } catch (e) {}
+    return true;
+  }
+  /* build341 DeepSeek删除要点补齐:清空全部类永不点(菜单/确认同) */
+  function daBadWord341(t) {
+    return /清空全部|清空所有|删除全部|删除所有|全部删除|全部清空|clear\s*all|delete\s*all/i
+      .test(String(t || ''));
+  }
+  function daWords340(words) {
+    var w = (words || []).slice(), j = w.join('|');
+    if (/删除|删掉|Delete/i.test(j))
+      w = w.concat(['删除', '删掉', '删除对话', '删掉对话', '删除聊天',
+        '删除会话', '删除此对话', '删除这个对话', '删除该对话',
+        '删除这条对话', '删除此聊天', '移入回收站', '移到回收站',
+        '放入回收站', 'Delete', 'Delete chat', 'Delete conversation',
+        'Move to trash']);
+    if (/重命名|Rename/i.test(j))
+      w = w.concat(['修改名称', '编辑名称', 'Rename chat', 'Edit name']);
+    var seen = {}, out = [];
+    w.forEach(function (x) {
+      var k = daNorm340(x).toLowerCase();
+      if (k && !seen[k]) { seen[k] = 1; out.push(x); }
+    });
+    return out;
+  }
+  function daIdNorm340(s) {
+    s = String(s == null ? '' : s);
+    try {
+      var u = new URL(s, location.href);
+      s = u.pathname + u.search;
+    } catch (e) {}
+    return s.replace(/\/+$/, '');
+  }
+  function daSameConv340(c, id) { /*347 精确id/路径段,不后缀误判 */
+    if (!c || c.id == null) return false;
+    return daExactId347(c.id, id) ||
+      !!(c.href && daExactId347(c.href, id));
+  }
+  function daEv340(el, type, x, y, button, pointerType) {
+    var down = /down|contextmenu/.test(type);
+    var opts = { bubbles: true, cancelable: true, view: window,
+      clientX: x, clientY: y, screenX: x, screenY: y,
+      button: button || 0,
+      buttons: down ? (button === 2 ? 2 : 1) : 0,
+      pointerId: 1, pointerType: pointerType || 'mouse',
+      isPrimary: true, detail: type === 'click' ? 1 : 0 };
+    try {
+      el.dispatchEvent((type.indexOf('pointer') === 0 && window.PointerEvent)
+        ? new PointerEvent(type, opts) : new MouseEvent(type, opts));
+    } catch (e) {
+      try { el.dispatchEvent(new MouseEvent(type, opts)); } catch (e2) {}
+    }
+  }
+  function daHover340(el, x, y) {
+    if (!el) return;
+    var r = daRect340(el);
+    if (x == null) x = r.left + r.width / 2;
+    if (y == null) y = r.top + r.height / 2;
+    var n = el;
+    for (var i = 0; i < 7 && n && n !== document.body; i++) {
+      ['pointerover', 'mouseover', 'pointerenter', 'mouseenter',
+       'pointermove', 'mousemove'].forEach(function (t) {
+        daEv340(n, t, x, y, 0, 'mouse'); });
+      n = n.parentElement;
+    }
+  }
+  /* 真实指针全序列;mode: mouse / touch / click(纯 el.click) */
+  function daPress340(el, mode, fx, fy) {
+    if (!el) return;
+    var r = daRect340(el);
+    var x = r.width > 0 ? r.left + r.width / 2 : (fx != null ? fx : r.left);
+    var y = r.height > 0 ? r.top + r.height / 2 : (fy != null ? fy : r.top);
+    daHover340(el, x, y);
+    if (mode === 'click') { try { el.click(); } catch (e) {} return; }
+    var pt = mode === 'touch' ? 'touch' : 'mouse';
+    if (mode === 'touch') {
+      try {
+        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true,
+          cancelable: true, touches: [new Touch({ identifier: 1,
+            target: el, clientX: x, clientY: y })] }));
+      } catch (e) {}
+    }
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
+      .forEach(function (t) { daEv340(el, t, x, y, 0, pt); });
+    if (mode === 'touch') {
+      try {
+        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true,
+          cancelable: true, touches: [] }));
+      } catch (e) {}
+    }
+  }
+  function daEscape340() {
+    daRoots346().forEach(function (r346) {
+      var d346 = r346.body ? r346 : (r346.host ? r346.host.ownerDocument : null);
+      if (!d346 || !d346.dispatchEvent) return;
+      try {
+        d346.dispatchEvent(new KeyboardEvent('keydown',
+          { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+        d346.dispatchEvent(new KeyboardEvent('keyup',
+          { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+      } catch (e) {}
+    });
+  }
+
+  /* build346 侧栏白名单/跨根菜单/删除取消/缓存上限共用件(六桥同口径)。
+     sideItems只留新建/搜索/历史/账号设置;探索智能体模型插件项目
+     帮助升级下载会员推广等一律不进。豆包云电脑是胶囊定位内部入口
+     (原生不上左卡),保留kind=cloud防砍功能,其余五家不收。 */
+  function daSideKind346(label, el) {
+    var lab = String(label || '').replace(/\s+/g, '');
+    var hint = lab;
+    try {
+      hint += ' ' + ((el && el.getAttribute && (el.getAttribute('aria-label') || '')) || '') +
+        ' ' + ((el && el.getAttribute && (el.getAttribute('title') || '')) || '') +
+        ' ' + ((el && el.getAttribute && (el.getAttribute('data-testid') || '')) || '') +
+        ' ' + ((el && el.getAttribute && (el.getAttribute('href') || '')) || '');
+    } catch (e) {}
+    if (/云电脑/.test(lab)) {
+      try { if (typeof CFG !== 'undefined' && CFG.name === '豆包') return 'cloud'; } catch (e2) {}
+      return '';
+    }
+    if (/探索|发现|智能体|插件|模型|项目|帮助|升级|下载|会员|推广|活动|广场|充值|订阅|付费|邀请|反馈|客服|工作区|文件管理|导出|导入|创作中心|工具箱|应用中心|GPTs|Explore|Discover|Agent|Plugin|Model|Project|Help|Upgrade|Download|Premium|Subscribe|Billing|Plus/i.test(lab)) return '';
+    if (/新对话|新建对话|新建会话|新聊天|新建聊天|开启新对话|开始新对话|^新建$|Newchat|Newconversation/i.test(lab) ||
+        /create-new-chat|new-chat|new_conversation/i.test(hint)) return 'new';
+    if (/搜索|Search/i.test(lab) || /search-chats|search_chats/i.test(hint)) return 'search';
+    if (/历史对话|历史记录|对话历史|聊天记录|查看历史|全部对话|最近对话|^历史$|History/i.test(lab)) return 'history';
+    if (/账号设置|账户设置|账号|账户|个人中心|个人设置|^设置$|Settings|Account|Profile/i.test(lab) ||
+        /\/(settings|account)(\/|$|\?)/i.test(hint)) return 'account';
+    return '';
+  }
+  /* 主聊天/无真实cid合成主行不可删(deleteAll与单删同口径) */
+  function daIsMainConv346(id, title) {
+    if (String(title || '').trim() === '主聊天') return true;
+    var s = String(id || '');
+    if (daIsVirtual347(s)) return true; /*347 local:虚拟键不可删 */
+    var p = s.replace(/^[a-z]+:\/\/[^/]+/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+    return !s || s === 'muse-main' || s === '/' || s === 'main' ||
+      /^[^/]+-main$/.test(s) || /^idx_\d+_主聊天$/.test(s) ||
+      ['', '/home', '/index', '/new', '/chat', '/c', '/app', '/main',
+       'home', 'index', 'new', 'chat', 'app'].indexOf(p) >= 0;
+  }
+  function daStyle346(el) {
+    try {
+      var w = (el && el.ownerDocument && el.ownerDocument.defaultView) || window;
+      return w.getComputedStyle(el);
+    } catch (e) {
+      return { display: '', visibility: '', opacity: '1', position: '',
+               cursor: '', zIndex: '0' };
+    }
+  }
+  /* 删除菜单跨document/同源iframe/shadowRoot查找:根集900ms缓存,
+     菜单轮询(140ms)不每轮全量扫宿主;跨域iframe不可达跳过不假装。 */
+  var daRootsCache346 = { at: 0, roots: null };
+  function daRoots346() {
+    var now = Date.now();
+    if (daRootsCache346.roots && now - daRootsCache346.at < 900)
+      return daRootsCache346.roots;
+    var roots = [], docs = [document], seenDoc347 = new Set([document]), seenRoot347 = new Set(); /*347 Set索引避O(n^2)*/
+    for (var di = 0; di < docs.length && di < 8; di++) {
+      var doc = docs[di];
+      roots.push(doc); seenRoot347.add(doc); /*347*/
+      var frames = [];
+      try { frames = doc.querySelectorAll('iframe'); } catch (e) {}
+      for (var fi = 0; fi < frames.length && docs.length < 8; fi++) {
+        try {
+          var fd = frames[fi].contentDocument;
+          if (fd && !seenDoc347.has(fd)) { seenDoc347.add(fd); docs.push(fd); } /*347*/
+        } catch (e2) {}
+      }
+    }
+    var queue = roots.slice();
+    for (var qi = 0; qi < queue.length && roots.length < 32; qi++) {
+      var els = [];
+      try { els = queue[qi].querySelectorAll('*'); } catch (e3) {}
+      for (var ei = 0; ei < els.length && ei < 6000 && roots.length < 32; ei++) {
+        var sr = null;
+        try { sr = els[ei].shadowRoot; } catch (e4) {}
+        if (sr && !seenRoot347.has(sr)) { seenRoot347.add(sr); roots.push(sr); queue.push(sr); } /*347*/
+      }
+    }
+    daRootsCache346 = { at: now, roots: roots };
+    return roots;
+  }
+  function daQueryAll346(sel) {
+    var out = [], seen347 = new Set(); /*347 Set去重避全扫O(n^2)*/
+    daRoots346().forEach(function (r) {
+      if (out.length >= 4000 || !r.querySelectorAll) return;
+      try {
+        var els = r.querySelectorAll(sel);
+        for (var i = 0; i < els.length && out.length < 4000; i++)
+          if (!seen347.has(els[i])) { seen347.add(els[i]); out.push(els[i]); } /*347*/
+      } catch (e) {}
+    });
+    return out;
+  }
+  /* imgDataCache上限36条LRU淘汰(pending30s内不淘汰),防dataURL无限涨 */
+  var daImgMeta346 = {};
+  function daImgPut346(src, val) {
+    imgDataCache[src] = val;
+    daImgMeta346[src] = Date.now();
+    var keys = Object.keys(imgDataCache);
+    if (keys.length <= 36) return;
+    keys.sort(function (a, b) {
+      return (daImgMeta346[a] || 0) - (daImgMeta346[b] || 0);
+    });
+    for (var i = 0; i < keys.length; i++) {
+      if (Object.keys(imgDataCache).length <= 36) break;
+      var k = keys[i];
+      if (imgDataCache[k] === 'pending' &&
+          Date.now() - (daImgMeta346[k] || 0) < 30000) continue;
+      delete imgDataCache[k]; delete daImgMeta346[k];
+    }
+  }
+  /* 终局补刮等延时任务单例:同key只留最新一条,不叠timer */
+  function daLater346(key, fn, ms) {
+    var m = window.__daLater346 || (window.__daLater346 = {});
+    if (m[key]) clearTimeout(m[key]);
+    m[key] = setTimeout(function () { m[key] = null; fn(); }, ms);
+  }
+  function daProvider346() {
+    try { if (typeof CFG !== 'undefined' && CFG.name) return CFG.name; } catch (e) {}
+    return 'Muse';
+  }
+  /* 一键删取消:provider隔离=每桥独立闭包/独立handler,进度带provider;
+     正在删的一条等菜单/确认/回读收尾后停,不中途掐断致状态不明。
+     ack用running不终结原生任务队列,终态cancelled由deleteAll收尾发。 */
+  var daClearCancel346 = false;
+  function daCancelDeleteAll346() {
+    daClearCancel346 = true;
+    (window.__daDelQueue341 || []).forEach(function (q347) { daPendingDel347(q347); }); /*347 取消排队释放pending*/
+    window.__daDelQueue341 = []; /* 排队未跑的单删一并取消 */
+    var running = false;
+    try { running = !!clearAllRunning; } catch (e) {}
+    post('clearAllProgress', {
+      state: running ? 'running' : 'cancelled',
+      done: 0, total: 0, remaining: -1, failed: 0,
+      provider: daProvider346(),
+      message: running ? '正在取消清除（当前一条删完即停）…'
+                       : '已取消清除' });
+  }
+
+  /* 确认弹窗:只点删除类弹窗内精确白名单钮,轮询;无弹窗超时
+     cb(false)(直删无确认由删后列表回读判定,不假报确认已点)。 */
+  function daConfirmDelete340(cb, maxMs) {
+    var order = ['确认删除', '确定删除', '确认删除对话', '删除对话',
+      '删除', '删掉', '确定', '确认', 'Confirm delete', 'Delete',
+      'Confirm'];
+    var want = {};
+    order.forEach(function (w, i) { want[daNorm340(w).toLowerCase()] = i; });
+    var waited = 0;
+    (function poll() {
+      var conts = [], seenC347 = new Set(); /*347*/
+      function addC(c) {
+        if (c && !seenC347.has(c)) { seenC347.add(c); conts.push(c); }
+      }
+      try {
+        daQueryAll346('[role="alertdialog"],[role="dialog"],' +
+          '[aria-modal="true"],[class*="modal"],[class*="Modal"],' +
+          '[class*="dialog"],[class*="Dialog"],[class*="popconfirm"],' +
+          '[class*="Popconfirm"],[class*="popover"],[class*="Popover"],' +
+          '[class*="confirm" i],[class*="alert" i]')
+          .forEach(addC);
+      } catch (e) {}
+      try {
+        daRoots346().forEach(function (r346) {
+          var kids = r346.body ? r346.body.children : (r346.children || []);
+          for (var ki = Math.max(0, kids.length - 12); ki < kids.length; ki++)
+            addC(kids[ki]);
+        });
+      } catch (e) {}
+      var best = null, bestRank = 99, bestWord = '';
+      conts.forEach(function (c) {
+        if (!c.querySelectorAll || !daVis340(c)) return;
+        var cr = daRect340(c);
+        if (cr.width < 120 || cr.height < 48) return;
+        var ctext = daText340(c);
+        if (daBadWord341(ctext)) return; /* build341 清空全部弹窗不点 */
+        if (!/删除|删掉|回收站|delete|trash/i.test(ctext)) return;
+        var dialogish = /dialog|modal/i.test(
+          (c.getAttribute && (c.getAttribute('role') || '')) + ' ' +
+          (typeof c.className === 'string' ? c.className : '') + ' ' +
+          ((c.getAttribute && c.getAttribute('aria-modal')) || ''));
+        var hasCancel = /取消|Cancel/i.test(ctext);
+        if (!dialogish && !hasCancel) return;
+        var els = c.querySelectorAll(
+          'button,[role="button"],a,[class*="btn"],div,span');
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          if (!daVis340(el)) continue;
+          var lines = daText340(el).split('\n');
+          var rank = 99, word = '';
+          lines.forEach(function (ln) {
+            var k = daNorm340(ln).toLowerCase();
+            if (want[k] !== undefined && want[k] < rank) {
+              rank = want[k]; word = order[want[k]];
+            }
+          });
+          var lab = daNorm340((el.getAttribute &&
+            el.getAttribute('aria-label')) || '').toLowerCase();
+          if (want[lab] !== undefined && want[lab] < rank) {
+            rank = want[lab]; word = order[want[lab]];
+          }
+          if (rank >= 99) continue;
+          var inner = false;
+          if (el.children)
+            for (var k2 = 0; k2 < el.children.length; k2++)
+              if (daNorm340(daText340(el.children[k2])) ===
+                  daNorm340(daText340(el))) { inner = true; break; }
+          if (inner) continue;
+          var er = daRect340(el);
+          if (er.height < 18 || er.height > 84 || er.width < 32) continue;
+          if (rank < bestRank) { bestRank = rank; best = el; bestWord = word; }
+        }
+      });
+      if (best) {
+        var target = best;
+        for (var d = 0; d < 3 && target.parentElement; d++) {
+          if (target.tagName === 'BUTTON' || (target.getAttribute &&
+              target.getAttribute('role') === 'button')) break;
+          var cur = '';
+          try { cur = daStyle346(target).cursor; } catch (e) {}
+          if (cur === 'pointer') break;
+          target = target.parentElement;
+        }
+        daPress340(target, 'mouse');
+        try {
+          post('diagnostic', 'build341 删除确认弹窗内 点「' + bestWord + '」');
+        } catch (e) {}
+        cb(true, bestWord);
+        return;
+      }
+      waited += 180;
+      if (waited < (maxMs || 3000)) { setTimeout(poll, 180); return; }
+      cb(false, '');
+    })();
+  }
+  function convMenuAction(id, words, done, fail) {
+    var isDelete = /删除|删掉|Delete/i.test((words || []).join('|'));
+    var tried = [], finished = false, btnInfo = 'none/0', lastSample = '';
+    if (daIsVirtual347(id)) { /*347 虚拟键不开菜单 */
+      var mv347 = '本地虚拟条目无真实cid，未开菜单（build347 stage=unsupported reason=already-gone）';
+      if (fail) fail(mv347); else post('error', mv347);
+      return;
+    }
+    if (daIsMainConv346(id, '')) { /* build346 主聊天不可删/重命名 */
+      var m0 = '主聊天不支持删除/重命名（build340 stage=unsupported）';
+      if (fail) fail(m0); else post('error', m0);
+      return;
+    }
+    var want = {};
+    daWords340(words).forEach(function (w) {
+      want[daNorm340(w).toLowerCase()] = w;
+    });
+    function convSels340() {
+      try {
+        if (typeof CFG !== 'undefined' && CFG.convSelectors)
+          return CFG.convSelectors;
+      } catch (e) {}
+      return [];
+    }
+    function findAnchor340() {
+      try {
+        if (typeof convIndex333 !== 'undefined' && convIndex333[id])
+          return convIndex333[id];
+      } catch (e) {}
+      if (/^muse-row:/.test(id)) {
+        try {
+          if (typeof collectConversations333 === 'function') {
+            collectConversations333();
+            if (typeof convIndex333 !== 'undefined' && convIndex333[id])
+              return convIndex333[id];
+          }
+        } catch (e) {}
+      }
+      var links = daQueryAll346('a[href]');
+      for (var i = 0; i < links.length; i++) {
+        var h = links[i].getAttribute('href') || '';
+        if (daExactId347(h, id)) return links[i]; /*347*/
+      }
+      var bare = String(id).replace(/^muse-row:/, '');
+      var byData = daQueryAll346('[data-id],' +
+        '[data-conversation-id],[data-chat-id],[data-thread-id],' +
+        '[data-session-id]');
+      for (var j = 0; j < byData.length; j++) {
+        var e = byData[j];
+        if (e.getAttribute('data-id') === id ||
+            e.getAttribute('data-id') === bare || /*347 精确相等*/
+            e.getAttribute('data-conversation-id') === id ||
+            e.getAttribute('data-conversation-id') === bare ||
+            e.getAttribute('data-chat-id') === bare ||
+            e.getAttribute('data-thread-id') === bare ||
+            e.getAttribute('data-session-id') === bare) return e;
+      }
+      var title = String(id).replace(/^idx_\d+_/, '');
+      var sels = convSels340().concat(
+        ['[data-testid*="conversation-item"]',
+         '[class*="conversation-item"]', '[class*="conv-item"]',
+         '[class*="history-chat-item"]']);
+      var seenE347 = new Set(); /*347*/
+      for (var s = 0; s < sels.length; s++) {
+        var els = [];
+        try { els = daQueryAll346(sels[s]); } catch (e2) {}
+        for (var k = 0; k < els.length; k++) {
+          var el = els[k];
+          if (seenE347.has(el)) continue;
+          seenE347.add(el); /*347*/
+          var a = el.tagName === 'A' ? el
+            : (el.querySelector ? el.querySelector('a[href]') : null);
+          if (a && daExactId347(a.getAttribute('href') || '', id))
+            return el; /*347*/
+          var line347 = daText340(el).trim().split('\n')[0].trim();
+          if ((el.getAttribute && el.getAttribute('data-id') === id) ||
+              (title && title !== id && (line347 === title ||
+               (title.length >= 90 && line347.indexOf(title) === 0))))
+            return el; /*347 标题精确相等,截断标题才前缀*/
+        }
+      }
+      return null;
+    }
+    function hasOtherConv340(node, anchor) {
+      var as = node.querySelectorAll ? node.querySelectorAll('a[href]') : [];
+      for (var i = 0; i < as.length; i++) {
+        var h = as[i].getAttribute('href') || '';
+        if (!daExactId347(h, id) && /*347*/
+            /\/chat\/|\/c\/|\/app\/|\/a\/chat\/|\/s\//.test(h)) return true;
+      }
+      try {
+        if (typeof convIndex333 !== 'undefined') {
+          for (var ck in convIndex333) {
+            var crow = convIndex333[ck];
+            if (crow && crow !== anchor && node.contains &&
+                node.contains(crow) &&
+                !(anchor && anchor.contains && anchor.contains(crow)))
+              return true;
+          }
+        }
+      } catch (e) {}
+      var sels = convSels340();
+      for (var s = 0; s < sels.length; s++) {
+        var els = [];
+        try { els = node.querySelectorAll(sels[s]); } catch (e) {}
+        for (var k = 0; k < els.length; k++) {
+          var el = els[k];
+          if (el === anchor) continue;
+          if (el.contains && anchor && el.contains(anchor)) continue;
+          if (anchor && anchor.contains && anchor.contains(el)) continue;
+          return true;
+        }
+      }
+      return false;
+    }
+    /* 行域:不含别会话的最高祖先,更多钮常是链接的兄弟节点 */
+    function scopeOf340(anchor) {
+      var scope = anchor, n = anchor ? anchor.parentElement : null;
+      for (var u = 0; u < 8 && n && n !== document.body; u++) {
+        if (hasOtherConv340(n, anchor)) break;
+        var r = daRect340(n);
+        if (r.height > 320) break;
+        if (r.height > 0 && r.height <= 220 && r.width <= 960) scope = n;
+        n = n.parentElement;
+      }
+      return scope;
+    }
+    function markScope340(scope) {
+      try {
+        if (!document.getElementById('da340-reveal')) {
+          var st = document.createElement('style');
+          st.id = 'da340-reveal';
+          st.textContent = '.da340row button,.da340row [role="button"],' +
+            '.da340row [aria-haspopup],.da340row [class*="icon" i],' +
+            '.da340row [class*="btn" i],.da340row [class*="more" i],' +
+            '.da340row [class*="ellipsis" i],.da340row svg,' +
+            '.da340row .da341hot{' +
+            'opacity:1!important;visibility:visible!important;' +
+            'pointer-events:auto!important}' +
+            '.da340row .da341hot{display:inline-flex!important;' +
+            'min-width:24px!important;min-height:24px!important;' +
+            'align-items:center!important;justify-content:center!important}';
+          (document.head || document.documentElement).appendChild(st);
+        }
+        try {
+          var rn346 = scope && scope.getRootNode ? scope.getRootNode() : null;
+          if (rn346 && rn346 !== document && rn346.appendChild &&
+              !(rn346.querySelector && rn346.querySelector('#da340-reveal'))) {
+            var st346 = document.createElement('style');
+            st346.id = 'da340-reveal';
+            st346.textContent = document.getElementById('da340-reveal')
+              ? document.getElementById('da340-reveal').textContent : '';
+            rn346.appendChild(st346);
+          }
+        } catch (e346b) {}
+        if (scope && scope.classList) scope.classList.add('da340row');
+      } catch (e) {}
+    }
+    function unmark340() {
+      try {
+        daQueryAll346('.da340row').forEach(function (e) {
+          e.classList.remove('da340row');
+        });
+        daQueryAll346('.da341hot').forEach(function (e) {
+          e.classList.remove('da341hot');
+        });
+      } catch (e) {}
+    }
+    function candidates340(scope, anchor) {
+      if (!scope || !scope.querySelectorAll) return [];
+      var sr = daRect340(scope), ar = daRect340(anchor || scope);
+      var midY = ar.height > 0 ? ar.top + ar.height / 2
+                               : sr.top + sr.height / 2;
+      var cand = [], seen347 = new Map(); /*347 Map索引*/
+      function consider(el, score, why) {
+        if (!el || el === scope || el === anchor) return;
+        if (el.contains && anchor && el.contains(anchor) &&
+            el !== anchor) return; /* 包住标题的壳不是钮 */
+        var lab = ((el.getAttribute && (el.getAttribute('aria-label') ||
+          el.getAttribute('title') || el.getAttribute('data-testid'))) ||
+          '') + ' ' + daText340(el);
+        if (/分享|置顶|收藏|重命名|编辑|删除|删掉|share|pin|rename|edit|delete/i
+            .test(lab) &&
+            !/更多|选项|菜单|more|options|menu/i.test(lab)) return;
+        if (daNorm340(daText340(el)).length > 6) return;
+        var r = daRect340(el);
+        if (r.width > 76 || r.height > 76) return;
+        var s = score;
+        if (r.width >= 8 && r.height >= 8) {
+          var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+          /* 钮中心须与本行同带,防行域含邻行时点到别行更多钮 */
+          if (ar.height >= 18) {
+            if (cy < ar.top - 12 || cy > ar.bottom + 12) return;
+          } else if (r.bottom < sr.top - 6 || r.top > sr.bottom + 6)
+            return;
+          if (sr.width > 80 && cx < sr.left + sr.width * 0.4) return;
+          s += cx / 8 - Math.abs(cy - midY);
+          try {
+            var st = daStyle346(el);
+            if (st.display === 'none' || st.visibility === 'hidden')
+              s -= 160;
+            else if (parseFloat(st.opacity) > 0.05) s += 60;
+          } catch (e) {}
+        } else {
+          /* hover 才露的零尺寸钮:只收有明确信号的,且须在标题之后 */
+          if (!/label|haspopup|selector|svg|point/.test(why)) return;
+          var after = anchor && anchor.contains && anchor.contains(el);
+          if (!after && anchor && el.compareDocumentPosition) {
+            try {
+              after = !!(anchor.compareDocumentPosition(el) &
+                Node.DOCUMENT_POSITION_FOLLOWING);
+            } catch (e) {}
+          }
+          if (!after) return;
+          try {
+            if (typeof convIndex333 !== 'undefined') {
+              for (var ck2 in convIndex333) {
+                var crow2 = convIndex333[ck2];
+                if (crow2 && crow2 !== anchor && crow2.contains &&
+                    crow2.contains(el)) return;
+              }
+            }
+          } catch (e) {}
+          s -= 140;
+        }
+        if (el.tagName === 'BUTTON' || (el.getAttribute &&
+            el.getAttribute('role') === 'button')) s += 60;
+        if (el.getAttribute && el.getAttribute('aria-haspopup')) s += 80;
+        var idx = seen347.has(el) ? seen347.get(el) : -1; /*347*/
+        if (idx >= 0) {
+          if (s > cand[idx].score) {
+            cand[idx].score = s; cand[idx].why = why;
+          }
+          return;
+        }
+        seen347.set(el, cand.length); /*347*/
+        /* build341 零/小尺寸钮强制24热区+可见性提升(CSS在markScope) */
+        try {
+          if ((r.width < 24 || r.height < 24) && el.classList)
+            el.classList.add('da341hot');
+        } catch (e) {}
+        cand.push({ el: el, score: s, why: why });
+      }
+      var labeled = scope.querySelectorAll(
+        'button,[role="button"],[aria-label],[title],[data-testid]');
+      for (var i = 0; i < labeled.length; i++) {
+        var b = labeled[i];
+        var l = ((b.getAttribute && (b.getAttribute('aria-label') ||
+          b.getAttribute('title') || b.getAttribute('data-testid'))) ||
+          '') + ' ' + daText340(b);
+        if (/更多|选项|菜单|more|options|menu|⋯|…|\.\.\./i.test(l))
+          consider(b, 1000, 'label');
+        else if (b.getAttribute && b.getAttribute('aria-haspopup'))
+          consider(b, 900, 'haspopup');
+      }
+      ['[aria-haspopup="menu"]', '[aria-haspopup="true"]',
+       '[aria-expanded]', '[data-testid*="more" i]',
+       '[data-testid*="menu" i]', '[data-testid*="option" i]',
+       '[class*="more" i]', '[class*="ellipsis" i]',
+       '[class*="menu-btn" i]', '[class*="option" i]'].forEach(
+        function (sel) {
+          var els = [];
+          try { els = scope.querySelectorAll(sel); } catch (e) {}
+          for (var k = 0; k < els.length; k++)
+            consider(els[k], 800, 'selector');
+        });
+      /* 行右端命中测试:绝对定位的钮不在行 DOM 内也能抓到 */
+      if (document.elementFromPoint && sr.width > 0 &&
+          scope.ownerDocument === document) {
+        [10, 18, 26, 38, 54].forEach(function (off) {
+          var hit = null;
+          try {
+            hit = document.elementFromPoint(sr.right - off, midY);
+          } catch (e) {}
+          var n = hit;
+          for (var up = 0; up < 4 && n && n !== scope; up++) {
+            if (scope.contains && scope.contains(n))
+              consider(n, 700 - off, 'point');
+            n = n.parentElement;
+          }
+        });
+      }
+      var icons = scope.querySelectorAll(
+        'button,[role="button"],[class*="icon" i],[class*="btn" i],svg');
+      for (var g = 0; g < icons.length; g++) {
+        var e2 = icons[g];
+        if (String(e2.tagName).toLowerCase() === 'svg') {
+          var p = e2.parentElement;
+          for (var up2 = 0; up2 < 3 && p && p !== scope; up2++) {
+            var pr = daRect340(p);
+            if (pr.width >= 10 && pr.width <= 76 &&
+                pr.height >= 10 && pr.height <= 76) { e2 = p; break; }
+            p = p.parentElement;
+          }
+          consider(e2, 420, 'svg');
+        } else consider(e2, 380, 'geo');
+      }
+      /* 哈希类名小方块:行内任意小元素带 svg 或 cursor:pointer */
+      var all = scope.querySelectorAll('*');
+      for (var v = 0; v < all.length && v < 400; v++) {
+        var dv = all[v], dr = daRect340(dv);
+        if (dr.width < 10 || dr.width > 64 ||
+            dr.height < 10 || dr.height > 64) continue;
+        var hasSvg = dv.querySelector && dv.querySelector('svg');
+        var cur = '';
+        try { cur = daStyle346(dv).cursor; } catch (e3) {}
+        if (hasSvg || cur === 'pointer')
+          consider(dv, 320, hasSvg ? 'svg' : 'geo');
+      }
+      cand.sort(function (a, b2) { return b2.score - a.score; });
+      var out = [];
+      cand.forEach(function (c) {
+        var nested = out.some(function (o) {
+          return o.el !== c.el && o.el.contains && o.el.contains(c.el);
+        });
+        if (!nested) out.push(c);
+      });
+      return out;
+    }
+    function menuContainers340(scope) {
+      var out = [], seen347 = new Set(); /*347*/
+      function add(c) {
+        if (c && !seen347.has(c)) { seen347.add(c); out.push(c); }
+      }
+      try {
+        daQueryAll346('[role="menu"],[role="listbox"],' +
+          '[class*="menu" i],[class*="dropdown" i],[class*="popover" i],' +
+          '[class*="popup" i],[class*="portal" i],[class*="overlay" i],' +
+          '[data-radix-popper-content-wrapper],[data-testid*="menu" i]')
+          .forEach(add);
+      } catch (e) {}
+      try {
+        daRoots346().forEach(function (r346) {
+          var kids = r346.body ? r346.body.children : (r346.children || []);
+          for (var ki = Math.max(0, kids.length - 15); ki < kids.length; ki++)
+            add(kids[ki]);
+        });
+      } catch (e) {}
+      if (scope) add(scope);
+      return out;
+    }
+    function menuHits340(before, scope) {
+      var sr = scope ? daRect340(scope)
+                     : { right: 0, top: 0, height: 0 };
+      var ax = sr.right, ay = sr.top + sr.height / 2;
+      var hits = [], seenEl347 = new Set(); /*347*/
+      var beforeSet347 = before ? new Set(before) : null; /*347 快照Set查*/
+      menuContainers340(scope).forEach(function (c) {
+        if (!c.querySelectorAll) return;
+        if (c !== scope && !daVis340(c)) return;
+        var cr = daRect340(c);
+        if (c !== scope && (cr.width < 40 || cr.width > 720 ||
+            cr.height < 18 || cr.height > 760)) return;
+        var els = c.querySelectorAll(
+          '[role="menuitem"],button,a,li,div,span,[aria-label]');
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          if (seenEl347.has(el)) continue; /*347*/
+          if (!daVis340(el)) continue;
+          var word = null;
+          daText340(el).split('\n').forEach(function (ln) {
+            var w = want[daNorm340(ln).toLowerCase()];
+            if (w && !word) word = w;
+          });
+          if (!word) {
+            var lab = daNorm340((el.getAttribute &&
+              el.getAttribute('aria-label')) || '').toLowerCase();
+            word = want[lab] || null;
+          }
+          if (!word || daBadWord341(daText340(el))) continue;
+          var inner = false;
+          if (el.children)
+            for (var k = 0; k < el.children.length; k++) {
+              var ct = daNorm340(daText340(el.children[k]));
+              if (ct && want[ct.toLowerCase()] === word) {
+                inner = true; break;
+              }
+            }
+          if (inner) continue;
+          var r = daRect340(el);
+          if (r.height < 14 || r.height > 92 || r.width < 28) continue;
+          var link = el.closest ? el.closest('a[href]') : null;
+          if (link && !daExactId347(link.getAttribute('href') || '', id) && /*347*/
+              /\/chat\/|\/c\/|\/app\/|\/a\/chat\//.test(
+                link.getAttribute('href') || '')) continue;
+          var dx = (r.left + r.width / 2) - ax;
+          var dy = (r.top + r.height / 2) - ay;
+          var dist = Math.sqrt(dx * dx + dy * dy);
+          /* 开菜单前已可见的同名项一律排除:可能是别行残留菜单,
+             认了会误删别对话;本行菜单被toggle关掉后后续路重开,
+             那时快照里没有它,照样能命中 */
+          if (beforeSet347 && beforeSet347.has(el)) continue; /*347*/
+          seenEl347.add(el); /*347*/
+          var bonus = (el.getAttribute &&
+            el.getAttribute('role') === 'menuitem') ? -120 : 0;
+          if (c === scope) bonus += 200;
+          hits.push({ el: el, word: word, dist: dist + bonus,
+                      portal: !(scope && scope.contains &&
+                                scope.contains(el)) });
+        }
+      });
+      /* build341 菜单扫描不只role=menu/portal容器:全局可见短文本
+         最内层精确命中兜底(无role的fixed菜单);开菜单前快照
+         (before)排除既有同名,清空全部排除,别会话行内不点,
+         须fixed/absolute或贴近本行,防点到设置页删除类入口 */
+      if (!hits.length) try { /* build346 容器已命中不跑全局全扫 */
+        var all341 = daQueryAll346(
+          'button,a,li,[role="menuitem"],[role="button"],div,span');
+        for (var gi = 0; gi < all341.length; gi++) {
+          var gel = all341[gi];
+          if (seenEl347.has(gel)) continue; /*347*/
+          if (beforeSet347 && beforeSet347.has(gel)) continue; /*347*/
+          if (gel.children && gel.children.length > 4) continue;
+          var graw = gel.textContent || '';
+          if (graw.length > 40) continue;
+          var gword = null;
+          graw.split('\n').forEach(function (ln) {
+            var gw = want[daNorm340(ln).toLowerCase()];
+            if (gw && !gword) gword = gw;
+          });
+          if (!gword) {
+            var glab = daNorm340((gel.getAttribute &&
+              gel.getAttribute('aria-label')) || '').toLowerCase();
+            gword = want[glab] || null;
+          }
+          if (!gword || daBadWord341(graw)) continue;
+          var ginner = false;
+          if (gel.children)
+            for (var gk = 0; gk < gel.children.length; gk++) {
+              var gct = daNorm340(daText340(gel.children[gk]));
+              if (gct && want[gct.toLowerCase()] === gword) {
+                ginner = true; break;
+              }
+            }
+          if (ginner || !daVis340(gel)) continue;
+          var gr = daRect340(gel);
+          if (gr.height < 14 || gr.height > 92 || gr.width < 28) continue;
+          var glink = gel.closest ? gel.closest('a[href]') : null;
+          if (glink && !daExactId347(glink.getAttribute('href') || '', id) && /*347*/
+              /\/chat\/|\/c\/|\/app\/|\/a\/chat\//.test(
+                glink.getAttribute('href') || '')) continue;
+          var gother = false;
+          try {
+            if (typeof convIndex333 !== 'undefined')
+              for (var gck in convIndex333) {
+                var grow = convIndex333[gck];
+                if (grow && grow !== scope && grow.contains &&
+                    grow.contains(gel) &&
+                    !(scope && scope.contains && scope.contains(grow))) {
+                  gother = true; break;
+                }
+              }
+          } catch (e) {}
+          if (gother) continue;
+          var gdx = (gr.left + gr.width / 2) - ax;
+          var gdy = (gr.top + gr.height / 2) - ay;
+          var gdist = Math.sqrt(gdx * gdx + gdy * gdy);
+          var gpos = '';
+          try { gpos = daStyle346(gel).position; } catch (e) {}
+          var gfixed = /fixed|absolute|sticky/.test(gpos);
+          if (!gfixed) {
+            var gp = gel.parentElement;
+            for (var gu = 0; gu < 4 && gp; gu++) {
+              try {
+                if (/fixed|absolute|sticky/.test(
+                    daStyle346(gp).position)) {
+                  gfixed = true; break;
+                }
+              } catch (e) {}
+              gp = gp.parentElement;
+            }
+          }
+          if (!gfixed && gdist > 420) continue;
+          seenEl347.add(gel); /*347*/
+          hits.push({ el: gel, word: gword,
+                      dist: gdist + (gfixed ? 60 : 160),
+                      portal: !(scope && scope.contains &&
+                                scope.contains(gel)) });
+        }
+      } catch (e) {}
+      hits.sort(function (a, b) { return a.dist - b.dist; });
+      return hits;
+    }
+    function menuSample340(scope) {
+      var out = [];
+      menuContainers340(scope).forEach(function (c) {
+        if (c === scope || out.length >= 8 || !c.querySelectorAll ||
+            !daVis340(c)) return;
+        var els = c.querySelectorAll(
+          '[role="menuitem"],button,li,div,span');
+        for (var i = 0; i < els.length && out.length < 8; i++) {
+          var t = daNorm340(daText340(els[i]));
+          if (t && t.length <= 12 && daVis340(els[i]) &&
+              out.indexOf(t) < 0) out.push(t);
+        }
+      });
+      return out.join('|');
+    }
+    function fail340(stage) {
+      if (finished) return;
+      finished = true;
+      unmark340();
+      var msg = '网页版菜单里没找到' +
+        (isDelete ? '删除' : ((words || [])[0] || '该操作')) +
+        '（build341 stage=' + stage + ' reason=' + stage + ' 试=' +
+        (tried.join(',') || '无') + ' 钮=' + btnInfo +
+        (lastSample ? ' 菜单=[' + lastSample + ']' : '') + '）';
+      try { post('diagnostic', 'build340 会话菜单失败 ' + msg); } catch (e) {}
+      if (fail) fail(msg); else post('error', msg);
+    }
+    function succeed340(hit, route, scope) {
+      if (finished) return;
+      finished = true;
+      var target = hit.el;
+      for (var d = 0; d < 4 && target.parentElement; d++) {
+        if (target.tagName === 'BUTTON' || target.tagName === 'LI' ||
+            (target.getAttribute &&
+             /^(menuitem|button)$/.test(
+               target.getAttribute('role') || ''))) break;
+        var cur = '';
+        try { cur = daStyle346(target).cursor; } catch (e) {}
+        if (cur === 'pointer') break;
+        target = target.parentElement;
+      }
+      try {
+        post('diagnostic', 'build340 会话菜单 路=' + route + ' 钮=' +
+          btnInfo + ' 菜单项=「' + hit.word + '」' +
+          (hit.portal ? ' portal' : ' 行内'));
+      } catch (e) {}
+      guardClick340(scope);
+      daPress340(target, 'mouse');
+      unmark340();
+      if (done) done();
+      setTimeout(function () {
+        try {
+          if (typeof scrapeConversations === 'function')
+            scrapeConversations(true);
+          if (typeof scrapeMessages === 'function') scrapeMessages(true);
+        } catch (e) {}
+      }, 900);
+    }
+    /* 钮在 <a> 内时挡冒泡导航(只 preventDefault 不 stopPropagation,
+       菜单处理器照常收到点击),防点开会话 */
+    function guardClick340(scope) {
+      if (!scope || !scope.addEventListener) return;
+      var h = function (ev) { try { ev.preventDefault(); } catch (e) {} };
+      try {
+        scope.addEventListener('click', h, true);
+        setTimeout(function () {
+          try { scope.removeEventListener('click', h, true); } catch (e) {}
+        }, 800);
+      } catch (e) {}
+    }
+    function pollMenu340(before, scope, route, next) {
+      var waited = 0;
+      (function poll() {
+        if (finished) return;
+        var hits = menuHits340(before, scope);
+        if (hits.length) { succeed340(hits[0], route, scope); return; }
+        waited += 70; /*352 菜单轮询加密*/
+        if (waited < 1500) { setTimeout(poll, 70); return; } /*352*/
+        lastSample = menuSample340(scope);
+        next();
+      })();
+    }
+    var deadline341 = Date.now() + 20000;
+    function runRoute340(plan, idx) {
+      if (finished) return;
+      if (Date.now() > deadline341) { fail340('timeout'); return; }
+      if (idx >= plan.length) { fail340('menu-no-item'); return; }
+      var route = plan[idx];
+      daEscape340();
+      setTimeout(function () {
+        if (finished) return;
+        var anchor = findAnchor340();
+        if (!anchor) { runRoute340(plan, idx + 1); return; }
+        var scope = scopeOf340(anchor);
+        markScope340(scope);
+        var sr = daRect340(scope);
+        var hx = sr.right - Math.min(20, sr.width * 0.08);
+        var hy = sr.top + sr.height / 2;
+        daHover340(scope, hx, hy);
+        daHover340(anchor, hx, hy);
+        setTimeout(function () {
+          if (finished) return;
+          var anchor2 = findAnchor340() || anchor;
+          var scope2 = scopeOf340(anchor2);
+          markScope340(scope2);
+          var sr2 = daRect340(scope2);
+          var x2 = sr2.right - Math.min(20, sr2.width * 0.08);
+          var y2 = sr2.top + sr2.height / 2;
+          var cands = candidates340(scope2, anchor2);
+          btnInfo = (cands.length ? cands[0].why : 'none') + '/' +
+            cands.length;
+          var before = menuHits340(null, scope2).map(function (h) {
+            return h.el;
+          });
+          var m = /^more(\d)(touch|click)?$/.exec(route);
+          if (m) {
+            var ci = parseInt(m[1], 10);
+            if (ci >= cands.length) { runRoute340(plan, idx + 1); return; }
+            tried.push(route);
+            var btn = cands[ci].el;
+            daHover340(btn, x2, y2);
+            guardClick340(scope2);
+            daPress340(btn, m[2] || 'mouse', x2, y2);
+            pollMenu340(before, scope2, route, function () {
+              runRoute340(plan, idx + 1);
+            });
+          } else if (route === 'contextmenu') {
+            tried.push(route);
+            daHover340(scope2, x2, y2);
+            ['pointerdown', 'mousedown', 'contextmenu', 'pointerup',
+             'mouseup'].forEach(function (t) {
+              daEv340(scope2, t, x2, y2, 2, 'mouse');
+              if (anchor2 !== scope2) daEv340(anchor2, t, x2, y2, 2, 'mouse');
+            });
+            pollMenu340(before, scope2, route, function () {
+              runRoute340(plan, idx + 1);
+            });
+          } else if (route === 'longpress') {
+            tried.push(route);
+            daHover340(scope2, x2, y2);
+            try {
+              scope2.dispatchEvent(new TouchEvent('touchstart',
+                { bubbles: true, cancelable: true,
+                  touches: [new Touch({ identifier: 1, target: scope2,
+                    clientX: x2, clientY: y2 })] }));
+            } catch (e) {}
+            daEv340(scope2, 'pointerdown', x2, y2, 0, 'touch');
+            daEv340(scope2, 'mousedown', x2, y2, 0, 'touch');
+            setTimeout(function () {
+              if (finished) return;
+              daEv340(scope2, 'contextmenu', x2, y2, 0, 'touch');
+              daEv340(scope2, 'pointerup', x2, y2, 0, 'touch');
+              daEv340(scope2, 'mouseup', x2, y2, 0, 'touch');
+              try {
+                scope2.dispatchEvent(new TouchEvent('touchend',
+                  { bubbles: true, cancelable: true, touches: [] }));
+              } catch (e) {}
+              pollMenu340(before, scope2, route, function () {
+                runRoute340(plan, idx + 1);
+              });
+            }, 720);
+          } else runRoute340(plan, idx + 1);
+        }, 240);
+      }, 170);
+    }
+    function openDrawer340() {
+      var btns = daQueryAll346('button,[role="button"]');
+      for (var i = 0; i < btns.length; i++) {
+        var lb = ((btns[i].getAttribute &&
+          btns[i].getAttribute('aria-label')) || '') + ' ' +
+          daText340(btns[i]);
+        if (/菜单|历史|对话列表|展开|menu|history|sidebar|☰|≡/i.test(lb) &&
+            daRect340(btns[i]).left < (window.innerWidth || 430) * 0.35) {
+          daPress340(btns[i], 'mouse');
+          return true;
+        }
+      }
+      return false;
+    }
+    var rowTries = 0;
+    (function start340() {
+      var anchor = findAnchor340();
+      if (!anchor) {
+        if (rowTries === 0) openDrawer340();
+        if (++rowTries < 8) { setTimeout(start340, 220); return; } /*352*/
+        fail340('row-not-found');
+        return;
+      }
+      var scope = scopeOf340(anchor);
+      markScope340(scope);
+      try { scope.scrollIntoView({ block: 'center' }); } catch (e) {}
+      var sr = daRect340(scope);
+      daHover340(scope, sr.right - 20, sr.top + sr.height / 2);
+      setTimeout(function () {
+        if (finished) return;
+        var a2 = findAnchor340() || anchor;
+        var s2 = scopeOf340(a2);
+        markScope340(s2);
+        var cands = candidates340(s2, a2);
+        btnInfo = (cands.length ? cands[0].why : 'none') + '/' +
+          cands.length;
+        var plan = cands.length
+          ? ['more0', 'more1', 'contextmenu', 'longpress',
+             'more0touch', 'more2', 'more0click']
+          : ['contextmenu', 'longpress', 'more0', 'more0touch',
+             'more1'];
+        runRoute340(plan, 0);
+      }, 320);
+    })();
+  }
+  function convMenu(id, words, done, fail) {
+    convMenuAction(id, words, done, fail);
+  }
+
+  function schedule() {
+    if (timer) return; /*347 schedule合并节流:50ms尾随不重置防饿死*/
+    if (window.__daSched347 && Date.now() - window.__daSched347 < 50) return; /*347 重注入双闭包合并*/
+    window.__daSched347 = Date.now(); /*347*/
+    timer = setTimeout(function () {
+      timer = null; window.__daSched347 = null; /*347*/
+      scrapeMessages(false);
+    }, 50);
+  }
+  function startObserver() {
+    if (!document.body) return;
+    if ((observer || window.__daObserver347) && window.__daObsBody346 === document.body) { daEnsureLoginPoll347(); return; } /*347 Observer单例守卫*/
+    if (observer) { try { observer.disconnect(); } catch (e346) {} observer = null; }
+    if (window.__daObserver347) { try { window.__daObserver347.disconnect(); } catch (e347) {} window.__daObserver347 = null; } /*347*/
+    window.__daObsBody346 = document.body;
+    try {
+      observer = new MutationObserver(function () { schedule(); });
+      window.__daObserver347 = observer; /*347*/
+      observer.observe(document.body,
+        { childList: true, subtree: true, characterData: true });
+    } catch (e) {
+      diag('build319 observer异常 ' + (e && e.message || e));
+    }
+    daEnsureLoginPoll347(); /*347 登录轮询单例*/
+    if (!pollTimer) {
+      pollTimer = setInterval(function () {
+        /* 生成中force一刮即可:旧版先false再true背靠背双刮,
+           第二刮还把相同表重复post给原生 */
+        scrapeMessages(wasGen);
+      }, 2000);
+    }
+  }
+  /* build335 页面落点诊断(只读,不改刮取):视口尺寸/UA类/登录态/
+     可见性随scrapeJSON回原生心跳,区分登录页/移动版错版/机器人
+     拦截/错误路由。login: in=有composer无密码框, need=密码框或
+     登录钮无composer, unknown=两者皆无。 */
+  function pageDiag335() {
+    var ua = navigator.userAgent || '';
+    var comp = !!composer();
+    var pwd = !!visiblePwd431();
+    var loginBtn = !!strongLoginBtn431();
+    return {
+      vw: window.innerWidth || 0, vh: window.innerHeight || 0,
+      dpr: window.devicePixelRatio || 1,
+      ua: (/Mobile|iPhone|Android/i.test(ua) ? 'mobile' : 'desktop') +
+          (/Safari/i.test(ua) ? '/safari' : '/wk'),
+      login: (pwd || loginBtn) ? 'need' : (comp ? 'in' : 'unknown'),
+      vis: document.visibilityState || '?'
+    };
+  }
+  function diagnostic() {
+    var core = scrapeCore();
+    post('diagnostic',
+      'build319 diag path=' + location.pathname +
+      ' cand=' + core.cand + ' keep=' + core.keep +
+      ' list=' + core.list.length +
+      ' composer=' + (composer() ? 1 : 0) +
+      ' stop=' + (stopButton() ? 1 : 0));
+    scrapeMessages(true);
+    scrapeConversations(true);
+  }
+
+  function assistantGroup(index) {
+    var asst = lastGroups.filter(function (g) { return g.role !== 'user'; });
+    /* 下标越界不回落最后一组:列表已变时旧版默默对最后一条
+       执行赞/踩/重新生成,点错条还报成功 */
+    return asst[index] || null;
+  }
+  function groupAction(index, words, what) {
+    var g = assistantGroup(index);
+    if (!g) {
+      post('error', 'build319 该条位置已变化，没找到' + what +
+           '目标（请下拉刷新后再点）');
+      return;
+    }
+    /* 操作行常在气泡容器之外(气泡下方"..."/赞踩行):从本组
+       元素逐层向上扩scope,扩到装有别组元素的祖先为止,
+       不扫全页点错条。标签整词匹配:旧版子串匹配且后命中
+       覆盖先命中,「赞」会命中点踩/不赞类钮或同scope末钮。 */
+    var btn = null;
+    function scan(root) {
+      var found = null;
+      all('button, [role="button"]', root).forEach(function (b) {
+        if (found || btnDisabled(b)) return;
+        var t = flat(label(b) || directText(b) || fullText(b));
+        if (words.some(function (w) { return t === flat(w); }))
+          found = b;
+      });
+      return found;
+    }
+    var scope = g.key || g.el;
+    for (var up = 0; up < 6 && scope && !btn; up++) {
+      btn = scan(scope);
+      if (btn) break;
+      var parent = scope.parentElement;
+      if (!parent || parent === document.body) break;
+      var hasOther = lastGroups.some(function (og) {
+        return og !== g && og.el && parent.contains &&
+          parent.contains(og.el) &&
+          !(g.el && g.el.contains && g.el.contains(og.el));
+      });
+      if (hasOther) break;
+      scope = parent;
+    }
+    if (btn) {
+      clickEl(btn);
+      diag('build319 ' + what + ' clicked');
+      setTimeout(function () { scrapeMessages(true); }, 800);
+      return true;
+    }
+    post('error', 'build319 网页版没找到' + what + '按钮（该条可能不支持）');
+    return false;
+  }
+  var clearAllRunning = false;
+  function deleteAllConversations() {
+    if (clearAllRunning) { post('clearAllProgress', { state: 'running', done: 0, total: 0, remaining: -1, failed: 0, provider: daProvider346(), message: '正在清除，请勿重复点' }); return; }
+    clearAllRunning = true;
+    daClearCancel346 = false; /* build346 新一轮清取消旗 */
+    var queue = [], seen347 = new Set(), failed347 = new Set(); /*347 精确id Set去重*/
+    var batchDeadline347 = Date.now() + 15 * 60 * 1000; /*347 总批上限15min*/
+    var done = 0, failed = 0, total = 0, attempts = 0;
+    function keyOf(c) { return String(c && c.id); } /*347 只按精确id去重,同名不同id不合并*/
+    function ingest(list) {
+      (list || []).forEach(function (c) {
+        if (daIsVirtual347(c.id)) return; /*347 虚拟键不进删除队列*/
+        if (daIsMainConv346(c.id, c.title)) return; /* 主聊天不可删 */
+        var k = keyOf(c);
+        if (!seen347.has(k)) { seen347.add(k); queue.push(c); total++; } /*347*/
+      });
+    }
+    function progress(state, message, remaining) {
+      post('clearAllProgress', { state: state, done: done, total: total,
+        remaining: remaining, failed: failed, provider: daProvider346(),
+        message: message || '' });
+    }
+    function finish(batchTimeout347) { /*347 总批超时收尾*/
+      var list = (daDelList334() || []).filter(function (c) {
+        return !daIsVirtual347(c.id) && !daIsMainConv346(c.id, c.title); /*347*/
+      });
+      try { scrapeMessages(true); } catch (e) {}
+      clearAllRunning = false;
+      if (daClearCancel346)
+        progress('cancelled', '已取消清除，已删 ' + done + ' 个，仍剩 ' +
+          list.length + ' 个', list.length);
+      else if (batchTimeout347) progress('partial', '清除总时长已达上限，已删 ' + done + ' 个，仍剩 ' + list.length + ' 个，再点一次继续', list.length); /*347*/
+      else if (!list.length && !failed) progress('done', '全部对话已清除', 0);
+      else progress('partial', '已删 ' + done + ' 个，仍剩 ' + list.length +
+        ' 个（' + failed + ' 个网页删除失败，可展开网页版手动处理）', list.length);
+    }
+    function step() {
+      if (daClearCancel346) { finish(); return; }
+      /*347 总批上限只在条间判定:正在删的单项走满自己的deadline,
+         不被总批吞掉;到上限后不再开新条 */
+      if (Date.now() > batchDeadline347) { finish(true); return; }
+      if (++attempts > 400) { progress('partial', '已删 ' + done + ' 个，数量过多已暂停，剩下的再点一次继续', queue.length); clearAllRunning = false; return; }
+      var curList346 = daDelList334() || [];
+      ingest(curList346);
+      var cur = null;
+      while (queue.length) { var c = queue.shift(); if (!failed347.has(keyOf(c)) && !daIsVirtual347(c.id)) { cur = c; break; } } /*347*/
+      if (!cur) { finish(); return; }
+      if (!daPendingAdd347(cur.id)) { /*347 已在单删中不重入*/
+        progress('running', '跳过正在删除：' + cur.title, queue.length);
+        setTimeout(step, 60) /*352 删除推进*/; return;
+      }
+      var before = curList346.length;
+      progress('running', '正在删除 ' + (done + failed + 1) + '/' + Math.max(total, done + failed + 1) + '：' + cur.title, Math.max(before, queue.length + 1));
+      /* build346 单条看门狗45s:菜单路全走完仍无回调也串行恢复下一条,
+         不让一条卡死整批;settled防看门狗与真回调双计 */
+      var settled346 = false;
+      var itemDeadline347 = Date.now() + 45000; /*347 单项deadline独立于总批*/
+      var watchdog346 = setTimeout(function () {
+        if (settled346) return; settled346 = true;
+        daPendingDel347(cur.id); /*347*/
+        failed++; failed347.add(keyOf(cur)); /*347*/
+        progress('running', '删除超时跳过：' + cur.title + '，继续下一个', queue.length);
+        setTimeout(step, 60) /*352 删除推进*/;
+      }, Math.max(0, itemDeadline347 - Date.now())); /*347*/
+      function settle346() {
+        if (settled346) return false;
+        settled346 = true; clearTimeout(watchdog346);
+        daPendingDel347(cur.id); /*347*/
+        return true;
+      }
+      convMenuAction(cur.id, ['删除', 'Delete'], function () {
+        daConfirmDelete340(function () {
+          var checks340 = 0;
+          (function verify340() {
+            if (settled346) return;
+            var list = daDelList334() || [];
+            ingest(list);
+            var still = list.some(function (c) {
+              return daSameConv340(c, cur.id);
+            });
+            if (!still && (list.length > 0 || before <= 1)) { done++; }
+            else if (++checks340 < 5) {
+              setTimeout(verify340, 220) /*352*/; return;
+            } else { failed++; failed347.add(keyOf(cur)); /*347*/ }
+            if (!settle346()) return;
+            progress('running', '已删 ' + done + ' 个' +
+              (failed ? '，失败 ' + failed + ' 个' : ''), list.length);
+            setTimeout(step, 60) /*352 删除推进*/;
+          })();
+        }, 3000);
+      }, function (why) {
+        if (!settle346()) return;
+        failed++; failed347.add(keyOf(cur)); /*347*/
+        progress('running', '删除失败：' + cur.title + '（' + why + '），继续下一个', queue.length);
+        setTimeout(step, 60) /*352 删除推进*/;
+      });
+    }
+    ingest(daDelList334());
+    if (!total) { clearAllRunning = false; progress('done', '暂无对话历史可清除', 0); return; }
+    progress('running', '开始清除 ' + total + ' 个对话…', total);
+    step();
+  }
+
+  /* build334 删除三层回读:请求钩子+DOM确认+列表消失,结果统一
+     deleteResult回原生;已删幂等成功,验证码/401明示不隐藏卡死 */
+  function daDelHook334() {
+    if (window.__daDelHook334) return; window.__daDelHook334 = 1;
+    window.__daDelReq334 = null;
+    try {
+      var of = window.fetch;
+      if (of) window.fetch = function () {
+        var u = String((arguments[0] && arguments[0].url) || arguments[0] || '');
+        var m = String((arguments[1] && arguments[1].method) || (arguments[0] && arguments[0].method) || 'GET');
+        return of.apply(this, arguments).then(function (r) {
+          if (/delete|remove|conversation|chat|thread|session/i.test(u) && /DELETE|POST|PUT/i.test(m))
+            window.__daDelReq334 = { url: u.slice(0, 160), status: r.status, at: Date.now() };
+          return r;
+        });
+      };
+      var oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (m, u) { this.__daM334 = m; this.__daU334 = u; return oo.apply(this, arguments); };
+      XMLHttpRequest.prototype.send = function () {
+        var x = this;
+        x.addEventListener('loadend', function () {
+          if (/delete|remove|conversation|chat|thread|session/i.test(String(x.__daU334 || '')) && /DELETE|POST|PUT/i.test(String(x.__daM334 || '')))
+            window.__daDelReq334 = { url: String(x.__daU334).slice(0, 160), status: x.status, at: Date.now() };
+        });
+        return os.apply(this, arguments);
+      };
+    } catch (e) {}
+  }
+  function daDelList334() {
+    try {
+      if (typeof collectConversations333 === 'function') return collectConversations333() || [];
+      return scrapeConversations(true) || [];
+    } catch (e) { return []; }
+  }
+  function daDeleteOne334(id) {
+    if (daIsVirtual347(id)) { /*347 虚拟键直接already-gone不开菜单*/
+      post('deleteResult', { id: id || '', ok: true,
+        stage: 'already-gone', reason: 'already-gone',
+        provider: daProvider346(),
+        evidence: 'build347 local:虚拟键无真实cid，未开菜单',
+        reqStatus: 0 });
+      return;
+    }
+    if (!daPendingAdd347(id)) return; /*347 pendingDelete防重入同id只跑一次*/
+    /* build341 串行幂等:同页删除逐条排队不并行串菜单,同id重复
+       入队只跑一次(原生队列之外再兜一层,展示页/后台页同) */
+    if (window.__daDelBusy341) {
+      var q341 = window.__daDelQueue341 ||
+        (window.__daDelQueue341 = []);
+      if (window.__daDelBusy341 !== id && q341.indexOf(id) < 0)
+        q341.push(id);
+      return;
+    }
+    window.__daDelBusy341 = id || 'x';
+    daDelHook334();
+    window.__daDelReq334 = null;
+    var started = Date.now(), finished334 = false, confirmClicked334 = false;
+    function finish(ok, stage, evidence) {
+      if (finished334) return; finished334 = true; /* 终态只报一次 */
+      /* build341 reason分类:success/already-gone/unsupported/
+         blocked/auth/not-found/menu-no-item/row-not-found/timeout/
+         unknown,原生横幅与重试按此区分 */
+      var reason341 = ok ? (stage === 'already-gone'
+          ? 'already-gone' : 'success')
+        : (/unsupported|blocked|auth|not-found|timeout|unknown/
+            .test(stage || '') ? stage
+          : (String(evidence || '').indexOf('stage=row-not-found') >= 0
+              ? 'row-not-found'
+            : (String(evidence || '').indexOf('stage=menu-no-item') >= 0
+                ? 'menu-no-item' : (stage || 'unknown'))));
+      try { clearTimeout(watchdog346); } catch (e346) {}
+      post('deleteResult', { id: id || '', ok: !!ok, stage: stage || '',
+        reason: reason341, provider: daProvider346(),
+        evidence: String(evidence || '').slice(0, 240),
+        reqStatus: window.__daDelReq334 ? window.__daDelReq334.status : 0 });
+      daPendingDel347(id); /*347 终态释放pending*/
+      window.__daDelBusy341 = null;
+      var nxt341 = (window.__daDelQueue341 || []).shift();
+      if (nxt341) { daPendingDel347(nxt341); /*347 出队重入队登记*/
+        setTimeout(function () { daDeleteOne334(nxt341); }, 80) /*352*/; }
+    }
+    /* build346 单删看门狗50s:菜单/确认/回读任一环卡死也终结并
+       串行恢复队列下一条,不永久占busy */
+    var itemDeadline347 = Date.now() + 50000; /*347 单删deadline独立*/
+    var watchdog346 = setTimeout(function () {
+      finish(false, 'timeout', '删除超时未回读，请展开网页版确认');
+    }, Math.max(0, itemDeadline347 - Date.now())); /*347*/
+    /* build335 主聊天/无真实cid合成主行不支持删除:入口即报
+       unsupported(原生不进失败横幅/重试),不走菜单不点删除。
+       普通 idx_/conv_ 真实对话(无href)不在此列,删除照常。 */
+    var id335 = String(id || '');
+    var path335 = id335.replace(/^[a-z]+:\/\/[^/]+/i, '')
+      .replace(/[?#].*$/, '').replace(/\/+$/, '');
+    if (!id335 || id335 === 'muse-main' || id335 === '/' ||
+        id335 === 'main' || /^[^/]+-main$/.test(id335) ||
+        /^idx_\d+_主聊天$/.test(id335) ||
+        ['', '/home', '/index', '/new', '/chat', '/c', '/app',
+         '/main', 'home', 'index', 'new', 'chat', 'app']
+          .indexOf(path335) >= 0) {
+      finish(false, 'unsupported', '主聊天不支持删除'); return;
+    }
+    var bodyTxt = '';
+    try { bodyTxt = (document.body && document.body.innerText || '').slice(0, 4000); } catch (e) {}
+    if (/验证码|人机验证|captcha|verify you are human/i.test(bodyTxt)) {
+      finish(false, 'blocked', '后台页出现验证码，请展开网页版处理后再删'); return;
+    }
+    var before = daDelList334();
+    var presentBefore = before.some(function (c) { return daSameConv340(c, id); });
+    /* build341 回读id/href/标题:标题唯一时标题消失也算证据,
+       同名多条只认id/href防误判删掉别条 */
+    var title341 = '', titleCnt341 = 0;
+    before.forEach(function (c) {
+      if (daSameConv340(c, id) && c.title) title341 = c.title;
+    });
+    if (title341) before.forEach(function (c) {
+      if (c.title === title341) titleCnt341++;
+    });
+    function still341(list) {
+      if (list.some(function (c) {
+        return daSameConv340(c, id) ||
+          (c.href && daExactId347(c.href, id)); /*347*/
+      })) return true;
+      if (title341 && titleCnt341 === 1 &&
+          list.some(function (c) { return c.title === title341; }))
+        return true;
+      return false;
+    }
+    var gone340 = 0;
+    /* 不在后台列表就直接报已删=虚拟列表未加载时假成功,先真走菜单 */
+    function poll(n) {
+      var list = daDelList334();
+      var still = still341(list);
+      var req = window.__daDelReq334;
+      var txt = '';
+      try { txt = (document.body && document.body.innerText || '').slice(0, 4000); } catch (e) {}
+      if (/验证码|人机验证|captcha|verify you are human/i.test(txt)) {
+        finish(false, 'blocked', '后台页出现验证码，请展开网页版处理后再删'); return;
+      }
+      if (req && (req.status === 401 || req.status === 403)) {
+        finish(false, 'auth', '删除请求被拒 status=' + req.status + '，请展开网页版重新登录'); return;
+      }
+      var reqOk = req && req.status >= 200 && req.status < 300;
+      /* 三层回读:请求2xx / 确认框已点(DOM) / 列表消失,至少两层或
+         删前在列表且删后不在;删掉最后一条列表为空也认 */
+      gone340 = still ? 0 : gone340 + 1;
+      /* build340 回读行消失才成功:连续两轮列表无此行,且删前在
+         列表/请求2xx/确认已点之一,列表已加载或有请求/确认证据;
+         列表未加载(空表无证据)不假成功 */
+      if (!still && gone340 >= 2 &&
+          (presentBefore || reqOk || confirmClicked334) &&
+          (list.length || reqOk || confirmClicked334)) {
+        var layers = (reqOk ? 'request+' : '') +
+          (confirmClicked334 ? 'dom+' : '') + 'list';
+        finish(true, layers, '列表已消失' +
+          (req ? ' req=' + req.status : ' 请求未抓到')); return;
+      }
+      if (n < 18) { setTimeout(function () { poll(n + 1); }, 500); return; }
+      finish(false, 'unknown', still ? '删除后列表仍有此对话，待确认'
+        : '删除后列表未加载，待确认');
+    }
+    function afterMenu() {
+      /* build340 确认弹窗限定+轮询,只点删除类弹窗内精确白名单钮;
+         无弹窗(直删)超时后照常回读行消失,不假报确认已点 */
+      daConfirmDelete340(function (clicked) {
+        if (clicked) confirmClicked334 = true;
+        setTimeout(function () { poll(0); }, 500);
+      }, 3200);
+    }
+    function fail(why) {
+      var list = daDelList334();
+      var still = still341(list);
+      if (presentBefore && list.length && !still)
+        finish(true, 'already-gone', '列表已无此对话');
+      else if (!presentBefore && !still)
+        finish(false, 'not-found', '后台列表未找到此对话（可能未加载完），请在左侧重试');
+      else finish(false, 'menu', why || '网页版没找到删除入口');
+    }
+    if (typeof convMenuAction === 'function')
+      convMenuAction(id, ['删除', 'Delete'], afterMenu, fail);
+    else if (typeof convMenu === 'function') {
+      if (id === 'muse-main') { finish(false, 'unsupported', '主聊天不支持删除'); return; }
+      convMenu(id, ['删除', 'Delete'], afterMenu, fail); /* build340 失败回deleteResult */
+    } else finish(false, 'unsupported', '此 AI 无删除入口');
+  }
+
+  var api = {
+    ver322: 322, /* build322 版本标记,探针区分新桥/旧标记残留 */
+    /* build322 evaluate直取:原生evaluate返回值直接带回刮取结果,
+       不依赖postMessage上报路(321日志实锤桥在但从未post到原生)。
+       返回JSON字符串,原生解析后走同一合并链。 */
+    ver333: 333,
+    scrapeJSON322: function () {
+      try {
+        var cid333 = convId333();
+        var d335 = pageDiag335(); /* build335 落点诊断随表回 */
+        if (!cid333) {
+          return JSON.stringify({ list: [], conversationId: '',
+            generating: false, cand: 0, keep: 0, chrome: 0, ver: 333,
+            skip: 1, frame: IN_FRAME ? 'sub' : 'top',
+            path: location.pathname, vw: d335.vw, vh: d335.vh,
+            ua: d335.ua, login: d335.login, vis: d335.vis });
+        }
+        checkLogin(); refreshLeft333(); /* build339 接口路也报登录翻转 */
+        if (!IN_FRAME && strongLogout431()) {
+          /* build431 强登出时evaluate路也不回旧表续登录证据 */
+          return JSON.stringify({ list: [], conversationId: cid333,
+            generating: false, cand: 0, keep: 0, chrome: 0, ver: 333,
+            skip: 1, frame: 'top', path: location.pathname,
+            vw: d335.vw, vh: d335.vh, ua: d335.ua,
+            login: 'need', vis: d335.vis });
+        }
+        var core = scrapeCore();
+        if (!core.list.length) {
+          var fb = innerTextFallback320();
+          if (fb.length) core.list = fb;
+        }
+        var gs = generatingState(core.list, cid333, core.thinkHint);
+        lastGroups = core.groups;
+        return JSON.stringify({ list: core.list,
+          conversationId: cid333, generating: gs.gen,
+          cand: core.cand, keep: core.keep, chrome: core.chrome, ver: 333,
+          skip: (IN_FRAME && !core.list.length) ? 1 : 0,
+          frame: IN_FRAME ? 'sub' : 'top', path: location.pathname,
+          vw: d335.vw, vh: d335.vh, ua: d335.ua,
+          login: d335.login, vis: d335.vis }); /* build335 */
+      } catch (e) {
+        return JSON.stringify({ list: [], generating: false,
+          error: String(e && e.message || e), ver: 322 });
+      }
+    },
+    cmd: function (name, args) {
+      args = args || {};
+      try {
+        if (name === 'send') {
+          if (args.files && args.files.length) sendWithFiles(args);
+          else if (args.retry && pendingSend431 &&
+                   pendingSend431.files && pendingSend431.files.length &&
+                   flat(pendingSend431.text || '') ===
+                     flat(args.text || '')) {
+            /* 重试只带文本时用留档附件,不丢附件 */
+            if (pendingSend431.cid && convId333() &&
+                pendingSend431.cid !== convId333()) {
+              pendingSend431 = null;
+              post('sendResult', { ok: false,
+                method: 'retry-stale-conversation',
+                detail: 'build431 失败消息属于原对话，未发进当前对话' });
+            } else {
+              sendWithFiles({ text: args.text || '',
+                              files: pendingSend431.files });
+            }
+          } else doSend(args.text || '', !!args.retry);
+        }
+        else if (name === 'sendWithFiles') sendWithFiles(args);
+        else if (name === 'scrapeMessages') scrapeMessages(true);
+        else if (name === 'refreshConversations') {
+          checkLogin(); scrapeConversations(true);
+          scrapeSideItems(true); scrapeMessages(true);
+        }
+        else if (name === 'diagnostic') diagnostic();
+        else if (name === 'switchConversation') {
+          var before = location.pathname;
+          var clicked = clickConv(args.id);
+          if (!clicked && args.id && /^(\/|https?:)/.test(args.id)) {
+            location.href = args.id; clicked = true;
+          }
+          if (!clicked) post('error', 'build319 没找到该会话');
+          setTimeout(function () {
+            if (clicked && args.id && /^\//.test(args.id) &&
+                location.pathname === before &&
+                before.indexOf(args.id) < 0) location.href = args.id;
+          }, 900);
+          [500, 1400, 3000].forEach(function (ms) {
+            setTimeout(function () {
+              scrapeMessages(true);
+              if (ms > 2000) scrapeConversations(true);
+            }, ms);
+          });
+        }
+        else if (name === 'newConversation') {
+          convOverride333 = '';
+          var b = findByText(['新对话', '新建对话', 'New chat']);
+          diag('build319 newConversation ' + (b ? 'click' : 'navigate') +
+               ' ' + location.pathname);
+          if (b) clickEl(b);
+          else post('error', 'build339 网页版没找到新对话入口，未开新对话'); /* 不导航首页冒充 */
+          setTimeout(function () {
+            scrapeMessages(true); scrapeConversations(true);
+          }, 1000);
+        }
+        else if (name === 'stop') {
+          var sb = stopButton();
+          if (sb) clickEl(sb);
+          else post('error', 'build319 网页版没找到停止按钮（可能已生成完）');
+          setTimeout(function () { scrapeMessages(true); }, 600);
+        }
+        else if (name === 'regenerate') {
+          groupAction(args.index || 0,
+            ['重新生成', '重新回答', '重试', 'Regenerate', 'Retry'], '重新生成');
+        }
+        else if (name === 'like') {
+          groupAction(args.index || 0,
+            args.dislike ? ['踩', '点踩', 'Dislike', '没用', '不喜欢']
+                         : ['赞', '点赞', 'Like', '有用', '喜欢'],
+            args.dislike ? '踩' : '赞');
+        }
+        else if (name === 'dislikeFeedback') {
+          /* 点踩没成功就不进反馈窗流程,防在无关弹窗里点提交 */
+          if (!groupAction(args.index || 0,
+                ['踩', '点踩', 'Dislike', '没用', '不喜欢'], '踩'))
+            return;
+          setTimeout(function () {
+            /* 反馈窗限定在dialog/popover内找:旧版querySelector
+               拿第一个textarea常是主composer,guard后直接放弃填字;
+               提交钮全页找可能点中主发送钮把草稿发出去 */
+            var dlg = document.querySelector(
+              '[role="dialog"], [aria-modal="true"], ' +
+              '[class*="modal"], [class*="popover"]');
+            if (args.category) {
+              var chip = findByText([args.category], dlg || undefined);
+              if (chip) clickEl(chip);
+            }
+            var mainComp = composer();
+            var tas = all('textarea, input[type="text"], ' +
+                          '[contenteditable="true"]', dlg || undefined)
+              .filter(function (t) { return t !== mainComp; });
+            var ta = tas[tas.length - 1] || null;
+            if (args.text && ta) fillComposer(ta, args.text);
+            var sub = (dlg || ta)
+              ? findByText(['提交', 'Submit', '确定', '发送'],
+                           dlg || undefined) : null;
+            if (sub) clickEl(sub);
+            else diag('build319 反馈窗未出现，只完成点踩');
+            setTimeout(function () { scrapeMessages(true); }, 700);
+          }, 600);
+        }
+        else if (name === 'editResend') {
+          var users = lastGroups.filter(function (g) {
+            return g.role === 'user'; });
+          /* 下标越界不回落最后一条用户消息编辑 */
+          var u = users[args.index] || null;
+          var eb = null, scope = u ? (u.key || u.el) : null;
+          for (var up = 0; up < 6 && scope && !eb; up++) {
+            eb = findByText(['编辑', 'Edit'], scope);
+            if (eb) break;
+            var parent = scope.parentElement;
+            if (!parent || parent === document.body) break;
+            if (lastGroups.some(function (og) {
+                  return og !== u && og.el && parent.contains &&
+                    parent.contains(og.el) &&
+                    !(u.el && u.el.contains && u.el.contains(og.el));
+                })) break;
+            scope = parent;
+          }
+          if (!eb) {
+            post('error', 'build319 网页版没找到编辑按钮');
+            return;
+          }
+          var origText = u.parts.map(function (p) {
+            return p.text; }).join('');
+          clickEl(eb);
+          setTimeout(function () {
+            /* 编辑框优先认非主composer的可编辑区:旧版直接拿
+               composer()(主输入框评分最高),把改后文本当新消息
+               发出,原消息没编辑。主框只有在已装着原文时才认
+               (编辑复用主框的形态)。 */
+            var mainComp = composer();
+            var eds = all('textarea, [contenteditable="true"], ' +
+                          '[role="textbox"]')
+              .filter(function (t) { return t !== mainComp; });
+            var c = eds.filter(function (t) {
+              return flat(composerText(t)) === flat(origText) ||
+                document.activeElement === t;
+            })[0] || eds[eds.length - 1] || null;
+            if (!c && mainComp &&
+                flat(composerText(mainComp)) === flat(origText))
+              c = mainComp;
+            if (!c) {
+              post('error', 'build319 编辑框没找到，未发送（防当新消息发出）');
+              return;
+            }
+            if (fillComposer(c, args.text || '')) {
+              var ok = (c === mainComp ? sendButton(c) : null) ||
+                findByText(['发送', '确定', '保存', 'Send', 'Save'],
+                           c.parentElement || undefined) ||
+                sendButton(c);
+              if (ok) clickEl(ok);
+              else enterKey(c);
+            } else post('error', 'build319 编辑填字未确认，未发送');
+            daLater346('final900', function () { scrapeMessages(true); }, 900);
+          }, 500);
+        }
+        else if (name === 'deleteConversation') { daDeleteOne334(args.id); }
+        else if (name === 'renameConversation') {
+          convMenu(args.id, ['重命名', 'Rename'], function () {
+            /* 重命名框优先dialog内、排除搜索框:旧版拿全页第一个
+               text input,可能是搜索框,新标题被填进搜索 */
+            var dlg = document.querySelector(
+              '[role="dialog"], [aria-modal="true"], ' +
+              '[class*="modal"], [class*="popover"]');
+            var inputs = all('input[type="text"], input:not([type])',
+                             dlg || undefined)
+              .filter(function (t) {
+                return !/搜索|search/i.test(label(t));
+              });
+            var input = inputs.filter(function (t) {
+              return norm(t.value || '');
+            })[0] || inputs[0] || null;
+            if (input) {
+              fillComposer(input, args.title || '');
+              enterKey(input);
+              var ok = findByText(['确定', '保存', 'Save']);
+              if (ok) clickEl(ok);
+            } else post('error', 'build319 重命名输入框没找到');
+            setTimeout(function () { scrapeConversations(true); }, 800);
+          });
+        }
+        else if (name === 'deleteAllConversations') { deleteAllConversations(); }
+        else if (name === 'cancelDeleteAll' ||
+                 name === 'cancelDeleteAllConversations') {
+          daCancelDeleteAll346();
+        }
+        else if (name === 'search') {
+          var sb3 = findByText(['搜索', 'Search']);
+          if (sb3 && sb3.tagName !== 'INPUT') clickEl(sb3);
+          setTimeout(function () {
+            var input = document.querySelector(
+              'input[type="search"], input[placeholder*="搜索"], ' +
+              'input[placeholder*="Search"]');
+            if (input) {
+              fillComposer(input, args.keyword || '');
+              /* 搜索结果异步渲染:两拍补刮,单拍900ms常刮到旧表 */
+              [900, 2200].forEach(function (ms) {
+                setTimeout(function () { scrapeConversations(true); }, ms);
+              });
+            } else if (!args.keyword) scrapeConversations(true);
+            else post('error', 'build319 网页版搜索框没找到');
+          }, 350);
+        }
+        else if (name === 'setToggle') {
+          /* Muse无此开关,不假报生效。原生协议:hostSetToggle
+             先乐观翻转,found=false时按!on回滚——故on必须回
+             期望值args.on才回滚到原态。旧版恒回on:false:
+             开->原生停在开(假生效),关->原生翻回开,两头错。 */
+          post('toggleState', { name: args.name, on: !!args.on,
+                                found: false });
+          diag('build319 Muse无开关 ' + args.name);
+        }
+        else if (name === 'clickSide') {
+          var sel = sideIndex[args.key];
+          /* 索引元素detach(抽屉重渲染)先重刮侧栏重建索引,
+             旧版照点无反应还当成功 */
+          if (sel && !sel.isConnected) {
+            collectSideItems333();
+            sel = sideIndex[args.key];
+          }
+          /* label复核认文本或aria-label:图标钮label来自aria,
+             只比firstLine会恒不匹配把图标侧栏项误杀 */
+          if (sel && args.label &&
+              flat(firstLine333(sel)) !== flat(args.label) &&
+              flat(label(sel)) !== flat(args.label)) sel = null;
+          if (sel) {
+            clickEl(sel);
+            setTimeout(function () {
+              scrapeMessages(true); scrapeConversations(true);
+              scrapeSideItems();
+            }, 900);
+          } else post('error', 'build319 左侧功能已变化，请重新打开抽屉');
+        }
+        else if (name === 'fetchSources') {
+          /* 原生传的是消息表总下标(indexOfCell),不是助手序:
+             旧版assistantGroup(index)串到后面某条的来源。
+             lastGroups与list平行,直接按总下标取。 */
+          var g = lastGroups[args.index || 0] || null;
+          var srcs = g ? g.sources : [];
+          post('sourcesDetail', { index: args.index || 0, sources: srcs });
+          diag('build319 sources=' + srcs.length);
+        }
+        else if (name === 'playMsg') {
+          /* 原生传消息表总下标:旧版拿它当video序号且越界回落
+             最后一个video,点开别条/头像视频。按本组mediaEls
+             定位,找不到明示不乱播。 */
+          var pg = lastGroups[args.index || 0] || null;
+          var vid = pg && pg.mediaEls
+            ? pg.mediaEls.filter(function (e) {
+                return e.tagName === 'VIDEO';
+              })[0] : null;
+          if (!vid && pg) {
+            var pscope = pg.key || pg.el;
+            for (var pup = 0; pup < 5 && pscope && !vid; pup++) {
+              if (pscope.querySelector)
+                vid = pscope.querySelector('video');
+              if (vid) break;
+              var pparent = pscope.parentElement;
+              if (!pparent || pparent === document.body) break;
+              /* 祖先装着别组时不许再扩,防播到别条的视频 */
+              if (lastGroups.some(function (og) {
+                    return og !== pg && og.el && pparent.contains &&
+                      pparent.contains(og.el) &&
+                      !(pg.el && pg.el.contains &&
+                        pg.el.contains(og.el));
+                  })) break;
+              pscope = pparent;
+            }
+          }
+          if (vid) {
+            try { vid.scrollIntoView({ block: 'center' }); } catch (e) {}
+            try {
+              var pr = vid.play && vid.play();
+              if (pr && pr.catch) pr.catch(function () {});
+            } catch (e) {}
+            var n = 0;
+            (function poll() {
+              var src = vid.currentSrc || vid.src || '';
+              if (/^https?:/i.test(src)) {
+                post('videoStream', { url: src,
+                  poster: vid.poster || '', link: '' });
+              } else if (++n < 8) setTimeout(poll, 400);
+              else post('videoStream', { url: '', link: '' });
+            })();
+          } else post('error', 'build319 网页版没找到该视频');
+        }
+        else if (name === 'openAttachment') {
+          var ab = null;
+          buttons().forEach(function (b) {
+            /* 取第一个匹配:旧版后命中覆盖,常点到菜单末尾的
+               其它上传入口 */
+            if (!ab && !btnDisabled(b) &&
+                /添加|附件|上传|attach|upload/i.test(label(b))) ab = b;
+          });
+          if (ab) clickEl(ab);
+          else post('error', 'build319 网页版没找到附件按钮');
+        }
+        else diag('build319 未知cmd ' + name);
+      } catch (e) {
+        post('error', 'build319 Muse桥执行出错：' +
+             (e && e.message || e));
+        diag('build319 cmd异常 ' + name + ' ' + (e && e.message || e));
+      }
+    }
+  };
+  window.__daBridge = api;
+  /* build322 桥启动心跳:post路通不通一眼定案 */
+  post('diagnostic', 'build322 Muse桥心跳 ver=322 path=' +
+       location.pathname + ' frame=' + (IN_FRAME ? 'sub' : 'top'));
+  startObserver();
+  setTimeout(function () {
+    startObserver();
+    checkLogin();
+    scrapeConversations(true);
+    scrapeMessages(true);
+    scrapeSideItems();
+    diagnostic();
+  }, 600);
+  setTimeout(function () { scrapeMessages(true); }, 2500);
+})();
