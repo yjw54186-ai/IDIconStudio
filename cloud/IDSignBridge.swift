@@ -90,7 +90,14 @@ public final class IDSignBridge: NSObject {
     @objc(sourceFetchWithUrl:reqId:completion:) public static func sourceFetch(url urlString: NSString,
                                          reqId: NSObject?,
                                          completion: @escaping (NSString) -> Void) {
-        let reqIdValue: Any = (reqId as? NSNumber) ?? (reqId as? NSString) ?? ""
+        let reqIdValue: Any
+        if let number = reqId as? NSNumber {
+            reqIdValue = number
+        } else if let string = reqId as? NSString {
+            reqIdValue = string
+        } else {
+            reqIdValue = ""
+        }
         guard let url = URL(string: urlString as String),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             emit(completion, ["reqId": reqIdValue, "ok": false, "status": 0,
@@ -244,19 +251,26 @@ public final class IDSignBridge: NSObject {
               let array = items as? [[String: Any]],
               let first = array.first,
               let identityRef = first[kSecImportItemIdentity as String] else { return nil }
-        let identity = identityRef as! SecIdentity
+        let identityObject = identityRef as AnyObject
+        guard CFGetTypeID(identityObject) == SecIdentityGetTypeID() else {
+            return nil
+        }
+        let identity = unsafeBitCast(identityObject, to: SecIdentity.self)
         var certRef: SecCertificate?
         guard SecIdentityCopyCertificate(identity, &certRef) == errSecSuccess,
               let cert = certRef else { return P12Info() }
         var info = P12Info()
         if let summary = SecCertificateCopySubjectSummary(cert) {
-            info.name = summary as String
+            info.name = (summary as NSString) as String
         }
-        if let values = SecCertificateCopyValues(
-                cert, [kSecOIDX509V1ValidityNotAfter] as CFArray, nil) as NSDictionary?,
-           let entry = values[kSecOIDX509V1ValidityNotAfter as String] as? [String: Any],
-           let date = entry[kSecPropertyKeyValue as String] as? Date {
-            info.expiry = iso8601(date)
+        if let valuesObject = SecCertificateCopyValues(
+            cert, [kSecOIDX509V1ValidityNotAfter] as CFArray, nil) {
+            let values = valuesObject as NSDictionary
+            if let entry = values[kSecOIDX509V1ValidityNotAfter as String]
+                   as? NSDictionary,
+               let date = entry[kSecPropertyKeyValue as String] as? NSDate {
+                info.expiry = iso8601(date as Date)
+            }
         }
         return info
     }
@@ -1329,7 +1343,7 @@ extension IDSignBridge {
             p12Password: password,
             entitlementsPath: "",
             removeProvision: false,
-            completion: { ok, error in signOK = ok && error == nil })
+            completion: { ok in signOK = ok })
         guard signed && signOK else {
             throw IDZipError.message(
                 "签名失败：证书与描述文件可能不匹配，或已过期")
