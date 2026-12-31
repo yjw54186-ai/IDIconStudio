@@ -1,0 +1,6 @@
+# 本地 Linux 交叉编译产物与云编译生成物,不进仓库
+/build/
+*.ipa
+cloud/*.xcodeproj/
+NetworkHub/NetworkHubPacketTunnel/HubPacketFlow.xcframework/
+.DS_Store
