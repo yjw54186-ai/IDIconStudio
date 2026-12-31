@@ -267,7 +267,7 @@ html[data-mode="dark"] .sw{background:color-mix(in srgb,var(--acc) 18%,#3a3a3f)}
 .idrow .im{flex:1;min-width:0}
 .idrow .im b{font-size:13.5px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .idrow .im span{font-size:11px;color:var(--sub);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,Menlo,monospace}
-.check{width:23px;height:23px;border-radius:50%;border:1.8px solid color-mix(in srgb,var(--acc) 20%,#c9cacd);flex:none;display:grid;place-items:center;color:#fff;transition:.22s var(--dawn-spring)}
+.check{width:23px;height:23px;border-radius:50%;border:1.8px solid color-mix(in srgb,var(--acc) 20%,#c9cacd);flex:none;display:grid;place-items:center;color:var(--on-acc);transition:.22s var(--dawn-spring)}
 html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#45454b)}
 .check svg{opacity:0;transform:scale(.4);transition:.22s var(--dawn-spring)}
 .idrow.sel .check{background:var(--acc);border-color:var(--acc)}
@@ -282,7 +282,7 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
   transition:transform .42s var(--dawn-spring),opacity .3s ease-out,bottom .3s}
 #idFoot .n{flex:none;white-space:nowrap;font-size:13.5px;font-weight:600}
 #idFoot .n b{color:var(--acc)}
-.btn{background:var(--acc);color:#fff;font-weight:700;font-size:14px;padding:10px 18px;border-radius:14px;
+.btn{background:var(--acc);color:var(--on-acc);font-weight:700;font-size:14px;padding:10px 18px;border-radius:14px;
   box-shadow:0 6px 16px color-mix(in srgb,var(--acc) 45%,transparent);transition:transform .3s var(--dawn-squash),background .2s,opacity .2s}
 .btn:active{transform:scale(.96)}
 .btn.ghost{background:var(--chip);color:var(--ink);box-shadow:none}
@@ -305,7 +305,7 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
   justify-content:center;gap:4px;border-radius:16px;font-size:13px;font-weight:600;
   color:var(--sub);white-space:nowrap;transition:color .25s}
 .modeSeg button svg{flex:none;opacity:.85}
-.modeSeg button.on{color:#fff}
+.modeSeg button.on{color:var(--on-acc)}
 .modeSeg button:active{transform:scale(.96)}
 /* build414 标题行瘦身:去整块染色卡(与滑轨/左栏抢色),只留标题+说明+动作胶囊 */
 .recHead{margin:12px 12px 2px;padding:0 2px;display:flex;align-items:center;gap:10px}
@@ -318,7 +318,7 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 .rateTag{flex:none;font-size:10.5px;color:var(--sub);background:var(--chip);padding:3px 7px;border-radius:8px}
 .grpChips{display:flex;flex-wrap:wrap;gap:7px;padding:10px 2px 2px}
 .grpChips button{background:var(--chip);border-radius:14px;padding:7px 12px;font-size:12.5px;font-weight:600;color:var(--ink)}
-.grpChips button.on{background:var(--acc);color:#fff}
+.grpChips button.on{background:var(--acc);color:var(--on-acc)}
 .grpChips button i{font-style:normal;opacity:.65;font-size:10.5px;margin-left:3px}
 .secLab{font-size:12px;font-weight:700;color:var(--sub);padding:12px 2px 0}
 .histRow{display:flex;flex-wrap:wrap;gap:7px;padding:8px 2px 0;align-items:center}
@@ -354,7 +354,7 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 .pack .collage .slot{background:var(--chip);border-radius:22%;aspect-ratio:1}
 .pack .collage img{object-fit:cover}
 /* ---------- chat ---------- */
-#scr-chat{padding:0;display:none;flex-direction:column;overflow:hidden;min-height:0}
+#scr-chat{padding:0;display:none;flex-direction:column;overflow:hidden;min-height:0;position:relative}
 #scr-chat.on{display:flex}
 /* build415 Chat 顶部对称排版(DawnUI):左 AI / 中唱片 / 右历史+工具,三段等分 */
 #chatHead{flex:none;padding:calc(var(--sat) + 8px) 12px 8px;display:grid;
@@ -382,6 +382,25 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 @keyframes discSpin{to{transform:rotate(360deg)}}
 .labBtn{height:38px;border-radius:19px;display:flex;align-items:center;gap:5px;padding:0 13px;flex:none;font-size:13px;font-weight:600}
 #msgs{flex:1;min-height:0;overflow-y:auto;padding:12px 12px 10px;display:flex;flex-direction:column;gap:14px}
+/* build435 回到底部:纯文字形态,文字在上小∨在下,居中悬浮输入框上方,只上滑离开底部出现 */
+#chatBackBottom{position:absolute;left:50%;bottom:calc(146px + var(--sab)*.32);transform:translate(-50%,10px);
+  padding:6px 18px;background:none;border:none;box-shadow:none;
+  display:flex;flex-direction:column;align-items:center;gap:1px;z-index:6;
+  opacity:0;visibility:hidden;pointer-events:none;cursor:pointer;
+  transition:opacity .25s ease,transform .3s var(--dawn-spring),visibility 0s .3s}
+#chatBackBottom .bbTxt{font-size:13px;font-weight:700;color:var(--ink);letter-spacing:.02em;line-height:1.25;
+  text-shadow:0 1px 0 rgba(255,255,255,.75),0 0 14px rgba(255,255,255,.85),0 2px 10px rgba(10,10,16,.14)}
+#chatBackBottom .bbV{width:17px;height:10px;display:block;color:var(--ink);
+  filter:drop-shadow(0 1px 0 rgba(255,255,255,.8)) drop-shadow(0 0 8px rgba(255,255,255,.9))}
+#chatBackBottom::before{content:"";position:absolute;inset:-8px -14px;border-radius:50%;z-index:-1;
+  background:radial-gradient(ellipse at center,rgba(255,255,255,.55),rgba(255,255,255,0) 70%);
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+html[data-mode="dark"] #chatBackBottom .bbTxt{text-shadow:0 1px 0 rgba(0,0,0,.5),0 0 14px rgba(0,0,0,.55)}
+html[data-mode="dark"] #chatBackBottom::before{background:radial-gradient(ellipse at center,rgba(0,0,0,.35),rgba(0,0,0,0) 70%)}
+#chatBackBottom:active{transform:translate(-50%,0) scale(.92)}
+#chatBackBottom.show{opacity:1;visibility:visible;pointer-events:auto;transform:translate(-50%,0);
+  transition:opacity .25s ease,transform .3s var(--dawn-spring)}
+body.kb-open #chatBackBottom{bottom:calc(var(--kb,0px) + 62px)}
 .msg{display:flex;gap:9px;max-width:88%;animation:msgIn .3s var(--dawn-tide)}
 @keyframes msgIn{from{opacity:0}to{opacity:1}}
 .msg.me{align-self:flex-end;flex-direction:row-reverse}
@@ -490,7 +509,7 @@ body.no-glass .bubble{background:color-mix(in srgb,var(--acc) 14%,var(--card));
 .qk:active .qic{transform:scale(.86);border-radius:50%}
 .qk .qkState{position:absolute;top:6px;right:6px;font-size:9.5px;font-weight:800;
   padding:2px 6px;border-radius:999px;background:var(--chip);color:var(--sub)}
-.qk.on .qkState{background:var(--acc);color:#fff}
+.qk.on .qkState{background:var(--acc);color:var(--on-acc)}
 .qk.dragging{opacity:.25}
 .qk.over{background:color-mix(in srgb,var(--acc) 16%,transparent)}
 #quickHint{text-align:center;font-size:10.5px;color:var(--sub);padding:8px 0 2px}
@@ -522,7 +541,7 @@ body.no-glass .bubble{background:color-mix(in srgb,var(--acc) 14%,var(--card));
 .qseg{display:flex;gap:6px;margin-bottom:10px}
 .qseg button{flex:1;padding:8px 0;border-radius:12px;background:var(--chip);
   font-size:12.5px;font-weight:700;color:var(--sub);transition:.3s var(--dawn-spring)}
-.qseg button.on{background:var(--acc);color:#fff;box-shadow:0 5px 14px color-mix(in srgb,var(--acc) 42%,transparent)}
+.qseg button.on{background:var(--acc);color:var(--on-acc);box-shadow:0 5px 14px color-mix(in srgb,var(--acc) 42%,transparent)}
 .qseg button:active{transform:scale(.94)}
 /* DawnUI 图片/视频网格:限高滚动容器里 aspect-ratio+绝对定位 img
    的格子内容高为 0,WKWebView 会把 grid 自动行压扁到容器高,
@@ -538,7 +557,7 @@ body.no-glass .bubble{background:color-mix(in srgb,var(--acc) 14%,var(--card));
 .qcell .qdur{position:absolute;left:5px;bottom:5px;font-size:10px;font-weight:700;color:#fff;
   background:rgba(0,0,0,.55);padding:2px 6px;border-radius:999px;z-index:2}
 .qcell .qord{position:absolute;top:5px;right:5px;width:21px;height:21px;border-radius:50%;z-index:2;
-  display:none;place-items:center;background:var(--acc);color:#fff;font-size:11px;font-weight:800;
+  display:none;place-items:center;background:var(--acc);color:var(--on-acc);font-size:11px;font-weight:800;
   box-shadow:0 3px 8px rgba(0,0,0,.3)}
 .qcell.sel{box-shadow:inset 0 0 0 2.5px var(--acc)}
 .qcell.sel .qord{display:grid}
@@ -571,7 +590,7 @@ body.no-glass .bubble{background:color-mix(in srgb,var(--acc) 14%,var(--card));
   opacity:0;transform:scale(.6);overflow:hidden;pointer-events:none;margin-left:-7px;
   transition:width .34s var(--dawn-spring),margin-left .34s var(--dawn-spring),opacity .25s,transform .34s var(--dawn-squash)}
 body.kb-open #kbDownBtn{width:36px;opacity:1;transform:none;pointer-events:auto;margin-left:0}
-#sendBtn{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;background:var(--acc);color:#fff;
+#sendBtn{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;background:var(--acc);color:var(--on-acc);
   box-shadow:0 5px 14px color-mix(in srgb,var(--acc) 50%,transparent);transition:.2s var(--dawn-spring)}
 #sendBtn:disabled{background:color-mix(in srgb,var(--acc) 20%,var(--card));color:var(--acc-d);box-shadow:none}
 #sendBtn.stop{background:var(--danger);color:#fff;box-shadow:0 5px 14px color-mix(in srgb,var(--danger) 45%,transparent)}
@@ -597,7 +616,7 @@ body.kb-open #kbDownBtn{width:36px;opacity:1;transform:none;pointer-events:auto;
   color:#e8ecf1;background:rgba(255,255,255,.10);padding:6px 11px;border-radius:999px;
   transition:transform .3s var(--dawn-squash),background .2s}
 .codeBtn:active{transform:scale(.9)}
-.codeBtn.run{background:var(--acc);color:#fff;box-shadow:0 4px 12px color-mix(in srgb,var(--acc) 55%,transparent)}
+.codeBtn.run{background:var(--acc);color:var(--on-acc);box-shadow:0 4px 12px color-mix(in srgb,var(--acc) 55%,transparent)}
 .codeBtn.running{background:#e5484d}
 .codeCard pre{margin:0;padding:12px 13px;overflow:auto;max-height:320px;
   font:12.5px/1.65 ui-monospace,Menlo,monospace;white-space:pre;-webkit-user-select:text;user-select:text}
@@ -623,7 +642,7 @@ body.kb-open #kbDownBtn{width:36px;opacity:1;transform:none;pointer-events:auto;
 .codeInputRow input{flex:1;min-width:0;font-size:16px;padding:8px 10px;border-radius:10px;
   border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff}
 .codeInputRow button{flex:none;font-size:12.5px;font-weight:700;padding:8px 14px;
-  border-radius:999px;background:var(--acc);color:#fff}
+  border-radius:999px;background:var(--acc);color:var(--on-acc)}
 .codeFrame{width:100%;height:0;border:0;display:block;background:#fff;border-radius:12px;
   transition:height .42s var(--dawn-tide)}
 .codeFrame.show{height:260px;margin-top:8px}
@@ -726,7 +745,7 @@ body.no-glass .lpMenu{background:var(--card);
 .lpItem .lpIc{width:34px;height:34px;flex:none;border-radius:11px;display:grid;
   place-items:center;color:var(--acc-d);
   background:color-mix(in srgb,var(--acc) 13%,transparent)}
-.lpItem.primary .lpIc{background:var(--acc);color:#fff;
+.lpItem.primary .lpIc{background:var(--acc);color:var(--on-acc);
   box-shadow:0 5px 14px color-mix(in srgb,var(--acc) 45%,transparent)}
 .lpItem .lpSub{margin-left:auto;font-size:11px;font-weight:600;color:var(--sub)}
 @keyframes lpItemIn{from{opacity:0;transform:translateY(9px) scale(.97)}to{opacity:1;transform:none}}
@@ -767,7 +786,7 @@ body.no-glass .lpMenu{background:var(--card);
 .histHead h3{margin:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .histHead .hs{font-size:11.5px;color:var(--sub);margin-top:1px}
 .histNew{width:100%;padding:13px;border-radius:999px;background:var(--acc);
-  color:#fff;font-size:15px;font-weight:800;display:flex;align-items:center;
+  color:var(--on-acc);font-size:15px;font-weight:800;display:flex;align-items:center;
   justify-content:center;gap:7px;
   box-shadow:0 8px 20px color-mix(in srgb,var(--acc) 42%,transparent);
   transition:transform .34s var(--dawn-squash),background .3s var(--dawn-tide)}
@@ -830,7 +849,7 @@ body.no-glass .lpMenu{background:var(--card);
   box-shadow:0 3px 10px rgba(20,20,24,.10);
   transition:transform .34s var(--dawn-squash)}
 .stallBox .stBtns button:active{transform:scale(.9)}
-.stallBox .stBtns .stMain{background:var(--acc);color:#fff}
+.stallBox .stBtns .stMain{background:var(--acc);color:var(--on-acc)}
 .stallBox .stBtns .stStop{color:var(--danger)}
 .retryBtn{transition:transform .34s var(--dawn-squash)}
 .retryBtn:active{transform:scale(.92)}
@@ -946,7 +965,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 #sheet{position:fixed}
 .sw.disabled,.row.disabled{opacity:.45}
 .qk.unsupported{opacity:.45}
-.qk.on .qic{background:var(--acc);color:#fff}
+.qk.on .qic{background:var(--acc);color:var(--on-acc)}
 #sheet{max-height:calc(100dvh - 40px - var(--sat));overflow-y:auto}
 #trayBar{flex:none;margin:6px 12px 0;display:none;flex-wrap:wrap;gap:7px;align-items:center}
 #trayBar.show{display:flex;animation:trayIn .38s var(--dawn-tide)}
@@ -1251,7 +1270,7 @@ html[data-mode="dark"] .deskWallRow{box-shadow:none}
 .wallHero .whBtns button{padding:9px 14px;border-radius:999px;font-size:13px;font-weight:700;
   transition:transform .38s var(--dawn-squash)}
 .wallHero .whBtns button:active{transform:scale(.92)}
-.wallSaveBtn{background:var(--acc);color:#fff;
+.wallSaveBtn{background:var(--acc);color:var(--on-acc);
   box-shadow:0 6px 16px color-mix(in srgb,var(--acc) 42%,transparent)}
 .wallPrevBtn{background:rgba(255,255,255,.88);color:#23272e;
   -webkit-backdrop-filter:blur(14px) saturate(1.8);backdrop-filter:blur(14px) saturate(1.8)}
@@ -1268,7 +1287,7 @@ html[data-mode="dark"] .deskWallRow{box-shadow:none}
 .wallCard.sel .wallThumb{box-shadow:0 0 0 3px var(--acc),
   0 10px 22px color-mix(in srgb,var(--acc) 34%,transparent)}
 .wallCheck{position:absolute;top:8px;right:8px;width:24px;height:24px;border-radius:50%;
-  display:grid;place-items:center;background:var(--acc);color:#fff;
+  display:grid;place-items:center;background:var(--acc);color:var(--on-acc);
   box-shadow:0 3px 9px color-mix(in srgb,var(--acc) 48%,transparent),
     inset 0 0 0 1.5px rgba(255,255,255,.65);
   animation:wallCheckPop .45s var(--dawn-gooey) both}
@@ -1443,7 +1462,7 @@ html[data-mode="dark"] #miniProg{
   border-radius:999px;padding:4px 4px 4px 16px}
 #songQ{flex:1;min-width:0;border:0;background:transparent;padding:8px 0;
   font-size:15px;outline:0;color:var(--ink)}
-#songGo{flex:none;border-radius:999px;background:var(--acc);color:#fff;
+#songGo{flex:none;border-radius:999px;background:var(--acc);color:var(--on-acc);
   font-size:13.5px;font-weight:700;padding:8px 18px}
 #songGo:active{transform:scale(.93)}
 .ssRecentHead{display:flex;align-items:center;margin:14px 2px 8px}
@@ -1458,7 +1477,7 @@ html[data-mode="dark"] #miniProg{
   background:color-mix(in srgb,var(--acc) 16%,transparent)}
 .ssDur{font-size:11.5px;color:var(--sub);flex:none}
 .ssPlay{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;
-  background:var(--acc);color:#fff}
+  background:var(--acc);color:var(--on-acc)}
 .ssEmpty{text-align:center;color:var(--sub);font-size:13px;line-height:1.7;padding:20px 8px 8px}
 .ssRow{display:flex;align-items:center;gap:11px;width:100%;text-align:left;padding:11px 12px;
   border-radius:14px;background:color-mix(in srgb,var(--card) 62%,transparent);
@@ -2272,7 +2291,7 @@ const THEMES=[
  ["白色","#1d1d1f"]]; /* build433 白色=索引9,强调色中性深灰(深色模式 applyTheme 换浅灰) */
 const state={screen:"home",tab:{home:"推荐",idlib:"推荐",packs:"全部",mine:"外观",maintain:"扫描",tunnel:"网络中心",sources:"软件源",pending:"未确认",packicons:"图标",notify:"通知",compress:"压缩",desktop:"预览",wallpaper:"壁纸",rules:"规则",logs:"日志"},
   ai:"muse",theme:0,mode:"light",region:"CN",idCat:null,idQuery:"",recMode:"精选",randSeed:1,searchGroup:null,batchOpen:false,
-  selected:new Set(),pending:new Set(),thinking:false,customColor:null,glass:true};
+  selected:new Set(),pending:new Set(),thinking:false,customColor:null,glass:true,chatSound:true};
 let _screenGen=0; /* 切屏代次:胶囊轻点跨屏作废,防切界面误进播放器 */
 /* build431 主题迁移只给从未选过主题的用户默认预览绿:
    已存 theme/customColor(哪怕选的是黑色)一律保留,不强刷。
@@ -2291,6 +2310,7 @@ try{const s0=JSON.parse(localStorage.getItem("ids27")||"{}");
   if(Number.isInteger(s.theme)&&THEMES[s.theme])state.theme=s.theme;
   if(["light","dark","system"].includes(s.mode))state.mode=s.mode;
   if(typeof s.glass==="boolean")state.glass=s.glass;
+  if(typeof s.chatSound==="boolean")state.chatSound=s.chatSound;
   if(typeof s.customColor==="string"&&/^#[0-9a-f]{6}$/i.test(s.customColor)){
     const LEGACY={"#0da35c":0,"#1e88e5":7,"#7c4dff":1,"#ec5f92":4,"#f57c00":3,
       "#e53935":4,"#00897b":2,"#3949ab":7,"#455a64":5};
@@ -2298,7 +2318,7 @@ try{const s0=JSON.parse(localStorage.getItem("ids27")||"{}");
     if(li!=null)state.theme=li;else state.customColor=s.customColor;}
 }catch(e){}
 const save=()=>{try{localStorage.setItem("ids27",JSON.stringify(
-  {ai:state.ai,theme:state.theme,mode:state.mode,customColor:state.customColor,glass:state.glass}));}catch(e){}};
+  {ai:state.ai,theme:state.theme,mode:state.mode,customColor:state.customColor,glass:state.glass,chatSound:state.chatSound}));}catch(e){}};
 const curAI=()=>AIS.find(a=>a.key===state.ai)||AIS[0];
 const aiIdx=()=>Math.max(0,AIS.findIndex(a=>a.key===state.ai));
 function openChatWithPrompt(text){
@@ -2329,8 +2349,25 @@ function applyTheme(notify=true){
   const isWhite=!state.customColor&&state.theme===9;
   /* 白色主题:浅色中性深灰强调,深色中性浅灰强调;自定义色原样作强调色,
      全部派生变量(--bg/--card/--glass/光晕)都由 --acc 计算,全局跟随 */
-  const color=isWhite?(dark?"#e8e8ea":"#1d1d1f")
+  const rawColor=isWhite?(dark?"#e8e8ea":"#1d1d1f")
     :(state.customColor||THEMES[state.theme][1]);
+  /* 对比度钳制(build435):白色/极浅自定义色直接作强调色会白底白字
+     (按钮/发送钮/选中态/歌词当前行全糊)。按相对亮度自动压暗保色相:
+     亮度>0.55 直接换成文字色 ink 作按钮底(浅色 #17181c/深色 #f2f2f4,
+     白图标;深色 ink 近白则图标转深,见 --on-acc),普通主题色不动;深色下极暗色
+     提亮到 0.06 防黑钮融进深底。原生播放器 IDDawnTheme 同口径。 */
+  const color=(()=>{const m=/^#([0-9a-f]{6})$/i.exec(rawColor||"");if(!m)return rawColor;
+    let n=parseInt(m[1],16),r=n>>16&255,g=n>>8&255,b=n&255;
+    const lum=(r,g,b)=>{const f=v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4);};
+      return .2126*f(r)+.7152*f(g)+.0722*f(b);};
+    let L=lum(r,g,b);
+    if(L>.55){const ink=dark?[242,242,244]:[23,24,28];
+      r=ink[0];g=ink[1];b=ink[2];L=lum(r,g,b);}
+    if(dark&&L<.06){let lo=0,hi=1;for(let i=0;i<24;i++){const t=(lo+hi)/2;
+        if(lum(r+(255-r)*t,g+(255-g)*t,b+(255-b)*t)<.06)lo=t;else hi=t;}
+      r+=(255-r)*hi;g+=(255-g)*hi;b+=(255-b)*hi;}
+    const h=v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,"0");
+    return "#"+h(r)+h(g)+h(b);})();
   const root=document.documentElement;
   root.style.setProperty("--acc",color);
   root.style.setProperty("--acc-d",dark
@@ -5151,6 +5188,11 @@ function renderMine(){
     <span class="ric" style="--c:var(--acc-d)">${ic("spark",18)}</span>
     <span class="rm"><b>液态玻璃效果</b><span>Dock、搜索、快捷栏、输入栏、面板、抽屉半透明模糊；关则实色</span></span>
     <span class="sw${state.glass?" on":""}" id="glassSw"></span></button></div>
+  <div class="sec-t">消息音效</div>
+  <div class="card rows"><button class="row" id="chatSoundRow">
+    <span class="ric" style="--c:var(--acc-d)">${ic("bell",18)}</span>
+    <span class="rm"><b>发送 / 接收音效</b><span>iOS 系统消息音；发送成功与回复完成时各响一次，静音时不响</span></span>
+    <span class="sw${state.chatSound?" on":""}" id="chatSoundSw"></span></button></div>
   <div class="sec-t">我的内容</div><div class="card rows">
     ${rowHTML("heart","var(--acc-d)","我的收藏","收藏的图标包与应用",'data-mine="favorites"')}
     ${rowHTML("upload","color-mix(in srgb,var(--acc) 66%,#000)","我的投稿","投稿图标包与 ID",'data-mine="submit"')}
@@ -5184,6 +5226,11 @@ function renderMine(){
   if(gr)gr.onclick=()=>{state.glass=!state.glass;save();applyTheme(false);
     const sw=el.querySelector("#glassSw");if(sw)sw.classList.toggle("on",state.glass);
     toast(state.glass?"液态玻璃已开":"液态玻璃已关（实色）");};
+  const csr=el.querySelector("#chatSoundRow");
+  if(csr)csr.onclick=()=>{state.chatSound=!state.chatSound;save();
+    const sw=el.querySelector("#chatSoundSw");if(sw)sw.classList.toggle("on",state.chatSound);
+    bridge({action:"chatSound",on:state.chatSound},{quiet:true});
+    toast(state.chatSound?"消息音效已开":"消息音效已关");};
   const tr=el.querySelector("#themeReset");
   if(tr)tr.onclick=()=>{state.theme=0;state.customColor=null;state.mode="system";state.glass=true;
     save();applyTheme();syncThemeUI();toast("已恢复默认主题");};
@@ -5260,7 +5307,7 @@ let chatBuilt=false,expandOpen=false,chatSession=null;
 /* 对话流跟随状态(单一事实源):followMsgs=true 才允许程序滚动消息区。
    用户上滑越过停止阈值立刻置 false,之后新 token/新消息/键盘/回填
    一律不许动 scrollTop;用户自己滑回恢复阈值内、或发新消息才置 true。
-   不设任何回底浮标,跟随与否只由阅读位置决定。 */
+   回底胶囊居中悬浮,只在上滑离开底部时出现。 */
 let followMsgs=true,followRaf=0;
 /* 每 AI/每对话各记阅读锚点 {top,follow,anchorIdx,anchorOff},切换恢复;
    chatProgTop/At=程序滚动标记,scroll 事件不把程序滚动误判为用户上翻;
@@ -5558,6 +5605,7 @@ function renderChat(){
     </span>
   </div>
   <div id="msgs"></div>
+  <button id="chatBackBottom" aria-label="回到底部"><span class="bbTxt">回到底部</span><svg class="bbV" viewBox="0 0 17 10" fill="none" aria-hidden="true"><path d="M1.5 1.5 L8.5 8.5 L15.5 1.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <div id="quickBar" class="glass">
     <div id="quickMenu">
       <div id="quickHead"><b>快捷工具</b><span class="qai" id="quickAI"></span>
@@ -5577,6 +5625,7 @@ function renderChat(){
   </div>`;
   syncChatHead();renderQuick();renderTray();showChatEmpty();restoreDraft();
   bindMsgDelegation($("#msgs"));
+  $("#chatBackBottom").onclick=()=>followAgain();
   $("#aiSwitch").onclick=openAISheet;
   $("#histBtn").onclick=()=>openDrawer("L");
   $("#chatSetBtn").onclick=()=>openDrawer("R");
@@ -5692,10 +5741,17 @@ function chatFollowNext(follow,dist){
 }
 function setMsgsTop(box,top){chatProgTop=top;chatProgAt=Date.now();
   box.scrollTop=top;chatProgTop=box.scrollTop;chatProgAt=Date.now();}
+function updateBackBottom(){
+  const btn=$("#chatBackBottom"),box=$("#msgs");if(!btn||!box)return;
+  const show=!followMsgs&&box.querySelector(".msg")&&
+    msgsDistBottom(box)>CHAT_FOLLOW_STOP;
+  btn.classList.toggle("show",!!show);
+}
 function syncFollowFromPos(box){
   const was=followMsgs;
   followMsgs=chatFollowNext(followMsgs,msgsDistBottom(box));
   if(was&&!followMsgs)cancelAnimationFrame(followRaf),followRaf=0;
+  updateBackBottom();
 }
 /* 钉底:跟随中把底边钉住。只在合并帧里调用,一帧最多读一次布局 */
 function pinMsgsBottom(){
@@ -5722,9 +5778,9 @@ function glideFollow(){
   };
   followRaf=requestAnimationFrame(step);
 }
-function followAgain(){followMsgs=true;glideFollow();}
+function followAgain(){followMsgs=true;updateBackBottom();glideFollow();}
 function resetChatScroll(){followMsgs=true;
-  cancelAnimationFrame(followRaf);followRaf=0;}
+  cancelAnimationFrame(followRaf);followRaf=0;updateBackBottom();}
 function snapshotChatScroll(){
   const box=$("#msgs");
   if(!box)return {top:0,follow:true,anchorIdx:-1,anchorOff:0};
@@ -5745,7 +5801,7 @@ function applyChatScroll(st){
     /* 新对话/空对话:跟随态复位,不带上一对话的上翻状态进来 */
     followMsgs=true;setMsgsTop(box,box.scrollHeight);
     requestAnimationFrame(pinMsgsBottom);return;}
-  followMsgs=!!st.follow;
+  followMsgs=!!st.follow;updateBackBottom();
   if(followMsgs){setMsgsTop(box,box.scrollHeight);
     requestAnimationFrame(pinMsgsBottom);return;}
   const rows=box.querySelectorAll(".msg");
@@ -6045,7 +6101,7 @@ function openCodeSim(entry){
   wrap.setAttribute("role","dialog");wrap.setAttribute("aria-label","代码模拟器");
   wrap.innerHTML=`<div class="simPanel">
     <div class="simHead"><b>模拟器</b><span class="simTag">${esc(entry.lang)}</span>
-      <button class="codeBtn" data-sim-rerun style="background:var(--acc);color:#fff">▶ 重新运行</button>
+      <button class="codeBtn" data-sim-rerun style="background:var(--acc);color:var(--on-acc)">▶ 重新运行</button>
       <button class="drawerClose" data-sim-close aria-label="关闭模拟器">${ic("plus",17)}</button></div>
     <div class="simPhone"><iframe sandbox="allow-scripts" title="模拟器预览"></iframe></div>
     <div class="simConsole"></div></div>`;
@@ -8379,6 +8435,7 @@ function init(){
   if(sp){const kill=()=>sp.classList.add("gone");
     sp.onclick=kill;setTimeout(kill,2150);}
   buildScreens();buildTabbar();applyTheme(false);
+  bridge({action:"chatSound",on:state.chatSound},{quiet:true}); /* 音效开关与原生对齐 */
   registerCallbacks();
   applySeed(window.__SEED__??null);
   applyCompany(window.__COMPANY__??null);

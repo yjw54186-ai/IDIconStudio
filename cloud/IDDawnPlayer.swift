@@ -261,11 +261,40 @@ public final class IDDawnTheme: ObservableObject {
         if mode == 1 { return false }
         return UITraitCollection.current.userInterfaceStyle == .dark
     }
-    private var rgb: (Double, Double, Double) {
+    private var rawRGB: (Double, Double, Double) {
         var v: UInt64 = 0
         Scanner(string: String(accentHex.dropFirst())).scanHexInt64(&v)
         return (Double((v >> 16) & 255) / 255, Double((v >> 8) & 255) / 255,
                 Double(v & 255) / 255)
+    }
+    /// 对比度钳制(build435):白色/极浅自定义色直接作强调色时播放器
+    /// 按钮白底白图标、歌词当前行白字全糊(网页层白色主题已映射深灰,
+    /// 原生此前拿 #ffffff 原样用)。按相对亮度自动调整保色相:亮度
+    /// >0.55 换成文字色 ink 作按钮底(浅 #17181c 白图标/深 #f2f2f4),
+    /// 普通主题色不动;深色下极暗色
+    /// 提亮到 0.06 防黑钮融进深底。网页 applyTheme 同口径,全 App 一致。
+    private var rgb: (Double, Double, Double) {
+        var (r, g, b) = rawRGB
+        func lum(_ r: Double, _ g: Double, _ b: Double) -> Double {
+            func f(_ v: Double) -> Double {
+                v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+        }
+        if lum(r, g, b) > 0.55 {
+            if isDark { r = 242/255; g = 242/255; b = 244/255 }
+            else { r = 23/255; g = 24/255; b = 28/255 }
+        }
+        if isDark && lum(r, g, b) < 0.06 {
+            var lo = 0.0, hi = 1.0
+            for _ in 0..<24 {
+                let t = (lo + hi) / 2
+                if lum(r + (1 - r) * t, g + (1 - g) * t,
+                       b + (1 - b) * t) < 0.06 { lo = t } else { hi = t }
+            }
+            r += (1 - r) * hi; g += (1 - g) * hi; b += (1 - b) * hi
+        }
+        return (r, g, b)
     }
     private func mix(_ a: (Double, Double, Double), _ b: (Double, Double, Double),
                      _ t: Double) -> Color {

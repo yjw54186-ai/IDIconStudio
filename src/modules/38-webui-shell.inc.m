@@ -1182,6 +1182,7 @@ static void wuiChatSend(id_t body) {
     wuiEmitChat(idx, "thinking", "");
     if (files) m2(vc, "hostSendText:files:", ns(copy), files);
     else v1(vc, "hostSendText:", ns(copy));
+    dbSendSoundArm435(idx);   /* build435 发送音:生成态确认成功才响 */
     crumbLog("webui chatSend ai=%s len=%lu tray=%d attExpect=%d webui.chat",
              daKeyOf(idx), (unsigned long)strlen(copy), trayN,
              g_wuiChatAttExpect[idx]);
@@ -1691,6 +1692,7 @@ static void wuiChatPollTick(void) {
                 if (now - g_wuiChatStableAt[idx] < 0.6) continue;
             }
             wuiEmitChatAtts(idx, "done", text, vc);
+            dbRecvSoundPlay435(idx);   /* build435 接收音:真定稿只响一次 */
             crumbLog("webui chat done ai=%s len=%lu t=%.1fs webui.chat",
                      daKeyOf(idx), (unsigned long)strlen(text), elapsed);
             wuiChatClearPoll(idx);
@@ -4776,6 +4778,17 @@ static void wuiDyToast(const char *msg){
 /* 主题色/深浅跟随:开层与复用时注入,页面未就绪则延时补一发 */
 static void wuiDyTheme(void){
     char hex[16];wuiThemeHex(hex,sizeof(hex));
+    /* 对比度钳制(build435):白色/极浅主题色原样注入会让抖音发送钮/
+       气泡白底白字,注入前按亮度压暗保色相(同网页/播放器口径) */
+    if (hex[0] == '#' && strlen(hex) == 7) {
+        long rgb = strtol(hex + 1, NULL, 16);
+        double o[3] = {((rgb >> 16) & 255) / 255.0,
+                       ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0};
+        ceClampAccent435(o);
+        snprintf(hex, sizeof(hex), "#%02x%02x%02x",
+                 (int)(o[0] * 255.0 + 0.5), (int)(o[1] * 255.0 + 0.5),
+                 (int)(o[2] * 255.0 + 0.5));
+    }
     char js[160];
     snprintf(js,sizeof(js),
         "window.__dySetTheme&&window.__dySetTheme(\"%s\",\"%s\");",
@@ -6385,6 +6398,10 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "chatDelete")) wuiChatDelete(body);
     else if (!strcmp(action, "addPending")) wuiAddPending(body);
     else if (!strcmp(action, "theme")) wuiTheme(body);
+    else if (!strcmp(action, "chatSound")) {
+        const char *ok[2] = { "on", "enabled" };
+        dbChatSoundSetEnabled435(wuiGetBool(body, ok, 2, 1));
+    }
     else if (!strcmp(action, "sourceFetch")) wuiSourceFetch(body);
     else if (!strcmp(action, "certImport") ||
              !strcmp(action, "certInfo") ||

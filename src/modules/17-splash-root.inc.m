@@ -131,6 +131,31 @@ static id_t splashLabel(id_t parent, CGRect_t r, const char *text,
    ce.theme.color 九色索引/ce.theme.mode 明暗,原生首帧即当前主题,
    不先绿后变。元素色全由主题派生:底=奶油/深底混主题洗色,
    气泡=主题实心,四卡=主题色相邻色阶同族扇面,字=主题混墨/白。 */
+/* 对比度钳制(build435):白色/极浅主题色作强调色会白底白字,
+   亮度>0.55 换成文字色 ink 作按钮底(浅 #17181c/深 #f2f2f4),普通色不动;
+   深色极暗提亮到 0.06。
+   网页 applyTheme/原生播放器 IDDawnTheme 同口径。 */
+double pow(double, double); /* 无 math.h,同 24 手写声明口径 */
+static double ceRelLum435(double r, double g, double b) {
+    double v[3] = {r, g, b}, w[3] = {0.2126, 0.7152, 0.0722}, s = 0;
+    for (int i = 0; i < 3; i++)
+        s += w[i] * (v[i] <= 0.03928 ? v[i] / 12.92
+                                     : pow((v[i] + 0.055) / 1.055, 2.4));
+    return s;
+}
+static void ceClampAccent435(double *o) {
+    if (ceRelLum435(o[0], o[1], o[2]) > 0.55) {
+        if (ceThemeIsDark()) { o[0]=242/255.0; o[1]=242/255.0; o[2]=244/255.0; }
+        else { o[0]=23/255.0; o[1]=24/255.0; o[2]=28/255.0; }
+    }
+    if (ceThemeIsDark() && ceRelLum435(o[0], o[1], o[2]) < 0.06) {
+        double lo = 0, hi = 1;
+        for (int i = 0; i < 24; i++) { double t = (lo + hi) / 2;
+            if (ceRelLum435(o[0]+(1-o[0])*t, o[1]+(1-o[1])*t,
+                            o[2]+(1-o[2])*t) < 0.06) lo = t; else hi = t; }
+        for (int i = 0; i < 3; i++) o[i] += (1 - o[i]) * hi;
+    }
+}
 static void ceSplashThemeRGB(double *o) {
     id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
     const char *hex = ud ? utf8(m1(ud, "objectForKey:",
@@ -140,12 +165,14 @@ static void ceSplashThemeRGB(double *o) {
         o[0] = ((rgb >> 16) & 255) / 255.0;
         o[1] = ((rgb >> 8) & 255) / 255.0;
         o[2] = (rgb & 255) / 255.0;
+        ceClampAccent435(o);
         return;
     }
     int idx = ceThemeColorIdx();
     if (idx < 0 || idx >= CE_THEME_COLOR_N) idx = 0;
     const double *c = g_cePaletteSolid[idx];
     o[0] = c[0]; o[1] = c[1]; o[2] = c[2];
+    ceClampAccent435(o);
 }
 static void ceMix3(double *o, const double *a, const double *b, double t) {
     for (int k = 0; k < 3; k++) o[k] = a[k] + (b[k] - a[k]) * t;

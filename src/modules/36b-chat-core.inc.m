@@ -516,15 +516,34 @@ void daHostStatus(int aiIdx, const char *text, int kind) {
     if (text && text[0]) dbSetStatus(text);
     dbChatStatusRefresh();
 }
-/* build331 发送成功音效:宿主单一路径六家一致。dbSendCurrentInput下桥后
-   武装,该AI生成态0->1(网页已接受发送开始生成)才响;已在生成中连发
-   下桥即响。发送失败/未登录/附件准备失败不武装不响。
-   系统音1004(已发送)经AudioServicesPlaySystemSound,尊重静音开关,
-   不占包体积;后台不响。 */
+/* build331 发送成功音效 + build435 接收音效:iOS 系统消息音,
+   发送 1004(SentMessage)/接收 1003(ReceivedMessage),经
+   AudioServicesPlaySystemSound 播放:尊重静音开关,不打断音乐
+   (系统音混音),不占包体积;后台不响。发送:下桥后武装,该 AI
+   生成态 0->1(网页已接受发送开始生成)才响,已在生成中连发即响;
+   发送失败/未登录/附件准备失败不武装不响。接收:只在回复真定稿
+   done 时响一次(38 轮询 done 分支),流式中/停止/报错不响。
+   开关:我的页「消息音效」行,NSUserDefaults ceChatSound435,
+   无记录默认开。 */
 extern void *dlsym(void *handle, const char *symbol);
 static double g_dbSendSoundArmAt331[6];
-static void dbSendSoundPlay331(int aiIdx) {
+static int dbChatSoundEnabled435(void) {
+    id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
+    id_t v = ud ? m1(ud, "objectForKey:", ns("ceChatSound435")) : NULL;
+    if (!v) return 1;   /* 从没关过:默认开 */
+    return mBool0(v, "boolValue") ? 1 : 0;
+}
+void dbChatSoundSetEnabled435(int on) {
+    id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
+    if (ud && respondsTo(ud, "setBool:forKey:"))
+        ((void (*)(id_t, SEL_T, int, id_t))objc_msgSend)(
+            ud, S("setBool:forKey:"), on ? 1 : 0, ns("ceChatSound435"));
+    crumbLog("build435 消息音效开关 on=%d", on ? 1 : 0);
+}
+static void dbChatSoundPlay435(int aiIdx, unsigned int soundId,
+                               const char *what) {
     if (g_appBackground) return;
+    if (!dbChatSoundEnabled435()) return;
     static void (*playFn331)(unsigned int);
     static int tried331;
     if (!tried331) {
@@ -536,9 +555,22 @@ static void dbSendSoundPlay331(int aiIdx) {
             dlsym(h331, "AudioServicesPlaySystemSound");
     }
     if (playFn331) {
-        playFn331(1004);
-        crumbLog("build331 发送成功音效 ai=%d", aiIdx);
+        playFn331(soundId);
+        crumbLog("build435 %s音效 ai=%d id=%u", what, aiIdx, soundId);
     }
+}
+static void dbSendSoundPlay331(int aiIdx) {
+    dbChatSoundPlay435(aiIdx, 1004, "发送");
+}
+void dbRecvSoundPlay435(int aiIdx) {
+    dbChatSoundPlay435(aiIdx, 1003, "接收");
+}
+/* 发送下桥后统一武装(原生输入/网页 chatSend 同口径):
+   已在生成中连发即响,否则等生成态 0->1 确认成功 */
+void dbSendSoundArm435(int aiIdx) {
+    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (g_aiStateGen[aiIdx]) dbSendSoundPlay331(aiIdx);
+    else g_dbSendSoundArmAt331[aiIdx] = caNow();
 }
 void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
     if (aiIdx < 0 || aiIdx >= 6) return;
@@ -4686,9 +4718,8 @@ static void dbSendCurrentInput(void) {
     if (files300) m2(vc, "hostSendText:files:", ns(text ? text : ""), files300);
     else v1(vc, "hostSendText:", ns(text ? text : ""));
     free(text);
-    /* build331 发送音效武装:已生成中连发即响,否则等生成态0->1确认成功 */
-    if (g_aiStateGen[aiCurIdx()]) dbSendSoundPlay331(aiCurIdx());
-    else g_dbSendSoundArmAt331[aiCurIdx()] = caNow();
+    /* build331/435 发送音效武装:已生成中连发即响,否则等生成态0->1确认成功 */
+    dbSendSoundArm435(aiCurIdx());
     /* 清草稿与托盘（ID 清单全文随发；图片/文件已注入网页随发） */
     free(g_daDraft[aiCurIdx()]); g_daDraft[aiCurIdx()] = NULL;
     daSaveDraft(aiCurIdx());
