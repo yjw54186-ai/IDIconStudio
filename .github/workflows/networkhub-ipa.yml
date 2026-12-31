@@ -1,0 +1,66 @@
+name: cloud-ipa
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/**','cloud/**','NetworkHub/**','.github/workflows/networkhub-ipa.yml']
+permissions: {contents: write, issues: write}
+concurrency: {group: cloud-ipa, cancel-in-progress: true}
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          xcodebuild -version; swift --version
+          bash cloud/decode-assets.sh
+          git clone --filter=blob:none https://github.com/Wow-CaiCai/Coda.git CodaPkg
+          git -C CodaPkg checkout 1e8deb626ff2b2d270bd967a2a9e1c8f674b8c4c
+      - name: Coda package
+        run: |
+          cat > CodaPkg/Package.swift <<'EOF'
+          // swift-tools-version: 6.1
+          import PackageDescription
+          let package = Package(name:"Coda",defaultLocalization:"zh-Hans",platforms:[.iOS("16.0")],products:[.library(name:"CodaCore",targets:["CodaCore"])],targets:[.target(name:"CodaCore",path:"Sources/Coda",exclude:["Resources"],resources:[.copy("Features/Home/QishuiModeIcons"),.copy("Core/Player/AutoMix/BeatNet")],swiftSettings:[.swiftLanguageMode(.v5)])])
+          EOF
+      - uses: actions/setup-go@v5
+        with: {go-version: '1.26.11', cache: true, cache-dependency-path: NetworkHub/NetworkHubTunnelCore/go.sum}
+      - run: |
+          command -v xcodegen || brew install xcodegen
+          bash cloud/build-xcframework.sh
+          xcodegen generate --spec cloud/project.yml --project cloud
+          xcodebuild -resolvePackageDependencies -project cloud/IDIconStudio.xcodeproj -scheme ContainerExporter
+      - name: Build
+        run: |
+          set -o pipefail; mkdir -p build
+          xcodebuild -project cloud/IDIconStudio.xcodeproj -scheme ContainerExporter -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build/xcodebuild.log
+      - name: IPA
+        run: |
+          set -euo pipefail
+          app="build/DerivedData/Build/Products/Release-iphoneos/ContainerExporter.app"
+          test -d "$app/PlugIns/LilaShiftPacketTunnel.appex"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = "com.bsngss.JW1"
+          test -s "$app/builtin-icons.zip"; test -d "$app/webui"
+          rm -rf build/Payload build/idstudio-unsigned.ipa; mkdir -p build/Payload; cp -R "$app" build/Payload/
+          ditto -c -k --sequesterRsrc --keepParent build/Payload build/idstudio-unsigned.ipa; ls -lh build/idstudio-unsigned.ipa; shasum -a 256 build/idstudio-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with: {name: idstudio-unsigned, path: build/idstudio-unsigned.ipa, if-no-files-found: error, retention-days: 14}
+      - name: Release
+        if: success()
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/DerivedData/Build/Products/Release-iphoneos/ContainerExporter.app/Info.plist)"
+          tag="build${ver}-$(date +%Y%m%d%H%M)"
+          gh release create "$tag" build/idstudio-unsigned.ipa --title "idstudio build${ver}" --notes "Unsigned IPA"
+          gh issue create --title "CI 成功 $tag" --body "run ${{ github.run_id }}"
+      - name: Failure
+        if: failure()
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          tail -c 12000 build/xcodebuild.log > /tmp/tail.log 2>/dev/null || echo no-log > /tmp/tail.log
+          { echo "云编译失败 run ${{ github.run_id }}"; echo '```'; cat /tmp/tail.log; echo '```'; } > /tmp/body.md
+          gh issue create --title "CI 失败 $(date +%Y%m%d%H%M)" --body-file /tmp/body.md || true
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: {name: cloud-ipa-failure-log, path: build/xcodebuild.log, if-no-files-found: ignore, retention-days: 7}
