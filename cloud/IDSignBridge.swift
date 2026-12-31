@@ -263,15 +263,8 @@ public final class IDSignBridge: NSObject {
         if let summary = SecCertificateCopySubjectSummary(cert) {
             info.name = (summary as NSString) as String
         }
-        if let valuesObject = SecCertificateCopyValues(
-            cert, [kSecOIDX509V1ValidityNotAfter] as CFArray, nil) {
-            let values = valuesObject as NSDictionary
-            if let entry = values[kSecOIDX509V1ValidityNotAfter as String]
-                   as? NSDictionary,
-               let date = entry[kSecPropertyKeyValue as String] as? NSDate {
-                info.expiry = iso8601(date as Date)
-            }
-        }
+        // SecCertificateCopyValues/kSecOID* 是 macOS-only,iOS 无此 API;
+        // p12 到期日留空,界面到期日以描述文件 ExpirationDate 为准。
         return info
     }
 
