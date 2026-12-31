@@ -1010,16 +1010,16 @@ html[data-mode="dark"] .trayChip{color:var(--acc)}
 /* 状态栏:时间左 / 展开灵动岛 / 信号点阵+4G+绿色电量胶囊 */
 .deskStatus{position:relative;z-index:5;height:13.2cqw;flex:none;display:flex;align-items:flex-start;
   justify-content:space-between;padding:5cqw 7cqw 0 10.5cqw}
-.deskClock{font-size:4.3cqw;font-weight:700;letter-spacing:.02em;min-width:15cqw;
+.deskClock{position:relative;z-index:6;font-size:4.3cqw;font-weight:700;letter-spacing:.02em;min-width:15cqw;
   text-shadow:0 1px 6px rgba(0,0,0,.35)}
 .deskScr.light .deskClock{text-shadow:none}
 .deskIsland{position:absolute;left:50%;top:2.9cqw;transform:translateX(-50%);
-  width:28.6cqw;height:8.6cqw;border-radius:999px;background:#000;color:#fff;
+  width:26.5cqw;height:8.2cqw;border-radius:999px;background:#000;color:#fff;
   display:flex;align-items:center;justify-content:space-between;padding:0 2.6cqw;
   box-shadow:inset 0 0 0 .35cqw rgba(255,255,255,.07),0 1.4cqw 4cqw rgba(0,0,0,.25);
   transition:width .52s var(--dawn-gooey),padding .52s var(--dawn-gooey),transform .34s var(--dawn-squash)}
 .deskIsland:active{transform:translateX(-50%) scale(.96)}
-.deskIsland.open{width:47cqw;padding:0 3.2cqw}
+.deskIsland.open{width:36.5cqw;padding:0 2.8cqw}
 .deskIsland .islCover{width:6.4cqw;height:6.4cqw;border-radius:1.8cqw;overflow:hidden;flex:none;
   display:grid;place-items:center;background:linear-gradient(145deg,#3a3f47,#14161a);
   font-size:3.4cqw;opacity:0;transform:scale(.5);transition:opacity .3s,transform .45s var(--dawn-gooey)}
@@ -1037,7 +1037,7 @@ html[data-mode="dark"] .trayChip{color:var(--acc)}
   transform:translateY(-50%);border-radius:50%;transition:opacity .25s;
   background:radial-gradient(circle at 38% 38%,#4d6f9e,#141b2c 62%,#05070d)}
 .deskIsland.open .islCam{opacity:0}
-.deskInd{display:flex;align-items:center;gap:1.7cqw;padding-top:.55cqw;
+.deskInd{position:relative;z-index:6;display:flex;align-items:center;gap:1.7cqw;padding-top:.55cqw;
   font-size:3.5cqw;font-weight:700;filter:drop-shadow(0 1px 4px rgba(0,0,0,.30))}
 .deskScr.light .deskInd{filter:none}
 .deskBatt{display:inline-flex;align-items:center;gap:.5cqw;background:#35c759;color:#fff;
@@ -2005,6 +2005,234 @@ body.no-glass .drawerConfirm .dcCard{background:var(--card);
 .dyRow .dyIc{width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;
   background:#101014;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 16px rgba(0,0,0,.22)}
 .dyRow:active{transform:scale(.97)}
+/* build435 壁纸作 App 背景:固定层只在 #app 可见区整张贯穿,
+   不铺键盘区(html/body 仍主题底色);模糊只在这一层、单独合成,
+   滚动不重绘。遮罩按深浅模式+壁纸明暗保文字可读。
+   音乐播放器为原生全屏,不在此层内,保持原样。 */
+#appWall{position:absolute;inset:0;z-index:0;overflow:hidden;
+  pointer-events:none;opacity:0;transition:opacity .45s var(--dawn-tide)}
+#appWall i{position:absolute;inset:-6%;display:block;
+  background-position:center;background-repeat:no-repeat;background-size:cover;
+  filter:blur(18px) saturate(1.35);transform:translateZ(0) scale(1.04)}
+#appWall::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(180deg,rgba(245,245,246,.60),
+    rgba(245,245,246,.46) 42%,rgba(245,245,246,.64))}
+/* 浅色模式压深色壁纸:遮罩加厚,深色文字才读得清 */
+#appWall[data-light="0"]::after{
+  background:linear-gradient(180deg,rgba(245,245,246,.74),
+    rgba(245,245,246,.60) 42%,rgba(245,245,246,.76))}
+html[data-mode="dark"] #appWall::after{
+  background:linear-gradient(180deg,rgba(16,16,18,.64),
+    rgba(16,16,18,.52) 42%,rgba(16,16,18,.68))}
+/* 深色模式压浅色壁纸:遮罩加厚,浅色文字才读得清 */
+html[data-mode="dark"] #appWall[data-light="1"]::after{
+  background:linear-gradient(180deg,rgba(16,16,18,.80),
+    rgba(16,16,18,.68) 42%,rgba(16,16,18,.82))}
+body.wall-bg #appWall{opacity:1}
+body.wall-bg #app{background:var(--bg)} /* 仅垫底防图失效露白,壁纸层整张覆盖 */
+@media (prefers-reduced-transparency:reduce){
+  #appWall i{filter:none}
+  #appWall::after{background:rgba(245,245,246,.90)}
+  html[data-mode="dark"] #appWall::after{background:rgba(16,16,18,.90)}}
+
+/* ===== build435 液态玻璃两档重做(用户定) =====
+   关(非液态)=此前开关开的那套系统材质原样(--mat/--lg 半透明模糊),
+   不再是旧实色;开=全局 iOS26 系统级液态玻璃:更透、内容透过、
+   边缘折射高光(上下左右 inset 高光+镜面渐变)、主题微染、按压形变
+   与高光增强。网页层无真折射着色器,按系统特征翻译;原生播放器
+   已是 iOS26 glassEffect(低版本 ultraThinMaterial 回退),无开关同步。
+   性能:真 backdrop 模糊只留悬浮层/弹层,滚动区卡片/气泡/行只用
+   半透明渐变+高光边不叠模糊;降低透明度整层回退实色。 */
+body.no-glass .glass,body.no-glass #searchPill,body.no-glass #msgBtn,
+body.no-glass #tabbar,body.no-glass #inputBar,body.no-glass #idFoot{
+  background:var(--mat);border:.5px solid var(--mat-brd);box-shadow:var(--mat-sh);
+  -webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8)}
+body.no-glass #sheet,body.no-glass .drawer,body.no-glass #songSearch,
+body.no-glass #quickBar,body.no-glass .lpMenu,body.no-glass #mediaView .mvPanel,
+body.no-glass #codeSim .simPanel,body.no-glass .drawerConfirm .dcCard{
+  background:var(--lg);border:.5px solid var(--lg-brd);box-shadow:var(--lg-sh);
+  -webkit-backdrop-filter:blur(30px) saturate(2.05) brightness(1.05);
+  backdrop-filter:blur(30px) saturate(2.05) brightness(1.05)}
+body.no-glass .card,body.no-glass .pack,body.no-glass .deskWallRow{
+  background:var(--sheet);border:.5px solid var(--sheetb);box-shadow:var(--glass-sh);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+body.no-glass .bubble{background:linear-gradient(160deg,rgba(255,255,255,.38),rgba(255,255,255,.06) 42%,transparent 70%),
+  color-mix(in srgb,var(--acc) 16%,var(--glass));border:none;box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+body.no-glass .btn.ghost{background:var(--mat);color:var(--ink);
+  border:.5px solid var(--mat-brd);box-shadow:var(--glass-sh);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+body.no-glass #toast{background:rgba(28,28,30,.88)}
+/* --- 开档令牌:浅/深/白色主题(白色 --acc 已钳制为 ink,微染自动中性) --- */
+body.liquid{
+  --lq:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.55),transparent 55%),
+    linear-gradient(160deg,rgba(255,255,255,.34),rgba(255,255,255,.08) 42%,rgba(255,255,255,.02) 68%,rgba(255,255,255,.16)),
+    color-mix(in srgb,var(--acc) 5%,rgba(255,255,255,.30));
+  --lq-strong:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.62),transparent 55%),
+    linear-gradient(165deg,rgba(255,255,255,.42),rgba(255,255,255,.12) 46%,rgba(255,255,255,.20)),
+    color-mix(in srgb,var(--acc) 6%,rgba(255,255,255,.38));
+  --lq-nested:linear-gradient(160deg,rgba(255,255,255,.40),rgba(255,255,255,.10) 55%,rgba(255,255,255,.18)),
+    color-mix(in srgb,var(--acc) 4%,rgba(255,255,255,.26));
+  --lq-brd:rgba(255,255,255,.68);
+  --lq-sh:0 14px 38px rgba(20,20,24,.16),0 2px 8px rgba(20,20,24,.08),
+    inset 0 1px 0 rgba(255,255,255,.98),inset 0 -1px 0 rgba(255,255,255,.42),
+    inset 1px 0 0 rgba(255,255,255,.50),inset -1px 0 0 rgba(255,255,255,.28),
+    inset 0 0 0 .5px rgba(255,255,255,.22);
+  --lq-sh-sm:0 6px 18px rgba(20,20,24,.12),
+    inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(255,255,255,.38),
+    inset 1px 0 0 rgba(255,255,255,.42),inset -1px 0 0 rgba(255,255,255,.22)}
+html[data-mode="dark"] body.liquid{
+  --lq:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.20),transparent 55%),
+    linear-gradient(160deg,rgba(255,255,255,.12),rgba(255,255,255,.03) 42%,transparent 68%,rgba(255,255,255,.07)),
+    color-mix(in srgb,var(--acc) 8%,rgba(28,28,32,.34));
+  --lq-strong:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.24),transparent 55%),
+    linear-gradient(165deg,rgba(255,255,255,.15),rgba(255,255,255,.04) 46%,rgba(255,255,255,.09)),
+    color-mix(in srgb,var(--acc) 9%,rgba(28,28,32,.44));
+  --lq-nested:linear-gradient(160deg,rgba(255,255,255,.14),rgba(255,255,255,.04) 55%,rgba(255,255,255,.08)),
+    color-mix(in srgb,var(--acc) 6%,rgba(255,255,255,.07));
+  --lq-brd:rgba(255,255,255,.30);
+  --lq-sh:0 14px 38px rgba(0,0,0,.48),0 2px 8px rgba(0,0,0,.30),
+    inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.14),
+    inset 1px 0 0 rgba(255,255,255,.22),inset -1px 0 0 rgba(255,255,255,.10),
+    inset 0 0 0 .5px rgba(255,255,255,.10);
+  --lq-sh-sm:0 6px 18px rgba(0,0,0,.40),
+    inset 0 1px 0 rgba(255,255,255,.38),inset 0 -1px 0 rgba(255,255,255,.12),
+    inset 1px 0 0 rgba(255,255,255,.18),inset -1px 0 0 rgba(255,255,255,.08)}
+/* 悬浮层/顶栏/Dock/输入栏:真模糊,内容透过 */
+body.liquid .glass,body.liquid #searchPill,body.liquid #msgBtn,body.liquid #tabbar,
+body.liquid #inputBar,body.liquid #idFoot,body.liquid #toast,body.liquid .deskDock{
+  background:var(--lq);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh);
+  -webkit-backdrop-filter:blur(14px) saturate(1.95) brightness(1.06) contrast(1.02);
+  backdrop-filter:blur(14px) saturate(1.95) brightness(1.06) contrast(1.02)}
+/* 抽屉/弹层/搜歌/快捷栏/长按菜单/媒体与代码面板/确认卡:强液态 */
+body.liquid #sheet,body.liquid .drawer,body.liquid #songSearch,body.liquid #quickBar,
+body.liquid .lpMenu,body.liquid #mediaView .mvPanel,body.liquid #codeSim .simPanel,
+body.liquid .drawerConfirm .dcCard{
+  background:var(--lq-strong);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh);
+  -webkit-backdrop-filter:blur(20px) saturate(2) brightness(1.06) contrast(1.02);
+  backdrop-filter:blur(20px) saturate(2) brightness(1.06) contrast(1.02)}
+/* 卡片/图标包/壁纸行与卡/列表卡/代码卡/思考框/停滞框:液态面不叠模糊 */
+body.liquid .card,body.liquid .pack,body.liquid .deskWallRow,body.liquid .wallCard,
+body.liquid .listCard,body.liquid .codeCard,body.liquid .thinkBox,body.liquid .stallBox,
+body.liquid .deskWidgetL,body.liquid .deskWidgetM,body.liquid .deskZoomCard,
+body.liquid .profile,body.liquid .stats,body.liquid .grid4{
+  background:var(--lq);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+/* 气泡:主题微染液态,同底同字色不变 */
+body.liquid .bubble{background:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.45),transparent 55%),
+    linear-gradient(160deg,rgba(255,255,255,.26),rgba(255,255,255,.05) 48%,rgba(255,255,255,.14)),
+    color-mix(in srgb,var(--acc) 15%,rgba(255,255,255,.30));
+  border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-mode="dark"] body.liquid .bubble{background:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.16),transparent 55%),
+    linear-gradient(160deg,rgba(255,255,255,.09),transparent 48%,rgba(255,255,255,.06)),
+    color-mix(in srgb,var(--acc) 18%,rgba(28,28,32,.40))}
+/* 按钮:幽灵/小钮/圆钮/标签钮/返回/迷你/代码钮/消息操作/热词/分组片 */
+body.liquid .btn.ghost,body.liquid .miniBtn,body.liquid .iconBtn,body.liquid .labBtn,
+body.liquid .backBtn,body.liquid #navBack,body.liquid .codeBtn,body.liquid .msgActs button,
+body.liquid .hotwords button,body.liquid .grpChips button,body.liquid .recHead button,
+body.liquid #idFoot .ops button,body.liquid .pack .pfoot button,body.liquid .trayClear,
+body.liquid .qsubBack,body.liquid .retryBtn,body.liquid .sqBtn,body.liquid .drawerClose,
+body.liquid .histClear,body.liquid .deskWallBtn,body.liquid .whBtns button{
+  background:var(--lq-nested);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm);
+  color:var(--ink);-webkit-backdrop-filter:none;backdrop-filter:none}
+body.liquid .miniBtn{color:var(--acc-d)}
+body.liquid .miniBtn.dangerBtn{color:var(--danger)}
+/* 填充型主按钮/发送/选中片:主题色染色液态,文字 --on-acc 保对比 */
+body.liquid .btn:not(.ghost),body.liquid #sendBtn,body.liquid #songGo,body.liquid .ssPlay,
+body.liquid .histNew,body.liquid .grpChips button.on,body.liquid .qseg button.on,
+body.liquid .codeBtn.run,body.liquid .wallSaveBtn,body.liquid .histCur,
+body.liquid .lpItem.primary .lpIc{
+  background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.38),transparent 55%),
+    linear-gradient(160deg,rgba(255,255,255,.20),transparent 50%,rgba(255,255,255,.10)),
+    color-mix(in srgb,var(--acc) 88%,transparent);
+  border:.5px solid color-mix(in srgb,var(--acc) 55%,rgba(255,255,255,.65));
+  box-shadow:0 10px 26px color-mix(in srgb,var(--acc) 34%,transparent),
+    inset 0 1px 0 rgba(255,255,255,.75),inset 0 -1px 0 rgba(255,255,255,.28),
+    inset 1px 0 0 rgba(255,255,255,.34),inset -1px 0 0 rgba(255,255,255,.18);
+  color:var(--on-acc)}
+body.liquid #sendBtn:disabled{background:var(--lq-nested);color:var(--acc-d);
+  border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm)}
+body.liquid #sendBtn.stop{background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.35),transparent 55%),
+  color-mix(in srgb,var(--danger) 90%,transparent);color:#fff}
+/* 分段/快捷分段/标签页:轨道液态,选中药丸镜面玻璃 */
+body.liquid .seg,body.liquid .qseg,body.liquid .utabs{
+  background:var(--lq-nested);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm)}
+body.liquid .utabs{border:none;box-shadow:none;background:none}
+body.liquid .seg button.on{background:var(--lq-strong);color:var(--ink);
+  border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm)}
+body.liquid #tabPill{background:var(--lq-strong);border:.5px solid var(--lq-brd);
+  box-shadow:var(--lq-sh-sm)}
+/* 开关:轨道液态,开=主题染色液态,圆钮镜面 */
+body.liquid .sw{background:var(--lq-nested);border:.5px solid var(--lq-brd);
+  box-shadow:inset 0 1px 3px rgba(20,20,24,.14),inset 0 -1px 0 rgba(255,255,255,.45)}
+body.liquid .sw.on{background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.38),transparent 55%),
+  color-mix(in srgb,var(--acc) 90%,transparent)}
+body.liquid .sw::after{background:radial-gradient(90% 90% at 32% 24%,#fff,rgba(255,255,255,.82) 58%,rgba(240,240,244,.92));
+  box-shadow:0 3px 9px rgba(20,20,24,.24),inset 0 1px 0 #fff,inset 0 -1px 0 rgba(20,20,24,.08)}
+/* 搜索框/输入框/文本域/表单:液态凹面(聊天输入在输入栏内不双层) */
+body.liquid .histSearch,body.liquid .srcForm input,body.liquid #idQ,body.liquid #bindQ,
+body.liquid #srcUrl,body.liquid #colorHex,body.liquid #batchBox,body.liquid #promptText,
+body.liquid #promptSheetInput,body.liquid #qPhraseNew,body.liquid .deskSearchBox,
+body.liquid .codeInputRow,body.liquid .phraseAdd input{
+  background:var(--lq-nested);border:.5px solid var(--lq-brd);
+  box-shadow:inset 0 1px 4px rgba(20,20,24,.08),inset 0 -1px 0 rgba(255,255,255,.55),
+    inset 1px 0 0 rgba(255,255,255,.30)}
+body.liquid .histSearch input,body.liquid #chatInput{background:none;border:none;box-shadow:none}
+/* 滑杆:液态轨道+镜面圆钮 */
+body.liquid input[type="range"]{-webkit-appearance:none;appearance:none;height:6px;
+  border-radius:999px;background:var(--lq-nested);border:.5px solid var(--lq-brd);
+  box-shadow:inset 0 1px 3px rgba(20,20,24,.14)}
+body.liquid input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+  width:28px;height:28px;border-radius:50%;border:.5px solid var(--lq-brd);
+  background:radial-gradient(90% 90% at 32% 24%,#fff,rgba(255,255,255,.84) 58%,rgba(240,240,244,.94));
+  box-shadow:0 4px 12px rgba(20,20,24,.24),inset 0 1px 0 #fff}
+/* 列表行/历史行/搜歌行/软件源行/ID行/AI行/快捷项:行面微高光,按压液态 */
+body.liquid .row,body.liquid .histRow,body.liquid .ssRow,body.liquid .srcPkg,
+body.liquid .idrow,body.liquid .aiRow,body.liquid .dyRow,body.liquid .toolRow,
+body.liquid .certLine,body.liquid .signStep{
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.20)}
+body.liquid .row:active,body.liquid .histRow:active,body.liquid .ssRow:active,
+body.liquid .srcPkg:active,body.liquid .idrow:active,body.liquid .aiRow:active,
+body.liquid .dyRow:active,body.liquid .toolRow:active{
+  background:var(--lq-nested)}
+/* 嵌套玻璃/卡内控件/快捷项/抽屉历史:轻液态不叠模糊 */
+body.liquid .glass .glass,body.liquid .glass .card,body.liquid #sheet .card,
+body.liquid .drawer .card,body.liquid #quickBar .glass,body.liquid .pack .btn.ghost,
+body.liquid #sheet .btn.ghost,body.liquid .drawer .btn.ghost,body.liquid .card .btn.ghost,
+body.liquid #quickBar .qk,body.liquid #quickBar .qrow,body.liquid #quickBar .qphrase,
+body.liquid .drawer .hist,body.liquid #sheet .ssRow,body.liquid .chip,body.liquid .srcChip,
+body.liquid .trayChip,body.liquid .miniTag,body.liquid .badge,body.liquid .attCell,
+body.liquid .attFile,body.liquid .codeOutHead,body.liquid .mdTable,body.liquid .thinkBox{
+  background:var(--lq-nested);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+body.liquid #quickBar .qk.on{background:color-mix(in srgb,var(--acc) 18%,transparent);
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--acc) 48%,transparent),var(--lq-sh-sm)}
+/* toast:深色液态,文字白保可读 */
+body.liquid #toast{background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.28),transparent 55%),
+    linear-gradient(160deg,rgba(255,255,255,.14),transparent 55%,rgba(255,255,255,.08)),
+    rgba(28,28,32,.52);color:#fff;border:.5px solid rgba(255,255,255,.38)}
+/* 按压形变+高光跟随(减弱动态时由全局规则压时长) */
+body.liquid button{transition:transform .32s var(--dawn-squash),background .35s var(--dawn-tide),
+  box-shadow .35s var(--dawn-tide),filter .25s}
+body.liquid button:active{transform:scale(.965);filter:brightness(1.07) saturate(1.06)}
+body.liquid .btn:active,body.liquid #sendBtn:active{transform:scale(.94)}
+/* 两档切换平滑过渡 */
+body.theming .card,body.theming .pack,body.theming .bubble,body.theming .seg,
+body.theming .sw,body.theming #sheet,body.theming .drawer,body.theming #toast,
+body.theming .chip,body.theming input,body.theming textarea{
+  transition:background .38s var(--dawn-tide),color .38s var(--dawn-tide),
+  border-color .38s var(--dawn-tide),box-shadow .38s var(--dawn-tide)}
+/* 白色主题浅色:液态边改中性发丝,白底上轮廓不糊(按钮底仍 ink) */
+html[data-theme="white"][data-mode="light"] body.liquid{--lq-brd:rgba(60,60,67,.20)}
+/* 降低透明度:开档也整层实色回退 */
+@media (prefers-reduced-transparency:reduce){
+  body.liquid .glass,body.liquid #sheet,body.liquid .drawer,body.liquid #songSearch,
+  body.liquid #searchPill,body.liquid #msgBtn,body.liquid #tabbar,body.liquid #quickBar,
+  body.liquid #inputBar,body.liquid #idFoot,body.liquid .lpMenu,body.liquid .card,
+  body.liquid .pack,body.liquid .bubble,body.liquid .btn.ghost,body.liquid .seg,
+  body.liquid #toast{background:var(--card);color:var(--ink);
+    -webkit-backdrop-filter:none;backdrop-filter:none}}
 </style>
 </head>
 <body>
@@ -2023,6 +2251,7 @@ body.no-glass .drawerConfirm .dcCard{background:var(--card);
     <div class="spBar"><i></i></div></div>
 </div>
 <div id="app">
+  <div id="appWall" aria-hidden="true"><i></i></div>
   <header id="topbar">
     <div id="toprow">
       <button id="topAvaBtn" aria-label="切换 AI"><img decoding="async" id="topAva" class="ai-ava" alt="当前 AI"></button>
@@ -2377,6 +2606,7 @@ function applyTheme(notify=true){
   root.dataset.mode=dark?"dark":"light";
   root.dataset.theme=isWhite?"white":(state.customColor?"custom":"color");
   document.body.classList.toggle("no-glass",!state.glass);
+  document.body.classList.toggle("liquid",!!state.glass);
   document.body.classList.add("theming");
   clearTimeout(applyTheme._t);applyTheme._t=setTimeout(()=>document.body.classList.remove("theming"),420);
   if(notify){
@@ -3506,7 +3736,7 @@ function renderPacks(){
       ${rowHTML("link","color-mix(in srgb,var(--acc) 82%,#fff)","手动绑定图标","在当前包里选图标，再选要绑定的应用",'data-act="bind"')}
       ${rowHTML("wand","var(--acc)","AI 设计缺失图标","用当前 AI 补齐没有的图标",'data-act="aidesign"')}
       ${rowHTML("eye","var(--acc-d)","桌面预览","预览当前包图标排到桌面上的效果",'data-act="desktop"')}
-      ${rowHTML("image","var(--acc)","壁纸库",`当前「${curWall().name}」· 换壁纸并同步桌面预览`,'data-act="wallpaper"')}
+      ${rowHTML("image","var(--acc)","壁纸库",`当前「${curWall().name}」· ${WALLPREF.appBg?"App 背景已开":"换壁纸并同步桌面预览"}`,'data-act="wallpaper"')}
       ${rowHTML("upload","color-mix(in srgb,var(--acc) 66%,#000)","导出图标包","导出为可分享的图标包文件",'data-act="export"')}
     </div>`;
   el.innerHTML=h;
@@ -3716,7 +3946,7 @@ function renderSub(id){
       <div class="sec-t">发现</div><div class="card rows">
       ${rowHTML("star","var(--acc-d)","每日推荐","今日精选图标与应用",'data-tool="daily"')}
       ${rowHTML("spark","color-mix(in srgb,var(--acc) 66%,#000)","AI 设计图标","描述一句话生成图标",'data-tool="aidesign"')}
-      ${rowHTML("image","var(--acc)","壁纸库",`当前「${curWall().name}」· 内置渐变与自定义图片，点选即换`,'data-tool="wallpaper"')}
+      ${rowHTML("image","var(--acc)","壁纸库",`当前「${curWall().name}」· ${WALLPREF.appBg?"App 背景已开":"内置渐变与自定义图片，点选即换"}`,'data-tool="wallpaper"')}
       ${rowHTML("eye","color-mix(in srgb,var(--acc) 82%,#fff)","桌面预览","预览图标排到桌面上的效果",'data-tool="desktop"')}
       </div>
       <div class="sec-t" data-sec="危险" style="color:var(--danger)">危险操作</div><div class="card rows">
@@ -4559,8 +4789,9 @@ const WALLS=[
   {a:165,stops:[[0,"#2a2a2e"],[.55,"#101013"],[1,"#050506"]],
    glows:[[.15,.06,.7,"#55555e"],[.9,.3,.65,"#3d2f66"],[.72,.88,.7,"#0d4d33"]]}]];
 /* 壁纸选择持久化:独立 key,自定义图(大)写失败不连累主题等 ids27 设置。
-   sel="g<内置下标>"|"custom";custom={dataUrl,name,light}。 */
-let WALLPREF={sel:"g0",custom:null};
+   sel="g<内置下标>"|"custom";custom={dataUrl,name,light};
+   appBg=是否用作 App 背景(默认关,播放器不含在内)。 */
+let WALLPREF={sel:"g0",custom:null,appBg:false};
 try{const _w=JSON.parse(localStorage.getItem("ids27wall")||"null");
   if(_w&&typeof _w==="object"){
     const c=_w.custom;
@@ -4568,6 +4799,7 @@ try{const _w=JSON.parse(localStorage.getItem("ids27wall")||"null");
        &&c.dataUrl.length<3000000)
       WALLPREF.custom={dataUrl:c.dataUrl,
         name:String(c.name||"自定义壁纸").slice(0,18),light:!!c.light};
+    if(_w.appBg===true)WALLPREF.appBg=true;
     if(_w.sel==="custom"&&WALLPREF.custom)WALLPREF.sel="custom";
     else if(/^g\d+$/.test(_w.sel||"")&&WALLS[+_w.sel.slice(1)])WALLPREF.sel=_w.sel;
   }}catch(e){}
@@ -4584,17 +4816,56 @@ function curWall(){
   return {kind:"grad",idx:WALLS.indexOf(w),name:w[0],custom:null,
     light:!!w[2],css:w[1],size:w[3]||"",paint:w[4]};
 }
-/* 应用壁纸:写持久化后同步桌面预览/壁纸库;写失败如实提示,不假成功 */
+/* 壁纸作 App 背景:只换 #appWall 固定层背景,同壁纸不重复设图
+   (防自定义大图反复解码);关时只淡出不清图,下次开再按需重设。
+   自定义图只认导入生成的 base64 dataUrl,异常值不拼进 CSS。 */
+let _appWallKey="";
+function applyAppWall(){
+  const wall=$("#appWall");if(!wall)return;
+  if(!WALLPREF.appBg){
+    document.body.classList.remove("wall-bg");_appWallKey="";return;}
+  const cw=curWall(),img=wall.querySelector("i");if(!img)return;
+  const key=cw.kind==="custom"
+    ?"custom:"+cw.custom.length+":"+cw.custom.slice(-48)
+    :"grad:"+cw.idx;
+  if(key!==_appWallKey){
+    if(cw.kind==="custom"){
+      if(!/^data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/i.test(cw.custom)){
+        document.body.classList.remove("wall-bg");return;}
+      img.style.background=`url("${cw.custom}") center/cover no-repeat`;
+    }else{
+      img.style.background=cw.css;
+      img.style.backgroundSize=cw.size||"cover";
+      img.style.backgroundPosition="center";
+      img.style.backgroundRepeat=cw.size?"repeat":"no-repeat";
+    }
+    _appWallKey=key;
+  }
+  wall.dataset.light=cw.light?"1":"0";
+  document.body.classList.add("wall-bg");
+}
+function setWallAppBg(on){
+  WALLPREF.appBg=!!on;
+  const ok=persistWall();
+  applyAppWall();
+  if(state.screen==="wallpaper")renderWallpaper(false);
+  toast(ok?(on?`已用作 App 背景「${curWall().name}」，播放器保持原样`
+    :"已关闭 App 背景，恢复主题背景")
+    :"设置保存失败，重启后可能恢复上一状态");
+  return ok;
+}
+/* 应用壁纸:写持久化后同步桌面预览/壁纸库/App 背景;写失败如实提示,不假成功 */
 function applyWall(sel,opts={}){
   if(sel.kind==="custom"&&!WALLPREF.custom){
     toast("还没有自定义壁纸，先选一张图片");return false;}
   WALLPREF.sel=sel.kind==="custom"?"custom":"g"+sel.idx;
   if(sel.kind==="grad")DESK.wall=sel.idx;
   const ok=persistWall(),cw=curWall();
+  applyAppWall();
   if(state.screen==="wallpaper")renderWallpaper(false);
   else if(state.screen==="desktop")renderDesktop();
   if(opts.toast!==false)toast(ok
-    ?`已应用壁纸「${cw.name}」，桌面预览已同步`
+    ?`已应用壁纸「${cw.name}」，桌面预览${WALLPREF.appBg?"与 App 背景":""}已同步`
     :`已应用「${cw.name}」，但保存失败，重启后会恢复上一张`);
   return ok;
 }
@@ -4612,6 +4883,7 @@ function deleteCustomWall(){
     WALLPREF.custom=null;
     if(wasSel)WALLPREF.sel="g"+(DESK.wall||0);
     const ok=persistWall();
+    applyAppWall();
     if(state.screen==="wallpaper")renderWallpaper(false);
     else if(state.screen==="desktop")renderDesktop();
     toast(ok?"自定义壁纸已删除":"已删除，但保存失败，重启后可能还会出现");
@@ -4656,9 +4928,11 @@ function importCustomWall(file){
       if(!persistWall()){
         WALLPREF.sel=prev.sel;WALLPREF.custom=prev.custom;
         toast("本机存储空间不足，自定义壁纸没有保存，未应用");return;}
+      applyAppWall();
       if(state.screen==="wallpaper")renderWallpaper(false);
       else if(state.screen==="desktop")renderDesktop();
-      toast("已应用自定义壁纸「"+name+"」，重启后保留");
+      toast("已应用自定义壁纸「"+name+"」"
+        +(WALLPREF.appBg?"，已同步 App 背景":"")+"，重启后保留");
     }catch(e){toast("图片处理失败，请换一张图片");}
   };
   img.onerror=()=>{URL.revokeObjectURL(url);
@@ -4762,13 +5036,22 @@ function renderWallpaper(anim=true){
         </div>
       </div>
     </div>
+    <div class="sec-t">App 背景</div>
+    <div class="card rows"><button class="row" id="wallAppBgRow"
+      aria-pressed="${WALLPREF.appBg}">
+      <span class="ric" style="--c:var(--acc-d)">${ic("image",18)}</span>
+      <span class="rm"><b>用作 App 背景</b><span>${WALLPREF.appBg
+        ?`已开启 · 当前「${esc(cw.name)}」作软件背景，播放器保持原样`
+        :"已关闭 · 开启后当前壁纸作软件背景，播放器保持原样"}</span></span>
+      <span class="sw${WALLPREF.appBg?" on":""}" id="wallAppBgSw"></span>
+    </button></div>
     <div class="sec-t">内置壁纸<span class="more">${WALLS.length} 张 · 点选即应用</span></div>
     <div class="wallGrid${anim?"":" noAnim"}">${cards}</div>
     <div class="sec-t">自定义壁纸</div>
     <div class="card">
       <p style="margin:0 0 12px;font-size:13px;line-height:1.65;color:var(--sub)">
         从相册或文件选一张图片做壁纸，会自动裁切压缩并保存在本机，
-        重启后保留，桌面预览整张显示。</p>
+        重启后保留，桌面预览整张显示；上方开关开启时也作 App 背景。</p>
       <button class="btn" id="wallPick" style="width:100%">
         ${WALLPREF.custom?"换一张自定义壁纸":"从相册 / 文件选图"}</button>
       <input type="file" id="wallFile" accept="image/*" style="display:none">
@@ -4777,6 +5060,8 @@ function renderWallpaper(anim=true){
     </div>
     <p class="wallNote">保存到相册会生成一张竖屏壁纸图（1170×2532）存入系统相册；
       浏览器预览里不能保存，请在 App 内操作。</p>`;
+  const ab=$("#wallAppBgRow");
+  if(ab)ab.onclick=()=>setWallAppBg(!WALLPREF.appBg);
   el.querySelectorAll("[data-wallpick]").forEach(b=>b.onclick=()=>{
     const v=b.dataset.wallpick;
     applyWall(v==="custom"?{kind:"custom"}:{kind:"grad",idx:+v});});
@@ -4850,6 +5135,422 @@ function loadDesktop(pack){
       DESK.loadedFor=""; /* 下次进入重试,不假装暂无图标 */
       toast("图标加载超时，请重试");}},15000);
 }
+/* ================= 带壳截图(桌面预览 / 上传截图套壳) =================
+   思路借鉴开源 mockup 工具(截图按屏幕圆角裁切+壳框叠上+按分辨率
+   推荐型号),壳全部 canvas 矢量绘制(钛金属边框/按键/灵动岛),
+   不用任何素材图。生成 PNG(壳外透明)走已有 saveImage 原生链存相册。
+   上传截图比例与所选型号不符时居中裁切填满屏幕并如实提示。 */
+const FRAME_MODELS=[
+ {id:"17pm",name:"iPhone 17 Pro Max",pw:1320,ph:2868,pt:440,island:126,notch:0},
+ {id:"17p",name:"iPhone 17 Pro",pw:1206,ph:2622,pt:402,island:126,notch:0},
+ {id:"16pm",name:"iPhone 16 Pro Max",pw:1320,ph:2868,pt:440,island:126,notch:0},
+ {id:"16p",name:"iPhone 16 Pro",pw:1206,ph:2622,pt:402,island:126,notch:0},
+ {id:"15pm",name:"iPhone 15 Pro Max",pw:1290,ph:2796,pt:430,island:126,notch:0},
+ {id:"15",name:"iPhone 15 / 16",pw:1179,ph:2556,pt:393,island:126,notch:0},
+ {id:"14pm",name:"iPhone 14 Pro Max",pw:1290,ph:2796,pt:430,island:126,notch:0},
+ {id:"14",name:"iPhone 14 / 13",pw:1170,ph:2532,pt:390,island:0,notch:1}];
+let frameModelId="17pm";
+try{const _fm=localStorage.getItem("ids27frameModel");
+  if(FRAME_MODELS.some(m=>m.id===_fm))frameModelId=_fm;}catch(e){}
+const frameModel=()=>FRAME_MODELS.find(m=>m.id===frameModelId)||FRAME_MODELS[0];
+let frameBusy=false;
+function frameRR(ctx,x,y,w,h,r){
+  r=Math.min(r,w/2,h/2);ctx.beginPath();
+  ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function frameLoadImg(src){
+  return new Promise(res=>{
+    if(!src)return res(null);
+    const img=new Image();let done=false;
+    const fin=v=>{if(!done){done=true;res(v);}};
+    img.onload=()=>fin(img.naturalWidth?img:null);
+    img.onerror=()=>fin(null);
+    if(/^https?:/i.test(src))img.crossOrigin="anonymous";
+    setTimeout(()=>fin(null),5000);
+    img.src=src;});}
+/* 画整机:按键→钛金属壳→黑边→屏幕(回调绘制,已裁圆角)→灵动岛/刘海。
+   islandOverlay=true 用于上传截图(与截图内岛同位叠合);桌面预览的岛
+   已在屏幕内容里画,不重复叠。返回 false 表示生成失败。 */
+async function frameRender(model,paintScreen,islandOverlay){
+  const sw=model.pw,sh=model.ph,unit=sw/model.pt;
+  const bezel=Math.round(11*unit),pad=Math.round(34*unit);
+  const W=sw+bezel*2+pad*2,H=sh+bezel*2+pad*2;
+  const cv=document.createElement("canvas");cv.width=W;cv.height=H;
+  const ctx=cv.getContext("2d");if(!ctx)return null;
+  const ox=pad,oy=pad,ow=sw+bezel*2,oh=sh+bezel*2;
+  const sx=ox+bezel,sy=oy+bezel;
+  const scrR=55*unit,outerR=scrR+bezel;
+  /* 侧边按键(左:操作钮+音量上下;右:电源+相机控制) */
+  const btn=(x,y,w,h)=>{const g=ctx.createLinearGradient(x,0,x+w,0);
+    g.addColorStop(0,"#55585c");g.addColorStop(.45,"#9a9da1");
+    g.addColorStop(.6,"#6d7074");g.addColorStop(1,"#3c3e41");
+    ctx.fillStyle=g;frameRR(ctx,x,y,w,h,w/2);ctx.fill();
+    ctx.strokeStyle="rgba(255,255,255,.35)";ctx.lineWidth=1.2;ctx.stroke();};
+  const bw=Math.round(4.2*unit);
+  btn(ox-bw+2,oy+oh*.155,bw,34*unit);
+  btn(ox-bw+2,oy+oh*.205,bw,58*unit);
+  btn(ox-bw+2,oy+oh*.272,bw,58*unit);
+  btn(ox+ow-2,oy+oh*.215,bw,92*unit);
+  btn(ox+ow-2,oy+oh*.355,bw,52*unit);
+  /* 钛金属壳体 */
+  ctx.save();
+  ctx.shadowColor="rgba(0,0,0,.38)";ctx.shadowBlur=42*unit;
+  ctx.shadowOffsetY=14*unit;
+  const shell=ctx.createLinearGradient(ox,oy,ox+ow,oy+oh);
+  shell.addColorStop(0,"#8b8e93");shell.addColorStop(.18,"#4a4d51");
+  shell.addColorStop(.42,"#777b80");shell.addColorStop(.62,"#33363a");
+  shell.addColorStop(.85,"#5d6065");shell.addColorStop(1,"#26282b");
+  ctx.fillStyle=shell;frameRR(ctx,ox,oy,ow,oh,outerR);ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle="rgba(255,255,255,.55)";ctx.lineWidth=1.6;
+  frameRR(ctx,ox+1,oy+1,ow-2,oh-2,outerR-1);ctx.stroke();
+  /* 天线断点 */
+  ctx.fillStyle="rgba(210,212,215,.5)";
+  [[ox+ow*.16,oy+1],[ox+ow*.84,oy+1],[ox+ow*.16,oy+oh-4],[ox+ow*.84,oy+oh-4]]
+    .forEach(p=>ctx.fillRect(p[0],p[1],16*unit,3));
+  /* 黑色内边 */
+  ctx.fillStyle="#000";frameRR(ctx,sx-3,sy-3,sw+6,sh+6,scrR+3);ctx.fill();
+  /* 屏幕内容 */
+  ctx.save();frameRR(ctx,sx,sy,sw,sh,scrR);ctx.clip();
+  ctx.fillStyle="#000";ctx.fillRect(sx,sy,sw,sh);
+  const ok=await paintScreen(ctx,sx,sy,sw,sh,unit);
+  ctx.restore();
+  if(ok===false)return null;
+  /* 灵动岛 / 刘海(按真机比例:岛宽 126pt,高 37pt,距顶 11pt,
+     两侧给时间与信号/电量留足空间,不遮挡) */
+  if(islandOverlay){
+    ctx.fillStyle="#000";
+    if(model.notch){
+      const nw=210*unit,nh=30*unit;
+      ctx.beginPath();
+      ctx.moveTo(sx+(sw-nw)/2,sy);
+      ctx.lineTo(sx+(sw+nw)/2,sy);
+      ctx.lineTo(sx+(sw+nw)/2,sy+nh-14*unit);
+      ctx.quadraticCurveTo(sx+(sw+nw)/2,sy+nh,sx+(sw+nw)/2-18*unit,sy+nh);
+      ctx.lineTo(sx+(sw-nw)/2+18*unit,sy+nh);
+      ctx.quadraticCurveTo(sx+(sw-nw)/2,sy+nh,sx+(sw-nw)/2,sy+nh-14*unit);
+      ctx.closePath();ctx.fill();
+      ctx.fillStyle="#1a2233";
+      ctx.beginPath();ctx.arc(sx+sw/2+52*unit,sy+13*unit,5.5*unit,0,7);ctx.fill();
+    }else{
+      const iw=model.island*unit,ih=37*unit,ix=sx+(sw-iw)/2,iy=sy+11*unit;
+      frameRR(ctx,ix,iy,iw,ih,ih/2);ctx.fill();
+      const cam=ctx.createRadialGradient(
+        ix+iw-24*unit,iy+ih/2-2*unit,1,ix+iw-22*unit,iy+ih/2,7*unit);
+      cam.addColorStop(0,"#3d5a80");cam.addColorStop(.6,"#141b2c");
+      cam.addColorStop(1,"#05070d");
+      ctx.fillStyle=cam;ctx.beginPath();
+      ctx.arc(ix+iw-22*unit,iy+ih/2,6.5*unit,0,7);ctx.fill();
+    }
+  }
+  /* 屏幕边缘内阴影,贴合玻璃感 */
+  ctx.strokeStyle="rgba(0,0,0,.35)";ctx.lineWidth=2;
+  frameRR(ctx,sx+1,sy+1,sw-2,sh-2,scrR-1);ctx.stroke();
+  return cv;
+}
+function frameSave(cv,model,tag){
+  let url="";try{url=cv.toDataURL("image/png");}catch(e){}
+  if(!url){toast("带壳截图生成失败，没有保存");return;}
+  const d=new Date(),p=n=>String(n).padStart(2,"0");
+  const name=`带壳截图-${tag}-${model.name}-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}.png`;
+  if(bridge({action:"saveImage",dataUrl:url,name},
+      {preview:"需在 App 内保存带壳截图到相册"}))
+    toast("正在保存到相册…");
+}
+/* 上传自己的截图套壳:按分辨率自动推荐型号,比例不符居中裁切 */
+async function frameFromUpload(file){
+  if(!file||frameBusy)return;
+  if(file.type&&!/^image\//.test(file.type)){toast("请选择图片文件");return;}
+  frameBusy=true;toast("正在生成带壳截图…");
+  try{
+    const url=URL.createObjectURL(file);
+    const img=await frameLoadImg(url);
+    URL.revokeObjectURL(url);
+    if(!img){toast("图片读取失败，没有生成（HEIC 读不出时先转成 JPG）");return;}
+    const iw=img.naturalWidth,ih=img.naturalHeight;
+    const exact=FRAME_MODELS.filter(m=>m.pw===iw&&m.ph===ih);
+    let model=frameModel(),note="";
+    if(exact.length&&!exact.some(m=>m.id===model.id)){
+      model=exact[0];frameModelId=model.id;
+      try{localStorage.setItem("ids27frameModel",model.id);}catch(e){}
+      note=`已按截图分辨率 ${iw}×${ih} 自动选 ${model.name}。`;
+      if(state.screen==="desktop")renderDesktop();
+    }
+    const ratioDiff=Math.abs(iw/ih-model.pw/model.ph)/(model.pw/model.ph);
+    if(ratioDiff>.02)
+      note+=`截图比例与 ${model.name} 不符，已居中裁切填满屏幕，上下或左右边缘会被裁掉。`;
+    const cv=await frameRender(model,(ctx,sx,sy,sw,sh)=>{
+      const s=Math.max(sw/iw,sh/ih),w=iw*s,h=ih*s;
+      ctx.drawImage(img,sx+(sw-w)/2,sy+(sh-h)/2,w,h);return true;},true);
+    if(!cv){toast("带壳截图生成失败，没有保存");return;}
+    frameSave(cv,model,"截图");
+    if(note)setTimeout(()=>toast(note),900);
+  }finally{frameBusy=false;}
+}
+/* 桌面预览套壳:按当前预览 DOM 实际位置在 canvas 复刻(壁纸/组件/
+   图标/状态栏/灵动岛/Dock),图标用包内真实图,取不到留「无图」占位 */
+async function frameFromDesktop(){
+  if(frameBusy)return;
+  const scr=$("#deskScr");
+  if(!scr){toast("桌面预览还没打开");return;}
+  frameBusy=true;toast("正在生成带壳截图…");
+  try{
+    const model=frameModel(),cw=curWall(),light=cw.light;
+    const base=scr.getBoundingClientRect();
+    const R=el=>{const r=el.getBoundingClientRect();
+      return {x:(r.left-base.left)/base.width,y:(r.top-base.top)/base.height,
+        w:r.width/base.width,h:r.height/base.height};};
+    const vis=r=>r.x<1&&r.x+r.w>0&&r.y<1&&r.y+r.h>0&&r.w>0&&r.h>0;
+    const icons=[...scr.querySelectorAll(".deskIc,.deskDockIc")]
+      .map(el=>({el,r:R(el),
+        imgEl:el.querySelector("img.appic"),
+        lab:(el.querySelector(".deskLab")||{}).textContent||""}))
+      .filter(o=>vis(o.r));
+    const srcOf=el=>{
+      if(!el)return "";
+      const im=el.querySelector("img.appic");
+      if(im&&im.getAttribute("src"))return im.getAttribute("src");
+      const bg=(el.querySelector(".icwrap")||{}).style;
+      const m=bg&&/url\(["']?([^"')]+)["']?\)/.exec(bg.backgroundImage||"");
+      return m?m[1]:"";};
+    const loaded=new Map();
+    await Promise.all(icons.map(async o=>{
+      const s=o.imgEl?o.imgEl.getAttribute("src"):"";
+      if(s&&!loaded.has(s))loaded.set(s,await frameLoadImg(s));}));
+    const coda=deskCoda();
+    const coverImg=coda&&coda.cover?await frameLoadImg(coda.cover):null;
+    const islandEl=scr.querySelector(".deskIsland");
+    const clockEl=scr.querySelector(".deskClock");
+    const indEl=scr.querySelector(".deskInd");
+    const dockEl=scr.querySelector(".deskDock");
+    const pillEl=scr.querySelector(".deskSearchPill");
+    const homeEl=scr.querySelector(".deskHome");
+    const wLEl=scr.querySelector(".deskWidgetL");
+    const wMEl=scr.querySelector(".deskWidgetM");
+    const dots=[...scr.querySelectorAll(".deskDots button")]
+      .map(el=>({r:R(el),on:el.classList.contains("on")})).filter(o=>vis(o.r));
+    const now=new Date(),wk=["周日","周六","周五","周四","周三","周二","周一"]
+      [(7-now.getDay())%7];
+    const cv=await frameRender(model,async(ctx,sx,sy,sw,sh,unit)=>{
+      const X=v=>sx+v*sw,Y=v=>sy+v*sh;
+      const font=(px,w)=>`${w||600} ${px*unit}px -apple-system,"SF Pro Text","PingFang SC",sans-serif`;
+      const ink=light?"#23272e":"#ffffff";
+      /* 壁纸 */
+      const wallCv=document.createElement("canvas");
+      wallCv.width=sw;wallCv.height=sh;
+      const wctx=wallCv.getContext("2d");
+      const wallOk=await new Promise(res=>paintWall(wctx,sw,sh,cw,res));
+      if(!wallOk)return false;
+      ctx.drawImage(wallCv,sx,sy);
+      const drawIcon=(o)=>{
+        const wrap=o.el.querySelector(".icwrap");
+        const wr=wrap?R(wrap):o.r;
+        const x=X(wr.x),y=Y(wr.y),s=wr.w*sw,r=s*.23;
+        ctx.save();
+        ctx.shadowColor="rgba(0,0,0,.24)";ctx.shadowBlur=8*unit;
+        ctx.shadowOffsetY=3*unit;
+        frameRR(ctx,x,y,s,s,r);ctx.fillStyle="#d8dbe0";ctx.fill();
+        ctx.restore();
+        const src=o.imgEl?o.imgEl.getAttribute("src"):"";
+        const im=src?loaded.get(src):null;
+        ctx.save();frameRR(ctx,x,y,s,s,r);ctx.clip();
+        if(im)ctx.drawImage(im,x,y,s,s);
+        else{ctx.fillStyle="#c9ccd2";ctx.fillRect(x,y,s,s);
+          ctx.fillStyle="#7a7f88";ctx.font=font(11,600);
+          ctx.textAlign="center";ctx.textBaseline="middle";
+          ctx.fillText("无图",x+s/2,y+s/2);}
+        ctx.restore();
+        if(o.lab){
+          ctx.font=font(12.5,600);ctx.textAlign="center";ctx.textBaseline="top";
+          ctx.shadowColor=light?"rgba(255,255,255,.65)":"rgba(0,0,0,.55)";
+          ctx.shadowBlur=4*unit;ctx.fillStyle=ink;
+          let lab=o.lab;const maxW=o.r.w*sw*1.25;
+          while(lab.length>1&&ctx.measureText(lab).width>maxW)
+            lab=lab.slice(0,-1);
+          if(lab!==o.lab)lab=lab.slice(0,-1)+"…";
+          ctx.fillText(lab,X(o.r.x+o.r.w/2),y+s+5*unit);
+          ctx.shadowBlur=0;}
+      };
+      const widgetCard=(el)=>{
+        const r=R(el),x=X(r.x),y=Y(r.y),w=r.w*sw,h=r.h*sh;
+        ctx.save();ctx.shadowColor="rgba(40,80,140,.20)";
+        ctx.shadowBlur=24*unit;ctx.shadowOffsetY=9*unit;
+        const g=ctx.createLinearGradient(x,y,x,y+h);
+        g.addColorStop(0,"rgba(255,255,255,.97)");
+        g.addColorStop(1,"rgba(246,249,252,.92)");
+        frameRR(ctx,x,y,w,h,34*unit);ctx.fillStyle=g;ctx.fill();
+        ctx.restore();return{x,y,w,h};};
+      /* 大组件(仅第一页可见) */
+      if(wLEl&&vis(R(wLEl))){
+        const b=widgetCard(wLEl);
+        ctx.fillStyle="#1d2126";ctx.textAlign="left";ctx.textBaseline="top";
+        ctx.font=font(34,800);ctx.fillText(deskClockText(),b.x+20*unit,b.y+16*unit);
+        ctx.font=font(13,600);ctx.fillStyle="#3c434c";
+        ctx.fillText(`${now.getMonth()+1}月${now.getDate()}日`,b.x+20*unit,b.y+58*unit);
+        ctx.fillText(["周日","周一","周二","周三","周四","周五","周六"][now.getDay()],
+          b.x+20*unit,b.y+78*unit);
+        /* 唱片 */
+        const dcx=b.x+b.w*.205,dcy=b.y+b.h*.62,dr=46*unit;
+        ctx.beginPath();ctx.arc(dcx,dcy,dr,0,7);ctx.fillStyle="#17181b";ctx.fill();
+        ctx.beginPath();ctx.arc(dcx,dcy,dr*.58,0,7);
+        if(coverImg){ctx.save();ctx.clip();
+          ctx.drawImage(coverImg,dcx-dr*.58,dcy-dr*.58,dr*1.16,dr*1.16);
+          ctx.restore();}
+        else{ctx.fillStyle="#f3ddc0";ctx.fill();
+          ctx.fillStyle="#8a5a2b";ctx.font=font(24,600);
+          ctx.textAlign="center";ctx.textBaseline="middle";
+          ctx.fillText("♪",dcx,dcy);}
+        ctx.fillStyle="#22262c";ctx.font=font(17,600);
+        ctx.textAlign="center";ctx.textBaseline="middle";
+        const cy=b.y+b.h-24*unit;
+        ctx.fillStyle="#9fd3f2";ctx.fillText("♥",dcx-52*unit,cy);
+        ctx.fillStyle="#22262c";
+        ctx.fillText("⏮",dcx-18*unit,cy);
+        ctx.fillText(coda&&coda.playing?"⏸":"▶",dcx+16*unit,cy);
+        ctx.fillText("⏭",dcx+50*unit,cy);
+        /* 日历 */
+        const calX=b.x+b.w*.44,calW=b.w*.52;
+        ctx.fillStyle="#1d2126";ctx.textAlign="right";ctx.textBaseline="top";
+        ctx.font=font(25,800);
+        ctx.fillText(`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`,
+          calX+calW,b.y+16*unit);
+        const y0=now.getFullYear(),m0=now.getMonth();
+        const first=new Date(y0,m0,1).getDay(),days=new Date(y0,m0+1,0).getDate();
+        const prev=new Date(y0,m0,0).getDate();
+        ctx.textAlign="center";ctx.font=font(13,600);
+        "日一二三四五六".split("").forEach((d,i)=>{
+          ctx.fillStyle="#2c3138";
+          ctx.fillText(d,calX+calW*(i+.5)/7,b.y+54*unit);});
+        for(let i=0;i<42;i++){
+          const d=i-first+1,row=Math.floor(i/7),col=i%7;
+          if(row>4&&d>days)break;
+          const cx=calX+calW*(col+.5)/7,cyy=b.y+(78+row*21)*unit;
+          if(d===now.getDate()){
+            ctx.beginPath();ctx.arc(cx,cyy+8*unit,12.5*unit,0,7);
+            ctx.fillStyle="#f0643c";ctx.fill();ctx.fillStyle="#fff";}
+          else ctx.fillStyle=(d<1||d>days)?"#b7bcc2":"#1d2126";
+          ctx.fillText(String(d<1?prev+d:d>days?d-days:d),cx,cyy);}
+        ctx.fillStyle="#5a626c";ctx.font=font(12,600);
+        ctx.fillText("Top Widgets⁺",b.x+b.w/2,b.y+b.h-20*unit);
+      }
+      if(wMEl&&vis(R(wMEl))){
+        const b=widgetCard(wMEl);
+        ctx.fillStyle="#1d2126";ctx.textAlign="left";ctx.textBaseline="top";
+        ctx.font=font(38,800);ctx.fillText(`${now.getDate()}日`,b.x+19*unit,b.y+16*unit);
+        ctx.font=font(13.5,600);ctx.fillStyle="#4a525c";
+        ctx.fillText(`${now.getFullYear()}年${now.getMonth()+1}月 · ${["周日","周一","周二","周三","周四","周五","周六"][now.getDay()]}`,
+          b.x+19*unit,b.y+64*unit);
+        ctx.fillText(DESK.loading?"正在加载图标…":`共 ${DESK.icons.length} 个图标`,
+          b.x+19*unit,b.y+84*unit);
+        ctx.font=font(12.5,700);ctx.fillStyle="#2f9e63";
+        ctx.fillText(DESK.pack||"暂无图标包",b.x+19*unit,b.y+b.h-30*unit);
+      }
+      icons.forEach(drawIcon);
+      if(!DESK.icons.length){
+        ctx.font=font(15,600);ctx.textAlign="center";ctx.textBaseline="middle";
+        ctx.shadowColor="rgba(0,0,0,.4)";ctx.shadowBlur=6*unit;
+        ctx.fillStyle=ink;
+        ctx.fillText(DESK.loading?"正在加载图标…":"这个图标包里暂时没有可预览的图标",
+          sx+sw/2,sy+sh*.52);ctx.shadowBlur=0;}
+      /* 页码点 / 搜索胶囊 / Dock / Home 条 */
+      dots.forEach(o=>{
+        ctx.beginPath();
+        ctx.arc(X(o.r.x+o.r.w/2),Y(o.r.y+o.r.h/2),
+          Math.max(3*unit,o.r.w*sw/2),0,7);
+        ctx.fillStyle=o.on?(light?"#3c4654":"#fff")
+          :(light?"rgba(40,60,90,.28)":"rgba(255,255,255,.5)");
+        ctx.fill();});
+      if(pillEl&&vis(R(pillEl))){
+        const r=R(pillEl),x=X(r.x),y=Y(r.y),w=r.w*sw,h=r.h*sh;
+        frameRR(ctx,x,y,w,h,h/2);
+        ctx.fillStyle=light?"rgba(255,255,255,.62)":"rgba(255,255,255,.26)";
+        ctx.fill();ctx.strokeStyle="rgba(255,255,255,.5)";
+        ctx.lineWidth=1.4;ctx.stroke();
+        ctx.fillStyle=light?"#4a5462":"#fff";ctx.font=font(14,600);
+        ctx.textAlign="center";ctx.textBaseline="middle";
+        ctx.fillText("⌕ 搜索",x+w/2,y+h/2+1);}
+      if(dockEl&&vis(R(dockEl))){
+        const r=R(dockEl),x=X(r.x),y=Y(r.y),w=r.w*sw,h=r.h*sh;
+        ctx.save();ctx.shadowColor="rgba(0,0,0,.20)";ctx.shadowBlur=26*unit;
+        ctx.shadowOffsetY=9*unit;
+        const g=ctx.createLinearGradient(x,y,x,y+h);
+        g.addColorStop(0,light?"rgba(255,255,255,.78)":"rgba(255,255,255,.42)");
+        g.addColorStop(1,light?"rgba(220,238,255,.55)":"rgba(255,255,255,.26)");
+        frameRR(ctx,x,y,w,h,38*unit);ctx.fillStyle=g;ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle="rgba(255,255,255,.55)";ctx.lineWidth=1.4;
+        frameRR(ctx,x,y,w,h,38*unit);ctx.stroke();
+        icons.filter(o=>o.el.classList.contains("deskDockIc")).forEach(drawIcon);
+        if(!deskInfo().dock.length){
+          ctx.fillStyle=light?"#5a6572":"rgba(255,255,255,.9)";
+          ctx.font=font(13,600);ctx.textAlign="center";ctx.textBaseline="middle";
+          ctx.fillText("Dock",x+w/2,y+h/2);}
+      }
+      if(homeEl){
+        const r=R(homeEl);
+        frameRR(ctx,X(r.x),Y(r.y),r.w*sw,Math.max(4*unit,r.h*sh),3*unit);
+        ctx.fillStyle=light?"rgba(30,38,48,.85)":"rgba(255,255,255,.92)";
+        ctx.fill();}
+      /* 状态栏:时间 / 灵动岛(收窄真机比例,不挡两侧) / 信号·4G·电量 */
+      ctx.fillStyle=ink;ctx.textBaseline="middle";
+      if(clockEl){
+        const r=R(clockEl);
+        ctx.font=font(17,700);ctx.textAlign="left";
+        ctx.shadowColor=light?"transparent":"rgba(0,0,0,.35)";
+        ctx.shadowBlur=5*unit;
+        ctx.fillText(deskClockText(),X(r.x),Y(r.y+r.h/2));ctx.shadowBlur=0;}
+      if(islandEl){
+        const r=R(islandEl),x=X(r.x),y=Y(r.y),w=r.w*sw,h=r.h*sh;
+        frameRR(ctx,x,y,w,h,h/2);ctx.fillStyle="#000";ctx.fill();
+        if(DESK.island){
+          const cs=h*.74,cx=x+10*unit,cy=y+(h-cs)/2;
+          ctx.save();frameRR(ctx,cx,cy,cs,cs,cs*.28);ctx.clip();
+          if(coverImg)ctx.drawImage(coverImg,cx,cy,cs,cs);
+          else{ctx.fillStyle="#2a2e35";ctx.fillRect(cx,cy,cs,cs);
+            ctx.fillStyle="#fff";ctx.font=font(14,600);
+            ctx.textAlign="center";ctx.fillText("♪",cx+cs/2,cy+cs/2);}
+          ctx.restore();
+          ctx.fillStyle="#f0a35e";
+          [9,17,12,19].forEach((hh,i)=>{
+            const bw2=3.6*unit,bx=x+w-58*unit+i*8*unit;
+            frameRR(ctx,bx,y+h/2-hh*unit/2,bw2,hh*unit,bw2/2);ctx.fill();});
+        }else{
+          const cam=ctx.createRadialGradient(x+w-24*unit,y+h/2-2*unit,1,
+            x+w-22*unit,y+h/2,7*unit);
+          cam.addColorStop(0,"#3d5a80");cam.addColorStop(.6,"#141b2c");
+          cam.addColorStop(1,"#05070d");
+          ctx.fillStyle=cam;ctx.beginPath();
+          ctx.arc(x+w-22*unit,y+h/2,6.5*unit,0,7);ctx.fill();
+        }
+      }
+      if(indEl){
+        const r=R(indEl),right=X(r.x+r.w),midY=Y(r.y+r.h/2);
+        ctx.font=font(13,800);ctx.textAlign="right";
+        const battTxt=(DESK.batt!=null?DESK.batt:"")+"⚡";
+        const bw3=ctx.measureText(battTxt).width+14*unit,bh=20*unit;
+        frameRR(ctx,right-bw3,midY-bh/2,bw3,bh,7*unit);
+        ctx.fillStyle="#35c759";ctx.fill();
+        ctx.fillStyle="#fff";ctx.fillText(battTxt,right-7*unit,midY+1);
+        ctx.fillStyle=ink;ctx.font=font(14,700);
+        const g4w=ctx.measureText("4G").width;
+        ctx.fillText("4G",right-bw3-7*unit,midY+1);
+        /* 信号点阵 */
+        ctx.fillStyle=ink;
+        const gx=right-bw3-14*unit-g4w;
+        [[0,2],[1,3],[2,3],[3,3]].forEach(([col,n],ci)=>{
+          for(let i=0;i<n;i++){
+            ctx.globalAlpha=(ci===0&&i===1)?0.45:1;
+            ctx.beginPath();
+            ctx.arc(gx-(3-col)*11*unit,midY+6*unit-i*8*unit,3.2*unit,0,7);
+            ctx.fill();}});
+        ctx.globalAlpha=1;
+      }
+      return true;},false);
+    if(!cv){toast("带壳截图生成失败，没有保存");return;}
+    frameSave(cv,model,"桌面预览");
+  }finally{frameBusy=false;}
+}
+
 function renderDesktop(){
   const el=$("#scr-desktop");if(!el)return;
   const _st=el.scrollTop; /* 重渲染保留滚动位,原生回推不跳顶 */
@@ -4926,6 +5627,19 @@ function renderDesktop(){
           data-wall="${i}" aria-label="${w[0]}" aria-pressed="${cw.kind==="grad"&&cw.idx===i}"
           style="background:${w[1]};${w[3]?"background-size:"+w[3]+";":""}"></button>`).join("")}
       </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
+        <select id="frameModelSel" aria-label="带壳截图型号"
+          style="flex:1;min-width:150px;min-height:36px;border-radius:999px;padding:6px 12px;
+          border:1px solid var(--line);background:var(--chip);color:var(--ink);
+          font-size:12.5px;font-weight:700;font-family:inherit">
+          ${FRAME_MODELS.map(m=>`<option value="${m.id}"${m.id===frameModelId?" selected":""}>${m.name}</option>`).join("")}
+        </select>
+        <button class="miniBtn" id="deskFrameShot">预览带壳截图</button>
+        <button class="miniBtn" id="deskFrameUpload">上传截图套壳</button>
+        <input type="file" id="frameFile" accept="image/*" style="display:none">
+      </div>
+      <p style="margin:8px 2px 0;font-size:11.5px;line-height:1.55;color:var(--sub)">
+        带壳截图存相册，壳外透明；上传截图会按分辨率自动推荐型号，比例不符时居中裁切填满。</p>
     </div>
     <div class="deskPhone"><div class="deskScr${light?" light":""}${DESK.edit?" editing":""}" id="deskScr">
       <div class="deskWall" ${cw.custom?"":`style="background:${cw.css};${cw.size?"background-size:"+cw.size+";":""}"`}>${cw.custom?`<img src="${cw.custom}" alt="">`:""}</div>
@@ -5005,6 +5719,15 @@ function renderDesktop(){
     const v=b.dataset.wall;
     applyWall(v==="custom"?{kind:"custom"}:{kind:"grad",idx:+v},{toast:false});});
   const dwl=$("#deskWallLib");if(dwl)dwl.onclick=()=>goCycle("wallpaper");
+  const fsel=$("#frameModelSel");
+  if(fsel)fsel.onchange=()=>{frameModelId=fsel.value;
+    try{localStorage.setItem("ids27frameModel",frameModelId);}catch(e){}};
+  const fshot=$("#deskFrameShot");
+  if(fshot)fshot.onclick=()=>frameFromDesktop();
+  const fup=$("#deskFrameUpload"),ffile=$("#frameFile");
+  if(fup&&ffile){fup.onclick=()=>ffile.click();
+    ffile.onchange=()=>{frameFromUpload(ffile.files&&ffile.files[0]);
+      ffile.value="";};}
   el.querySelectorAll("[data-deskpage]").forEach(b=>b.onclick=()=>{
     DESK.page=+b.dataset.deskpage;renderDesktop();});
   const island=$("#deskIsland");
@@ -5186,7 +5909,7 @@ function renderMine(){
   <div class="sec-t">液态玻璃</div>
   <div class="card rows"><button class="row" id="glassRow">
     <span class="ric" style="--c:var(--acc-d)">${ic("spark",18)}</span>
-    <span class="rm"><b>液态玻璃效果</b><span>Dock、搜索、快捷栏、输入栏、面板、抽屉半透明模糊；关则实色</span></span>
+    <span class="rm"><b>液态玻璃效果</b><span>开：全局 iOS26 系统级液态玻璃；关：普通半透明材质</span></span>
     <span class="sw${state.glass?" on":""}" id="glassSw"></span></button></div>
   <div class="sec-t">消息音效</div>
   <div class="card rows"><button class="row" id="chatSoundRow">
@@ -5225,7 +5948,7 @@ function renderMine(){
   const gr=el.querySelector("#glassRow");
   if(gr)gr.onclick=()=>{state.glass=!state.glass;save();applyTheme(false);
     const sw=el.querySelector("#glassSw");if(sw)sw.classList.toggle("on",state.glass);
-    toast(state.glass?"液态玻璃已开":"液态玻璃已关（实色）");};
+    toast(state.glass?"液态玻璃已开（系统级）":"液态玻璃已关（普通材质）");};
   const csr=el.querySelector("#chatSoundRow");
   if(csr)csr.onclick=()=>{state.chatSound=!state.chatSound;save();
     const sw=el.querySelector("#chatSoundSw");if(sw)sw.classList.toggle("on",state.chatSound);
@@ -8434,7 +9157,7 @@ function init(){
   const sp=$("#splash");
   if(sp){const kill=()=>sp.classList.add("gone");
     sp.onclick=kill;setTimeout(kill,2150);}
-  buildScreens();buildTabbar();applyTheme(false);
+  buildScreens();buildTabbar();applyTheme(false);applyAppWall();
   bridge({action:"chatSound",on:state.chatSound},{quiet:true}); /* 音效开关与原生对齐 */
   registerCallbacks();
   applySeed(window.__SEED__??null);

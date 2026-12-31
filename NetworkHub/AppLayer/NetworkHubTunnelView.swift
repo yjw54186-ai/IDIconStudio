@@ -282,9 +282,19 @@ final class NetworkHubTunnelController {
             // 按需自动重连:只在访问国外 AI 域名时系统才拉起
             // (读上面持久化的配置),不一直挂着耗流量。手动
             // 断开时 stop() 会先关掉它,不跟用户作对。
-            let onDemand = NEOnDemandRuleConnect()
+            // 域名级按需只能走 EvaluateConnection:
+            // NEOnDemandRuleConnect 没有 dnsDomainMatch 成员
+            // (只有 dnsSearchDomainMatch,那是当前网络的 DNS
+            // 搜索域,不是访问目标域名)。connectIfNeeded 的
+            // 系统语义是目标域名解析不通时拉起隧道;真机触发
+            // 时机未验证。
+            let onDemand = NEOnDemandRuleEvaluateConnection()
             onDemand.interfaceTypeMatch = .any
-            onDemand.dnsDomainMatch = HubRoutingRules.onDemandDomains
+            onDemand.connectionRules = [
+                NEEvaluateConnectionRule(
+                    matchDomains: HubRoutingRules.onDemandDomains,
+                    andAction: .connectIfNeeded)
+            ]
             manager.onDemandRules = [onDemand]
             manager.isOnDemandEnabled = true
             try await manager.saveToPreferences()
