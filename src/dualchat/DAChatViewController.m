@@ -4400,6 +4400,8 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     /* build174 网页提示诊断只进日志,不进气泡 */
 }
 - (void)bridge:(DAWebBridge *)b didFail:(NSString *)message {
+    /* build435 视频提取期桥报错立即兜底,不等满超时更不无限转 */
+    if (_vidPending) [self vidFallbackPopup];
     /* build282 掉线隔离:本家网页掉线/进程重启只释放本家生成态,
        登录态回未知(掉线不等于未登录,不误判不串其他AI显示态) */
     if ([message hasPrefix:@"网页加载失败"] ||
@@ -5188,11 +5190,11 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
                 _vidPending = YES;
                 _vidBg333 = YES;
                 [self status:@"正在打开视频弹窗…" kind:1];
-                [_bridge playMessageAtIndex:i];
+                [_bridge playMessageAtIndex:i link:_vidLink];
                 [NSObject cancelPreviousPerformRequestsWithTarget:self
                     selector:@selector(vidFallbackPopup) object:nil];
                 [self performSelector:@selector(vidFallbackPopup)
-                           withObject:nil afterDelay:8.0];
+                           withObject:nil afterDelay:5.0];
                 return;
             }
         }
@@ -5637,7 +5639,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         _vidPending = YES;
         [self status:@"正在打开视频弹窗…" kind:1];
         _vidBg333 = YES; /* build333 后台video已点开待同步关 */
-        [_bridge playMessageAtIndex:idx];
+        [_bridge playMessageAtIndex:idx link:link];
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(vidFallbackPopup) object:nil];
         [self performSelector:@selector(vidFallbackPopup) withObject:nil afterDelay:4.0];
         return;
@@ -5751,8 +5753,13 @@ da_group_preview:
 - (void)vidFallbackPopup {
     if (!_vidPending) return;
     _vidPending = NO;
+    /* build435 取不到直链不无限等:有分享链弹窗网页兜底,
+       无链明说并停后台,不留"正在打开" */
     if ([_vidLink length]) [self vidShowPopupStream:@"" link:_vidLink];
-    else [self status:@"视频流没提取到，稍后再点" kind:3];
+    else {
+        [self vidStopBackground333Resume:YES];
+        [self status:@"视频直链没取到，也没有分享链接，稍后再点" kind:3];
+    }
 }
 - (void)bridge:(DAWebBridge *)b videoStream:(NSDictionary *)info {
     (void)b;

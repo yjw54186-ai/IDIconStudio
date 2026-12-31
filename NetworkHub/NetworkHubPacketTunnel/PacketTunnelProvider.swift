@@ -11,7 +11,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var startID: UUID?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
-        guard let data = options?["LilaShift.configuration"] as? Data,
+        // App 内连接带 options(最新配置);系统设置手动开/按需
+        // 自动重连时系统拉起扩展、没有 options,改读 App 连接时
+        // 持久化进 providerConfiguration 的同一份配置。
+        let persisted = (protocolConfiguration as? NETunnelProviderProtocol)?
+            .providerConfiguration?["LilaShift.configuration"] as? Data
+        guard let data = (options?["LilaShift.configuration"] as? Data) ?? persisted,
               (1...262_144).contains(data.count), let config = String(data: data, encoding: .utf8) else {
             completionHandler(TunnelError.invalidConfiguration)
             return
@@ -82,7 +87,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         case invalidConfiguration, busy, networkSettings, coreStartup
         var errorDescription: String? {
             switch self {
-            case .invalidConfiguration: "Start the tunnel with a current configuration in LilaShift."
+            case .invalidConfiguration: "No saved configuration. Open IDIconStudio and connect once, then this switch works."
             case .busy: "The packet tunnel is already starting or running."
             case .networkSettings: "iOS did not accept the packet tunnel network settings."
             case .coreStartup: "The proxy core could not start with this configuration."

@@ -4490,7 +4490,7 @@
             if (vid.scrollIntoView) vid.scrollIntoView({ block: 'center' });
             if (vid.play) { var pr = vid.play(); if (pr && pr.catch) pr.catch(function () {}); }
             (function poll211(n){ var src=vid?(vid.currentSrc||vid.src||''):''; if(src&&/^https?:/i.test(src)){post('videoStream',{url:src,poster:(vid.poster||''),link:''});return;} if(n<8){setTimeout(function(){poll211(n+1);},400);}else post('videoStream',{url:'',link:''});})(0); /* build211 提取真流弹窗播,不展开网页版 */
-          } else post('error', '网页版没找到该视频（可能已滚出页面）');
+          } else post('videoStream',{url:'',link:args.link||''}); /* build435 回终局,原生兜底不无限等 */
         }
         else if (name === 'fetchSources') { fetchSources(args.index || 0); }
         else if (name === 'scrapeMessages') { if (!checkLogin()) scrapeMessages(true); }

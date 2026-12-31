@@ -4284,7 +4284,7 @@
               } else if (++n < 8) setTimeout(poll, 400);
               else post('videoStream', { url: '', link: '' });
             })();
-          } else post('error', 'build319 网页版没找到该视频');
+          } else post('videoStream',{url:'',link:args.link||''}); /* build435 回终局 */
         }
         else if (name === 'openAttachment') {
           var ab = null;

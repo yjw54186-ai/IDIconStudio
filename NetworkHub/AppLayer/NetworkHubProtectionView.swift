@@ -7,7 +7,7 @@ struct NetworkHubProtectedRoot: View {
     var isSelected = true
     var showsCatalog = true
     @State private var path = NavigationPath()
-    @State private var model = NetworkHubModel()
+    @State private var model = NetworkHubModel.shared
     @State private var hasOpened = false
     @AppStorage(LilaUsageStore.recentKey) private var recentRaw = ""
     @AppStorage("LilaShift.NetworkHub.LockEnabled") private var required = false

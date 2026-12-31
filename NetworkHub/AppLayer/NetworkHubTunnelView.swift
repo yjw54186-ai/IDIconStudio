@@ -46,6 +46,22 @@ struct HubRouteTraffic: Decodable {
     let routeMatches: UInt64
 }
 
+/// 最近一次断开原因。系统状态变化只能推断到这一层:
+/// App 主动断的在 stop() 前标好,其余一律如实写系统断开,不编。
+enum HubDisconnectReason: String {
+    case manual
+    case antiBlackhole
+    case system
+
+    var text: String {
+        switch self {
+        case .manual: hubText("手动断开", "Disconnected manually")
+        case .antiBlackhole: hubText("节点多次检测不通，自动断开恢复直连", "Node failed repeated checks; disconnected to restore direct access")
+        case .system: hubText("系统断开", "Disconnected by the system")
+        }
+    }
+}
+
 @MainActor @Observable
 final class NetworkHubTunnelController {
     var status: NEVPNStatus = .invalid
@@ -63,8 +79,28 @@ final class NetworkHubTunnelController {
     var routeTraffic: HubRouteTraffic?
     var samples: [HubTrafficSample] = []
     var connectedAt: Date?
+    /// 当前/最近一次连接用的节点名(自动优选/直连写模式名),
+    /// 持久化:系统按需重连、重启 App 后状态区仍能显示在用哪个节点。
+    var activeNodeName: String?
+    var lastDisconnectReason: HubDisconnectReason?
+    var lastDisconnectAt: Date?
+    private var previousStatus: NEVPNStatus?
+    private var pendingDisconnectReason: HubDisconnectReason?
+    /// 重连/清除数据等中间断开不记原因,免得误报系统断开。
+    private var suppressDisconnectRecord = false
+    private var egressCheckSession: Date?
     private var lastSample: ContinuousClock.Instant?
     private var manager: NETunnelProviderManager?
+    private var stopping = false
+
+    init() {
+        let defaults = UserDefaults.standard
+        activeNodeName = defaults.string(forKey: Self.activeNodeNameKey)
+        lastDisconnectReason = defaults.string(forKey: Self.lastDisconnectReasonKey)
+            .flatMap(HubDisconnectReason.init(rawValue:))
+        let stamp = defaults.double(forKey: Self.lastDisconnectAtKey)
+        lastDisconnectAt = stamp > 0 ? Date(timeIntervalSince1970: stamp) : nil
+    }
 
     nonisolated static var providerIdentifier: String? {
         guard let plugins = Bundle.main.builtInPlugInsURL else { return nil }
@@ -94,21 +130,75 @@ final class NetworkHubTunnelController {
         }
     }
 
+    /// 四态一眼可辨,以 NEVPNStatus 为准。已连接但出口测不到
+    /// 单独标出,和真断开区分,不拿“已连接”糊弄。
     var statusText: String {
         switch status {
         case .invalid: hubText("未配置", "Not configured")
         case .disconnected: hubText("已断开", "Disconnected")
         case .connecting: hubText("连接中", "Connecting")
-        case .connected: hubText("已连接", "Connected")
-        case .reasserting: hubText("恢复中", "Reconnecting")
+        case .connected:
+            egressUnreachable
+                ? hubText("已连接 · 出口未通", "Connected · egress unreachable")
+                : hubText("已连接", "Connected")
+        case .reasserting: hubText("重连中", "Reconnecting")
         case .disconnecting: hubText("断开中", "Disconnecting")
         @unknown default: hubText("未知", "Unknown")
         }
     }
 
+    /// 出口实测失败且没有成功结果:隧道在、节点不通。
+    var egressUnreachable: Bool {
+        status == .connected && measurement == nil && hasMeasurementError
+    }
+
+    /// 状态区出口一行:IP · 国家 / 检测中 / 未通 / 未检测,如实分开。
+    var egressText: String {
+        if let measurement {
+            if let country = egress?.countryName {
+                return measurement.address + " · " + country
+            }
+            return measurement.address
+        }
+        if measuring { return hubText("检测中…", "Checking…") }
+        if hasMeasurementError { return hubText("测不到（节点可能不通）", "Unreachable (node may be down)") }
+        return hubText("未检测", "Not checked yet")
+    }
+
+    var lastDisconnectText: String? {
+        guard let lastDisconnectReason, let lastDisconnectAt else { return nil }
+        let when = lastDisconnectAt.formatted(date: .abbreviated, time: .shortened)
+        return lastDisconnectReason.text + " · " + when
+    }
+
     func updateStatus() {
-        status = manager?.connection.status ?? .invalid
+        let newStatus = manager?.connection.status ?? .invalid
+        // 断开原因记录:从在连状态掉到已断开才记,首次读到
+        // 已断开不编造。App 主动断的 pending 已标好原因,
+        // 其余(系统杀扩展/切网/设置里关)如实写系统断开。
+        if let previousStatus,
+           previousStatus != .disconnected, previousStatus != .invalid,
+           newStatus == .disconnected || newStatus == .invalid {
+            if suppressDisconnectRecord {
+                suppressDisconnectRecord = false
+                pendingDisconnectReason = nil
+            } else {
+                recordDisconnect(pendingDisconnectReason ?? .system)
+            }
+        }
+        if newStatus == .connected || newStatus == .connecting {
+            pendingDisconnectReason = nil
+        }
+        previousStatus = newStatus
+        status = newStatus
         connectedAt = manager?.connection.connectedDate
+        if status == .connected, let sessionStart = connectedAt,
+           egressCheckSession != sessionStart, !measuring {
+            // 新会话(包括系统按需重连拉起的)自动验一次出口,
+            // 状态区不用等用户手动点检测才知道通不通。
+            egressCheckSession = sessionStart
+            Task { @MainActor [weak self] in await self?.verifyEgress() }
+        }
         if status != .connected {
             uploaded = nil
             downloaded = nil
@@ -121,7 +211,18 @@ final class NetworkHubTunnelController {
             egress = nil
             hasEgressError = false
             verifiedSession = nil
+            egressCheckSession = nil
         }
+    }
+
+    private func recordDisconnect(_ reason: HubDisconnectReason) {
+        lastDisconnectReason = reason
+        lastDisconnectAt = Date()
+        pendingDisconnectReason = nil
+        let defaults = UserDefaults.standard
+        defaults.set(reason.rawValue, forKey: Self.lastDisconnectReasonKey)
+        defaults.set(lastDisconnectAt?.timeIntervalSince1970 ?? 0,
+                     forKey: Self.lastDisconnectAtKey)
     }
 
     func start(
@@ -167,17 +268,38 @@ final class NetworkHubTunnelController {
             let proto = NETunnelProviderProtocol()
             proto.providerBundleIdentifier = identifier
             proto.serverAddress = "LilaShift Network Hub"
+            // 配置持久化进 providerConfiguration:系统设置里手动开、
+            // 按需自动重连、扩展被系统拉起时都没有 start options,
+            // 扩展改读这里。无 App Group entitlement(企业签/自签
+            // 不能加新权限),这是唯一能落地的持久化位置;每次
+            // start() 都整份覆盖,换节点/规则重连后系统重连
+            // 用的就是新配置。
+            proto.providerConfiguration = ["LilaShift.configuration": configuration]
+            proto.disconnectOnSleep = false
             manager.protocolConfiguration = proto
             manager.localizedDescription = "LilaShift Network Hub"
             manager.isEnabled = true
+            // 按需自动重连:只在访问国外 AI 域名时系统才拉起
+            // (读上面持久化的配置),不一直挂着耗流量。手动
+            // 断开时 stop() 会先关掉它,不跟用户作对。
+            let onDemand = NEOnDemandRuleConnect()
+            onDemand.interfaceTypeMatch = .any
+            onDemand.dnsDomainMatch = HubRoutingRules.onDemandDomains
+            manager.onDemandRules = [onDemand]
+            manager.isOnDemandEnabled = true
             try await manager.saveToPreferences()
             try await manager.loadFromPreferences()
             guard let session = manager.connection as? NETunnelProviderSession else {
                 throw HubError.unavailable
             }
             self.manager = manager
-            // Credentials travel in the start message. The system preferences
-            // hold only the provider identifier and connection label.
+            activeNodeName = mode == .direct
+                ? hubText("全局直连", "Global direct")
+                : automaticNodes.isEmpty
+                    ? (node?.displayName ?? hubText("未选节点", "No node selected"))
+                    : hubText("自动优选（\(automaticNodes.count) 个候选）",
+                              "Automatic (\(automaticNodes.count) candidates)")
+            UserDefaults.standard.set(activeNodeName, forKey: Self.activeNodeNameKey)
             try session.startTunnel(options: ["LilaShift.configuration": configuration as NSData])
             if !fingerprint.isEmpty {
                 UserDefaults.standard.set(fingerprint, forKey: Self.appliedFingerprintKey)
@@ -193,22 +315,32 @@ final class NetworkHubTunnelController {
                     guard let self else { return }
                     self.updateStatus()
                     if self.status == .connected {
-                        // 已连接不等于节点通:实测代理出口,两次不通
-                        // 自动断开恢复直连,绝不全流量黑洞拖死六家 AI。
+                        // 已连接不等于节点通:实测代理出口,确认真不通
+                        // 才自动断开恢复直连。防误杀:智能分流下国内
+                        // 直连不被死节点拖死,多给几次机会(间隔16秒
+                        // 避开扩展15秒测量节流,共约1分钟4次);全局
+                        // 代理全流量走节点,死节点即黑洞,只给2次。
+                        // 节点慢/出口站抖动一次失败不再直接断。
                         if mode != .direct {
-                            await self.runProxyMeasurement()
-                            if self.measurement == nil, self.status == .connected {
-                                try? await Task.sleep(for: .seconds(16))
+                            let sessionStart = self.connectedAt
+                            let attempts = mode == .proxy ? 2 : 4
+                            for attempt in 0..<attempts {
+                                if attempt > 0 {
+                                    try? await Task.sleep(for: .seconds(16))
+                                }
+                                guard self.status == .connected,
+                                      self.connectedAt == sessionStart else { return }
                                 await self.runProxyMeasurement()
+                                if self.measurement != nil {
+                                    await self.verifyEgress()
+                                    return
+                                }
                             }
-                            if self.measurement != nil, self.status == .connected {
-                                await self.verifyEgress()
-                            }
-                            if self.measurement == nil, self.status == .connected {
-                                self.stop()
-                                self.error = hubText("所选节点不通，已自动断开恢复直连。换一个节点再连接（国内 AI 直连、国外三家走节点）。",
-                                                     "The selected node did not pass traffic and was disconnected to restore direct access. Try another node.")
-                            }
+                            guard self.status == .connected,
+                                  self.connectedAt == sessionStart else { return }
+                            self.stop(reason: .antiBlackhole)
+                            self.error = hubText("所选节点多次检测不通，已自动断开恢复直连。换一个节点再连接（国内 AI 直连、国外三家走节点）。",
+                                                 "The selected node failed repeated checks and was disconnected to restore direct access. Try another node.")
                         }
                         return
                     }
@@ -224,9 +356,57 @@ final class NetworkHubTunnelController {
         }
     }
 
-    func stop() {
-        manager?.connection.stopVPNTunnel()
-        updateStatus()
+    /// 手动断开:必须先关按需自动重连并落盘,再断隧道,
+    /// 否则系统会立刻按 onDemandRules 把隧道重新拉起,
+    /// 跟用户作对。防黑洞自动断开也走这里,同样关按需,
+    /// 不自动重连死节点。重新连接走 start(),会重新打开按需。
+    /// reason=nil 表示中间动作(如按当前选择重连),不记断开原因。
+    func stop(reason: HubDisconnectReason? = .manual) {
+        pendingDisconnectReason = reason
+        suppressDisconnectRecord = reason == nil
+        guard let manager, !stopping else { updateStatus(); return }
+        stopping = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.stopping = false }
+            if manager.isOnDemandEnabled {
+                manager.isOnDemandEnabled = false
+                try? await manager.saveToPreferences()
+                try? await manager.loadFromPreferences()
+            }
+            manager.connection.stopVPNTunnel()
+            self.updateStatus()
+        }
+    }
+
+    /// 清除全部数据时:持久化配置含节点凭据,必须连同系统
+    /// VPN 配置一起删,否则清完数据设置里开关还能连旧节点。
+    func stopAndEraseConfiguration() {
+        pendingDisconnectReason = nil
+        suppressDisconnectRecord = true
+        activeNodeName = nil
+        lastDisconnectReason = nil
+        lastDisconnectAt = nil
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: Self.appliedFingerprintKey)
+        defaults.removeObject(forKey: Self.activeNodeNameKey)
+        defaults.removeObject(forKey: Self.lastDisconnectReasonKey)
+        defaults.removeObject(forKey: Self.lastDisconnectAtKey)
+        guard let manager, !stopping else { updateStatus(); return }
+        stopping = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.stopping = false }
+            if manager.isOnDemandEnabled {
+                manager.isOnDemandEnabled = false
+                try? await manager.saveToPreferences()
+                try? await manager.loadFromPreferences()
+            }
+            manager.connection.stopVPNTunnel()
+            try? await manager.removeFromPreferences()
+            if self.manager === manager { self.manager = nil }
+            self.updateStatus()
+        }
     }
 
     func readTraffic() async {
@@ -268,6 +448,9 @@ final class NetworkHubTunnelController {
     }
 
     nonisolated static let appliedFingerprintKey = "idhub.tunnelAppliedFingerprint.v1"
+    nonisolated static let activeNodeNameKey = "idhub.tunnelActiveNodeName.v1"
+    nonisolated static let lastDisconnectReasonKey = "idhub.tunnelLastDisconnectReason.v1"
+    nonisolated static let lastDisconnectAtKey = "idhub.tunnelLastDisconnectAt.v1"
 
     var appliedFingerprint: String? {
         UserDefaults.standard.string(forKey: Self.appliedFingerprintKey)
@@ -379,6 +562,23 @@ struct NetworkHubTunnelView: View {
     @ViewBuilder private var connectionSection: some View {
         Section(hubText("系统 VPN", "System VPN")) {
             LabeledContent(hubText("状态", "Status"), value: tunnel.statusText)
+            if tunnel.status == .connected || tunnel.status == .connecting
+                || tunnel.status == .reasserting {
+                if let name = tunnel.activeNodeName {
+                    LabeledContent(hubText("节点", "Node"), value: name).privacySensitive()
+                }
+                if tunnel.status == .connected {
+                    LabeledContent(hubText("出口", "Egress"), value: tunnel.egressText)
+                        .privacySensitive()
+                    if let since = tunnel.connectedAt {
+                        LabeledContent(hubText("已连接时长", "Connected for")) {
+                            Text(since, style: .timer).monospacedDigit()
+                        }
+                    }
+                }
+            } else if let last = tunnel.lastDisconnectText {
+                LabeledContent(hubText("最近断开", "Last disconnect"), value: last)
+            }
             LabeledContent(hubText("可用节点", "Available nodes"), value: "\(model.nodes.count)")
             if model.nodes.isEmpty {
                 Text(hubText("节点为 0 个:订阅尚未拉取/解析成功,或订阅被停用。更新后节点会自动出现在这里。",
@@ -584,8 +784,9 @@ struct NetworkHubTunnelView: View {
 
     private func reconnect() {
         Task {
-            tunnel.stop()
-            for _ in 0..<10 {
+            tunnel.stop(reason: nil)
+            // stop() 先关按需落盘再断,比以前慢,多等一会儿。
+            for _ in 0..<20 {
                 try? await Task.sleep(for: .milliseconds(500))
                 tunnel.updateStatus()
                 if tunnel.status == .disconnected || tunnel.status == .invalid { break }
@@ -904,6 +1105,11 @@ enum HubRoutingRules {
         "baidu.com", "bdstatic.com", "qq.com", "tencent.com",
         "bilibili.com", "hdslb.com", "aliyuncs.com", "alicdn.com", "cn"
     ]
+
+    /// 按需触发域名:访问这些域名时系统才拉起隧道,不一直
+    /// 挂着。取现有国外分流清单,再加 Muse 本体 muse.ai
+    /// (现在能直连也保留,直连不通时靠它拉起作备用)。
+    static var onDemandDomains: [String] { foreignProxyDomains + ["muse.ai"] }
 
     static var prependedCount: Int { foreignProxyDomains.count + domesticDirectDomains.count }
 

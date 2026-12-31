@@ -158,7 +158,7 @@ static int appLogWriteTo(char *pathOut, size_t pathCap,
     dbLogWrite(fp, "当前AI %s 登录态 %d（-1未确认 0未登录 1已登录）\n",
             aiCurName(), g_dbLoggedIn);
     dbLogWrite(fp, "生成态 %d 发送阶段 %d\n", g_dbGen, g_dbSendPhase);
-    dbLogWrite(fp, "VPN订阅节点 %d 个（订阅内容与链接不入日志）\n", g_vpnN);
+    dbLogWrite(fp, "VPN订阅节点 %d 个（订阅内容与链接不入日志）\n", vpnNodeCount());
     dbLogWrite(fp, "当前对话 %s\n",
             dbLogLineSensitiveN(g_dbCurTitle, (long)strlen(g_dbCurTitle))
                 ? "[已脱敏]" : g_dbCurTitle);
@@ -3269,7 +3269,7 @@ static void buildNewPages(id_t root, double W, double H) {
         vb431 = utf8(m1(info431, "objectForKey:", ns("CFBundleVersion")));
       }
       if (!vs431 || !vs431[0] || vs431[0] == '$') vs431 = "1.0";
-      if (!vb431 || !vb431[0] || vb431[0] == '$') vb431 = "434";
+      if (!vb431 || !vb431[0] || vb431[0] == '$') vb431 = "435";
       snprintf(verSub431, sizeof(verSub431), "版本 %s（build%s）", vs431, vb431);
       snprintf(verFoot431, sizeof(verFoot431), "Version %s (%s)", vs431, vb431);
       const RowSpec rows[] = {

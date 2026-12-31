@@ -26,6 +26,9 @@ struct HubService: Identifiable, Sendable {
 
 @MainActor @Observable
 final class NetworkHubModel {
+    /// 全 App 只用一个实例:网页桥更新订阅与原生网络中心若各建
+    /// 一个,两份资料库快照会互相覆盖落盘、节点计数互相写回旧值。
+    static let shared = NetworkHubModel()
     private let vault = NetworkHubVault()
     private let monitor = NWPathMonitor()
     private var task: Task<Void, Never>?
@@ -148,7 +151,8 @@ final class NetworkHubModel {
                 || library.subscriptions.contains(where: { $0.enabled && $0.source != nil && $0.nodes.isEmpty }) {
                 perform(hubText("更新订阅", "Refreshing subscriptions")) {
                     try await self.ensureBuiltinSubscription()
-                    try await self.refreshSubscriptions(dueOnly: true)
+                    let failures = try await self.refreshSubscriptions(dueOnly: true)
+                    self.recordSubUpdateResult(failures: failures)
                     self.reportZeroNodesIfNeeded()
                 }
             }
@@ -166,7 +170,8 @@ final class NetworkHubModel {
             try await self.purgeRemovedSubscription()
             try await self.ensureBuiltinSubscription()
             await self.migrateWebSubscriptions()
-            try await self.refreshSubscriptions(dueOnly: true)
+            let failures = try await self.refreshSubscriptions(dueOnly: true)
+            self.recordSubUpdateResult(failures: failures)
             self.reportZeroNodesIfNeeded()
         }
     }
@@ -300,10 +305,16 @@ final class NetworkHubModel {
     // 成功或已存在的从旧库移除,避免删掉后又被迁回来;失败的留旧库
     // 下次重试并如实提示,不假装已导入。
     func importWebSubscriptions() {
+        // 网页「更新订阅」入口:不管旧库有没有链接都真刷新全部
+        // 订阅(含内置)。未加载时 open() 会种内置并刷新到期项
+        // (0 节点恒到期),结果同样落盘回网页。
         guard loaded else { open(); return }
-        perform(hubText("导入订阅", "Importing subscription")) {
+        perform(hubText("更新订阅", "Refreshing subscriptions")) {
+            try await self.ensureBuiltinSubscription()
             await self.migrateWebSubscriptions()
-            try await self.refreshSubscriptions(dueOnly: false)
+            let failures = try await self.refreshSubscriptions(dueOnly: false)
+            self.recordSubUpdateResult(failures: failures)
+            self.reportZeroNodesIfNeeded()
         }
     }
 
@@ -457,7 +468,10 @@ final class NetworkHubModel {
     }
 
     func updateAll(dueOnly: Bool = false) {
-        perform(hubText("更新订阅", "Refreshing subscriptions")) { try await self.refreshSubscriptions(dueOnly: dueOnly) }
+        perform(hubText("更新订阅", "Refreshing subscriptions")) {
+            let failures = try await self.refreshSubscriptions(dueOnly: dueOnly)
+            self.recordSubUpdateResult(failures: failures)
+        }
     }
 
     func updateSubscription(_ id: UUID) {
@@ -489,7 +503,30 @@ final class NetworkHubModel {
         }
     }
 
-    private func refreshSubscriptions(dueOnly: Bool) async throws {
+    /// 更新结果落盘给网页层读(idhub.subUpdateResult.v1):网页点
+    /// 更新订阅后轮询这个键拿成功节点数/失败原因并记日志。
+    /// 只记计数与脱敏文案,绝不记订阅链接。
+    func recordSubUpdateResult(failures: Int) {
+        let count = nodes.count
+        let message: String
+        if failures > 0 && count == 0 {
+            message = hubText("订阅更新失败,节点仍为 0 个,请检查网络后重试",
+                              "Subscription refresh failed; still no nodes. Check the network and retry.")
+        } else if failures > 0 {
+            message = hubText("订阅已更新,现有 \(count) 个节点(\(failures) 条订阅失败)",
+                              "Subscriptions refreshed: \(count) nodes (\(failures) failed)")
+        } else {
+            message = hubText("订阅已更新,现有 \(count) 个节点",
+                              "Subscriptions refreshed: \(count) nodes")
+        }
+        UserDefaults.standard.set(
+            ["nodes": count, "failures": failures,
+             "at": Date().timeIntervalSince1970, "message": message],
+            forKey: "idhub.subUpdateResult.v1")
+    }
+
+    @discardableResult
+    private func refreshSubscriptions(dueOnly: Bool) async throws -> Int {
         let trace = CorePerformanceTrace.signposter
         let interval = trace.beginInterval("RefreshSubscriptions", id: trace.makeSignpostID())
         defer { trace.endInterval("RefreshSubscriptions", interval) }
@@ -529,6 +566,7 @@ final class NetworkHubModel {
         if failures > 0 {
             notice = hubText("更新失败的订阅数", "Subscriptions that failed to refresh") + " · \(failures)"
         }
+        return failures
     }
 
     private func commitOne(_ attempt: RefreshAttempt) async throws -> RefreshAttempt {

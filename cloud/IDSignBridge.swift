@@ -242,30 +242,94 @@ public final class IDSignBridge: NSObject {
         var expiry = ""
     }
 
-    /// SecPKCS12Import 校验 p12 + 密码;成功回证书主体名/到期日。密码不外泄。
+    fileprivate struct P12Result {
+        var info: P12Info?
+        var usedPassword = ""
+        var status: OSStatus = errSecSuccess
+        var message = ""
+    }
+
+    /// SecPKCS12Import 校验 p12 + 密码。密码正确却失败的常见原因逐个排除:
+    /// 首尾空格/换行(粘贴带入)、空密码证书、选错文件(.cer/.mobileprovision/PEM)、
+    /// 旧式加密(RC2/3DES)iOS 解不了。依次试原样/去首尾空白/空密码,
+    /// 哪个成功就用哪个落钥匙串,签名时传同一个密码。失败按 OSStatus 说真话,
+    /// 不许一律报"密码错误"。日志只记状态码,不记密码。
+    private static func validateP12Full(_ data: Data, password: String) -> P12Result {
+        var result = P12Result()
+        // 文件类型嗅探:选错文件直接明说,别让用户怀疑密码
+        if let head = String(data: data.prefix(64), encoding: .utf8) {
+            if head.contains("-----BEGIN") {
+                result.status = errSecDecode
+                result.message = "这是 PEM 文本证书，不是 .p12。需要把证书和私钥打包成 .p12 再导入。"
+                NSLog("[cert] p12 import rejected: PEM text")
+                return result
+            }
+            if head.contains("<?xml") || head.contains("<plist") {
+                result.status = errSecDecode
+                result.message = "这看起来是描述文件（.mobileprovision），不是 .p12 证书，别选错了。"
+                NSLog("[cert] p12 import rejected: provision-like")
+                return result
+            }
+        }
+        var candidates: [String] = []
+        for cand in [password,
+                     password.trimmingCharacters(in: .whitespacesAndNewlines),
+                     ""] where !candidates.contains(cand) {
+            candidates.append(cand)
+        }
+        var lastStatus: OSStatus = errSecAuthFailed
+        for (idx, cand) in candidates.enumerated() {
+            let options: [String: Any] = [kSecImportExportPassphrase as String: cand]
+            var items: CFArray?
+            let status = SecPKCS12Import(data as CFData, options as CFDictionary, &items)
+            NSLog("[cert] p12 import attempt=%d status=%d", idx, Int(status))
+            lastStatus = status
+            guard status == errSecSuccess else { continue }
+            guard let array = items as? [[String: Any]],
+                  let first = array.first,
+                  let identityRef = first[kSecImportItemIdentity as String],
+                  CFGetTypeID(identityRef as AnyObject) == SecIdentityGetTypeID() else {
+                result.status = errSecDecode
+                result.message = "文件能打开，但里面没有私钥（只有证书），签不了名。换带私钥的 .p12。"
+                return result
+            }
+            let identity = unsafeBitCast(identityRef as AnyObject, to: SecIdentity.self)
+            var info = P12Info()
+            var certRef: SecCertificate?
+            if SecIdentityCopyCertificate(identity, &certRef) == errSecSuccess,
+               let cert = certRef,
+               let summary = SecCertificateCopySubjectSummary(cert) {
+                info.name = (summary as NSString) as String
+            }
+            // SecCertificateCopyValues/kSecOID* 是 macOS-only,iOS 无此 API;
+            // p12 到期日留空,界面到期日以描述文件 ExpirationDate 为准。
+            result.info = info
+            result.usedPassword = cand
+            result.status = errSecSuccess
+            return result
+        }
+        result.status = lastStatus
+        switch lastStatus {
+        case errSecAuthFailed, errSecPkcs12VerifyFailure:
+            result.message = "密码不对，或证书用了旧式加密（RC2/3DES）iOS 解不了。"
+                + "密码确认无误的话多半是旧式加密：在电脑上用 openssl 转一遍再导入——"
+                + "先 openssl pkcs12 -in 旧.p12 -legacy -nodes -out tmp.pem，"
+                + "再 openssl pkcs12 -export -in tmp.pem -out 新.p12（设新密码）。"
+        case errSecDecode:
+            result.message = "这不是有效的 .p12 文件（可能选错成 .cer，或文件损坏/下载不完整），重新下载再导入。"
+        default:
+            result.message = "证书校验失败（系统错误码 \(lastStatus)），换个 .p12 文件再试。"
+        }
+        return result
+    }
+
     private static func validateP12(_ data: Data, password: String) -> P12Info? {
-        let options: [String: Any] = [kSecImportExportPassphrase as String: password]
-        var items: CFArray?
-        let status = SecPKCS12Import(data as CFData, options as CFDictionary, &items)
-        guard status == errSecSuccess,
-              let array = items as? [[String: Any]],
-              let first = array.first,
-              let identityRef = first[kSecImportItemIdentity as String] else { return nil }
-        let identityObject = identityRef as AnyObject
-        guard CFGetTypeID(identityObject) == SecIdentityGetTypeID() else {
-            return nil
-        }
-        let identity = unsafeBitCast(identityObject, to: SecIdentity.self)
-        var certRef: SecCertificate?
-        guard SecIdentityCopyCertificate(identity, &certRef) == errSecSuccess,
-              let cert = certRef else { return P12Info() }
-        var info = P12Info()
-        if let summary = SecCertificateCopySubjectSummary(cert) {
-            info.name = (summary as NSString) as String
-        }
-        // SecCertificateCopyValues/kSecOID* 是 macOS-only,iOS 无此 API;
-        // p12 到期日留空,界面到期日以描述文件 ExpirationDate 为准。
-        return info
+        validateP12Full(data, password: password).info
+    }
+
+    private static func deviceIDFV() -> String {
+        let read = { UIDevice.current.identifierForVendor?.uuidString ?? "" }
+        return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
     }
 
     private static func certStateDict(ok: Bool, kind: String, error: String) -> [String: Any] {
@@ -298,6 +362,8 @@ public final class IDSignBridge: NSObject {
             "error": error,
             "hasP12": hasP12,
             "hasProvision": hasProvision,
+            // IDFV 不是 UDID:iOS App 内读不到真 UDID,界面必须明说,别冒充。
+            "idfv": deviceIDFV(),
         ]
     }
 
@@ -367,13 +433,17 @@ fileprivate final class IDCertPickerDelegate: NSObject, UIDocumentPickerDelegate
                     return
                 }
                 DispatchQueue.global(qos: .userInitiated).async {
-                    guard IDSignBridge.validateP12Public(data, password: password) != nil else {
+                    let checked = IDSignBridge.validateP12FullPublic(data, password: password)
+                    guard checked.info != nil else {
                         IDSignBridge.emitCert(completion, ok: false, kind: kind,
-                                              error: "证书校验失败：密码不对或文件不是有效的 .p12")
+                                              error: checked.message)
                         self.finish()
                         return
                     }
-                    IDSignBridge.storeP12(data, password: password, completion: completion)
+                    // 存真正校验通过的那个密码(可能已去首尾空白/为空),
+                    // 签名时 Zsign 拿到的与校验一致。
+                    IDSignBridge.storeP12(data, password: checked.usedPassword,
+                                          completion: completion)
                     self.finish()
                 }
             }
@@ -405,8 +475,8 @@ extension IDSignBridge {
     fileprivate static func parseProvisionPublic(_ data: Data) -> ProvisionInfo? {
         parseProvision(data)
     }
-    fileprivate static func validateP12Public(_ data: Data, password: String) -> P12Info? {
-        validateP12(data, password: password)
+    fileprivate static func validateP12FullPublic(_ data: Data, password: String) -> P12Result {
+        validateP12Full(data, password: password)
     }
 
     fileprivate static func storeProvision(_ data: Data,
@@ -1220,9 +1290,19 @@ extension IDSignBridge {
         guard fm.fileExists(atPath: provisionURL.path) else {
             throw IDZipError.message("还没导入描述文件（.mobileprovision），先在证书管理里导入")
         }
-        guard let password = keychainLoadPassword() else {
+        guard let storedPassword = keychainLoadPassword() else {
             throw IDZipError.message("证书密码不在钥匙串里，重新导入一次 .p12")
         }
+        // 签名前先用同一套校验过一遍:密码处理与导入一致,
+        // 校验不过直接说真原因,不让 Zsign 笼统报"不匹配/过期"。
+        guard let p12Data = try? Data(contentsOf: p12URL) else {
+            throw IDZipError.message("证书文件读不出来，重新导入一次 .p12")
+        }
+        let checked = validateP12Full(p12Data, password: storedPassword)
+        guard checked.info != nil else {
+            throw IDZipError.message(checked.message)
+        }
+        let password = checked.usedPassword
         guard let downloadURL = URL(string: urlStr),
               let scheme = downloadURL.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {

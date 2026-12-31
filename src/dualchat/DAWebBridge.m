@@ -1956,8 +1956,13 @@ _loginVisible = YES;
         [NSNumber numberWithInteger:idx] forKey:@"index"]];
 }
 - (void)playMessageAtIndex:(NSInteger)idx {
-    [self cmd:@"playMsg" args:[NSDictionary dictionaryWithObject:
-        [NSNumber numberWithInteger:idx] forKey:@"index"]];
+    [self playMessageAtIndex:idx link:@""];
+}
+- (void)playMessageAtIndex:(NSInteger)idx link:(NSString *)link {
+    /* build435 带分享链给桥:条目下标错位时按链找卡,不点错视频 */
+    [self cmd:@"playMsg" args:[NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithInteger:idx], @"index",
+        link ? link : @"", @"link", nil]];
 }
 
 /* build332 发送验证:桥JS的sendResult ok不直接报成功(JS口径含

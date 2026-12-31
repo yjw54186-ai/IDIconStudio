@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--
-  IDIconStudio 1.0（build434）
+  IDIconStudio 1.0（build435）
   底栏蠕虫胶囊与下划线标签改造自 DawnUI 真组件 gooey-tab-bar / underline-tabs；
   迷你播放钮改造自 DawnUI 真组件 squash-play(挤压播放钮);全屏播放器
   已迁原生 Coda(cloud/IDDawnPlayer.swift,DawnMotion 弹簧令牌同语言);
@@ -382,23 +382,6 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 @keyframes discSpin{to{transform:rotate(360deg)}}
 .labBtn{height:38px;border-radius:19px;display:flex;align-items:center;gap:5px;padding:0 13px;flex:none;font-size:13px;font-weight:600}
 #msgs{flex:1;min-height:0;overflow-y:auto;padding:12px 12px 10px;display:flex;flex-direction:column;gap:14px}
-/* build433 回到底部:上翻阅读时不被流式增量拽走,新内容只在药丸上计数;
-   系统材质(.glass/--mat)跟随主题(含白色/自定义色),44pt 触控高,
-   绝对定位不占布局(出现/消失不推移消息区滚动位) */
-#chatJump{position:absolute;left:50%;z-index:6;height:44px;min-width:44px;
-  bottom:calc(156px + var(--sab,0px)*.32);display:flex;align-items:center;gap:6px;
-  padding:0 16px;border-radius:999px;color:var(--ink);font-size:13px;font-weight:700;
-  clip-path:inset(0 round 999px);-webkit-clip-path:inset(0 round 999px);
-  opacity:0;pointer-events:none;transform:translate(-50%,10px) scale(.94);
-  transition:opacity .3s var(--dawn-tide),transform .38s var(--dawn-spring)}
-#chatJump.show{opacity:1;pointer-events:auto;transform:translate(-50%,0) scale(1)}
-#chatJump:active{transform:translate(-50%,0) scale(.94)}
-#chatJump svg{color:var(--acc-d);flex:none}
-#chatJump .cjBadge{display:none;align-items:center;height:20px;padding:0 8px;
-  border-radius:999px;background:var(--acc);color:var(--on-acc);
-  font-size:11px;font-weight:800;white-space:nowrap}
-#chatJump .cjBadge.show{display:inline-flex}
-body.kb-open #chatJump{bottom:calc(76px + var(--sab,0px)*0)}
 .msg{display:flex;gap:9px;max-width:88%;animation:msgIn .3s var(--dawn-tide)}
 @keyframes msgIn{from{opacity:0}to{opacity:1}}
 .msg.me{align-self:flex-end;flex-direction:row-reverse}
@@ -1869,7 +1852,7 @@ html[data-theme="white"][data-mode="dark"] #app{background:#000000}
 /* 降低透明度:材质面整层不透明(系统偏好) */
 @media (prefers-reduced-transparency:reduce){
   .glass,#sheet,.drawer,#songSearch,#searchPill,#msgBtn,#tabbar,#quickBar,#inputBar,
-  #idFoot,.lpMenu,.card,.pack,.bubble,.btn.ghost,#chatJump{
+  #idFoot,.lpMenu,.card,.pack,.bubble,.btn.ghost{
     background:var(--card);-webkit-backdrop-filter:none;backdrop-filter:none}}
 /* 搜歌面板根因修复:旧动画 scaleX 过冲(1.02+gooey 回弹)+原点偏左,
    右缘冲出视口被裁;动画中圆角 999->30->38 与 clip-path 不一致,
@@ -1955,7 +1938,7 @@ html[data-theme="white"][data-mode="dark"] #app{background:#000000}
    旧:滚动区每张卡/每个气泡都 backdrop blur24,长列表滚动时
    数十层模糊逐帧重算。卡片/气泡底下只有 #app 渐变,模糊几乎
    不可见,去掉后材质底色/高光边/阴影不变,系统材质观感保留;
-   悬浮层(Dock/搜索胶囊/输入栏/快捷栏/回到底部/Toast)继续真模糊,
+   悬浮层(Dock/搜索胶囊/输入栏/快捷栏/Toast)继续真模糊,
    大面积 sheet/抽屉/搜歌 blur24->18,长按菜单/桌面 Dock 28->22。 */
 .screen .card,.screen .pack,.deskWallRow,#msgs .bubble,.screen .btn.ghost{
   -webkit-backdrop-filter:none;backdrop-filter:none}
@@ -1965,7 +1948,6 @@ html[data-theme="white"][data-mode="dark"] #app{background:#000000}
 .lpMenu,.deskDock{
   -webkit-backdrop-filter:blur(22px) saturate(1.9);
   backdrop-filter:blur(22px) saturate(1.9)}
-#chatJump{will-change:transform,opacity}
 /* 长列表离屏行跳过渲染/绘制(替代全虚拟化:保滚动恢复与跟随逻辑,
    intrinsic-size auto 记住实测高,回滚不跳):ID库240行/聊天300条/
    图标网格/壁纸/软件源包/历史/搜歌/未确认 */
@@ -3746,13 +3728,13 @@ function renderSub(id){
       else bridge({action:"tool",name:t});});
   }
   if(id==="tunnel"){
-    const nodes=subNodes();
+    const nodes=subNodes(),nodeN=subNodeCount();
     el.innerHTML=`<div class="card" style="display:flex;align-items:center;gap:13px">
       <span class="ric" style="--c:var(--acc);width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc)">${ic("wifi",22)}</span>
       <span style="flex:1"><b style="font-size:16px">网络中心</b>
       <span style="display:block;font-size:12.5px;color:var(--sub);margin-top:2px">
-        ${nodes.length?`已保存 ${nodes.length} 个节点 · 状态以网络中心为准`
-          :statVal(["vpnN"])==null?"点按打开网络中心":statPhrase("节点","vpnN")+" · 点按打开网络中心"}</span></span>
+        ${nodeN?`已保存 ${nodeN} 个节点 · 状态以网络中心为准`
+          :"暂无节点 · 点更新订阅拉取"}</span></span>
       <button class="btn" id="tunnelOpen" style="padding:9px 16px">打开网络中心</button></div>
       <div class="sec-t">订阅与规则</div><div class="card rows">
       ${rowHTML("link","var(--acc-d)","订阅管理","添加 / 查看已保存的订阅",'data-t="submanage"')}
@@ -3766,9 +3748,12 @@ function renderSub(id){
           <span class="rm"><b>${esc(n.name||"未命名节点")}</b>
           <span>${esc(n.status||n.type||"状态未知")}${n.delay!=null?" · "+esc(n.delay)+" ms":""}</span></span></div>`).join("")}
         </div>`
+      :nodeN?`<div class="card empty" style="padding:34px 20px">
+        <div style="font-size:15px;font-weight:700;color:var(--ink)">已保存 ${nodeN} 个节点</div>
+        <div style="margin-top:4px">点打开网络中心查看与选择节点</div></div>`
       :`<div class="card empty" style="padding:34px 20px">
         <div style="font-size:15px;font-weight:700;color:var(--ink)">暂无节点数据</div>
-        <div style="margin-top:4px">添加订阅并更新后，节点会显示在这里</div></div>`}
+        <div style="margin-top:4px">点更新订阅拉取内置订阅节点</div></div>`}
 `;
     $("#tunnelOpen").onclick=()=>bridge({action:"tunnel"},
       {preview:"需在 App 内打开网络中心"});
@@ -3969,6 +3954,19 @@ function signSheetHTML(app){
       <button class="btn ghost" id="certProv">导入描述文件</button>
       ${c&&(c.hasP12||c.hasProvision)?`<button class="btn ghost" id="certDel" style="color:var(--danger)">删除证书</button>`:""}
     </div>
+    <div class="certUid">
+      <div class="certLine">
+        <span class="ric" style="--c:var(--acc)">${ic("doc",17)}</span>
+        <span class="cm"><b>获取 UDID</b>
+        <span id="certUidVal">本机标识（IDFV，不是 UDID）：${esc((c&&c.idfv)||"读取中…")}</span></span>
+      </div>
+      <p style="font-size:12.5px;color:var(--sub);margin:8px 0 0;line-height:1.6">
+        iOS 不让 App 直接读 UDID，上面这个码买证书绑设备时不能用，别填错。
+        真 UDID 用电脑连手机、爱思助手里看；或装描述文件回传（要服务器，本软件没接第三方服务）。</p>
+      <div class="confirmBtns" style="flex-wrap:wrap">
+        <button class="btn ghost" id="certUidCopy">复制本机标识</button>
+      </div>
+    </div>
     <div id="signSteps"></div>
     ${app?`<button class="btn" id="signGo" style="width:100%;margin-top:14px"
       ${ready&&!_signBusy?"":"disabled"}>${_signBusy?"正在签名安装…":"签名并安装"}</button>
@@ -3998,6 +3996,8 @@ window.__onNativeCert=p=>{
   const sheet=$("#sheet");
   if(sheet&&sheet.classList.contains("show")&&sheet.dataset.kind==="sign"){
     /* 原地刷新证书区,不重播 sheet 滑入动画、不丢签名步骤 */
+    const uv=sheet.querySelector("#certUidVal");
+    if(uv)uv.textContent="本机标识（IDFV，不是 UDID）："+(p.idfv||"读取中…");
     const cs=sheet.querySelector("#certStatus");
     if(cs&&sheet.querySelector("#certP12")){
       cs.innerHTML=certStatusHTML();
@@ -4050,6 +4050,10 @@ function openSignSheet(app,keep){
       /* 等原生删完再查状态,避免查到删除前的旧证书 */
       if(hasBridge())setTimeout(()=>
         bridge({action:"certInfo"},{quiet:true}),800);},true));
+  bind("#certUidCopy",()=>{
+    const v=_certInfo&&_certInfo.idfv;
+    if(v)copyText(v,"本机标识已复制（不是 UDID）");
+    else toast("还没读到本机标识，稍后再试");});
   bind("#signGo",()=>{
     if(_signBusy||!app||!app.downloadURL)return;
     _signBusy=true;_signStageIdx=0;
@@ -4071,7 +4075,7 @@ function openSignSheet(app,keep){
    检查 GitHub Release 最新版 -> 下载后用自己的证书签名安装
    (openSignSheet 原生 signInstall 流程)。
    仓库私密时未授权请求会 404,如实提示,不假装无更新。 */
-const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=434;
+const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=435;
 let _updChecking=false,_updInfo=null;
 function updParseBuild(rel){
   /* 旧 workflow 标签/标题写死 build415-日期 前缀,不是真版本号
@@ -4246,6 +4250,11 @@ function markSubUpdate(){awaitingSubUpdate=true;clearTimeout(subUpdateTimer);
   subUpdateTimer=setTimeout(()=>{awaitingSubUpdate=false;},30000);}
 function subNodes(){if(!SUBINFO)return[];const l=SUBINFO.nodes;
   return Array.isArray(l)?l.filter(x=>x&&typeof x==="object"):[];}
+/* 原生回的是节点计数(数字),不是节点数组;计数以它为准,
+   旧版只认数组,隧道页永远显示暂无节点。 */
+function subNodeCount(){const n=SUBINFO&&SUBINFO.nodes;
+  if(typeof n==="number"&&isFinite(n))return Math.max(0,n|0);
+  const v=statVal(["vpnN"]);return v==null?subNodes().length:v;}
 function requestSubInfo(){bridge({action:"subInfo"},{quiet:true});}
 function renderRules(){
   const el=$("#scr-rules");if(!el)return;
@@ -4327,7 +4336,7 @@ function renderNotify(){
   if(miss!=null&&Number(miss)>0)
     rows+=rowHTML("layers","color-mix(in srgb,var(--acc) 66%,#000)",`当前包缺失 ${miss} 个图标`,
       "可用 AI 设计补齐，或补齐官方图标缓存",'data-notify="packs"');
-  rows+=rowHTML("info","color-mix(in srgb,var(--acc) 82%,#fff)","IDIconStudio 版本 1.0（build434）",
+  rows+=rowHTML("info","color-mix(in srgb,var(--acc) 82%,#fff)","IDIconStudio 版本 1.0（build435）",
     "点按查看关于",'data-notify="about"');
   rows+=rowHTML("shield","var(--acc)","维护提醒",
     "定期做图标包体检与失效 ID 扫描，保持 ID 库准确",'data-notify="maintain"');
@@ -5119,7 +5128,7 @@ function renderMine(){
     <button class="userAvaBtn" id="userAvaBtn" aria-label="更换头像">
       <img data-user-ava loading="lazy" decoding="async" src="${userAvaSrc()}" alt="我的头像"></button>
     <span class="pm"><b>IDIconStudio</b>
-    <span>版本 1.0（build434）</span></span>
+    <span>版本 1.0（build435）</span></span>
     <button class="btn" data-mine="login" style="padding:9px 16px">账号</button>
   </div>
   <div class="sec-t" data-sec="外观">主题色</div>
@@ -5158,9 +5167,9 @@ function renderMine(){
       statVal(["vpnN"])==null?"订阅、节点与分流规则":statPhrase("节点","vpnN"),'data-mine="tunnel"')}
     ${rowHTML("upload","var(--acc)","导出日志","一键导出脱敏日志，分享发给 Muse 分析",'data-mine="uploadlog"')}
     ${rowHTML("download","var(--acc)","在线更新","检查 GitHub 新版 · 下载后用自己的证书签名安装",'data-mine="onlineupdate"')}
-    ${rowHTML("info","color-mix(in srgb,var(--acc) 66%,#000)","关于 IDIconStudio","版本 1.0（build434）",'data-mine="about"')}
+    ${rowHTML("info","color-mix(in srgb,var(--acc) 66%,#000)","关于 IDIconStudio","版本 1.0（build435）",'data-mine="about"')}
   </div>
-  <p class="footNote">版本 1.0（build434）</p>`;
+  <p class="footNote">版本 1.0（build435）</p>`;
   el.querySelectorAll("[data-theme]").forEach(b=>b.onclick=()=>{
     state.theme=+b.dataset.theme;state.customColor=null;save();
     applyTheme();syncThemeUI();
@@ -5248,9 +5257,12 @@ function renderTray(){
   syncSendBtn();
 }
 let chatBuilt=false,expandOpen=false,chatSession=null;
-/* DawnUI streaming-answer 跟随状态:上翻停跟随,新内容计数小标签 */
-let followMsgs=true,missedChars=0,missedMsgs=0,followRaf=0;
-/* build433 滚动意图:每 AI/每对话各记 {top,follow,missed*},切换恢复;
+/* 对话流跟随状态(单一事实源):followMsgs=true 才允许程序滚动消息区。
+   用户上滑越过停止阈值立刻置 false,之后新 token/新消息/键盘/回填
+   一律不许动 scrollTop;用户自己滑回恢复阈值内、或发新消息才置 true。
+   不设任何回底浮标,跟随与否只由阅读位置决定。 */
+let followMsgs=true,followRaf=0;
+/* 每 AI/每对话各记阅读锚点 {top,follow,anchorIdx,anchorOff},切换恢复;
    chatProgTop/At=程序滚动标记,scroll 事件不把程序滚动误判为用户上翻;
    chatTouching=手指按住消息区时不跟随拽动,松手再按距底判定 */
 const chatScrollByAi={},chatScrollByConv={},chatConvKey={};
@@ -5546,9 +5558,6 @@ function renderChat(){
     </span>
   </div>
   <div id="msgs"></div>
-  <button id="chatJump" class="glass" type="button" aria-label="回到底部">
-    ${ic("chevD",16)}<span>回到底部</span><span class="cjBadge" id="chatJumpBadge"></span>
-  </button>
   <div id="quickBar" class="glass">
     <div id="quickMenu">
       <div id="quickHead"><b>快捷工具</b><span class="qai" id="quickAI"></span>
@@ -5596,30 +5605,24 @@ function renderChat(){
   $("#plusBtn").onclick=()=>setExpand(!expandOpen);
   $("#quickClose").onclick=closeQuickPanel;
   $("#msgs").addEventListener("pointerdown",closeQuickPanel);
-  /* build433 滚动意图:距底<=80px 视为贴底跟随;上翻超过即停跟随
-     (不限流式期,读历史时新消息/键盘/回填都不许拽回),出回到底部
-     药丸;程序滚动(glide/恢复位)带标记,不误判为用户上翻,也不
-     在贴底时反复 followAgain 重启 glide 与手指打架 */
+  /* 滚动意图:程序滚动带标记直接忽略;其余 scroll 都是用户在读,
+     按迟滞阈值更新跟随(上滑停、滑回底恢复),不做任何浮标提示 */
   $("#msgs").addEventListener("scroll",()=>{
     const box=$("#msgs");if(!box)return;
-    if(Date.now()-chatProgAt<120&&Math.abs(box.scrollTop-chatProgTop)<2){
-      syncChatJump();return;}
+    if(Date.now()-chatProgAt<120&&Math.abs(box.scrollTop-chatProgTop)<2)return;
     syncFollowFromPos(box);
-    if(followMsgs&&!chatTouching)glideFollow();
   },{passive:true});
   /* 手指/滚轮一碰消息区立刻停 glide,跟随与否等松手后按距底判定 */
   const msgsEl=$("#msgs");
   msgsEl.addEventListener("touchstart",()=>{chatTouching=true;
-    cancelAnimationFrame(followRaf);},{passive:true});
+    cancelAnimationFrame(followRaf);followRaf=0;},{passive:true});
   const touchDone=()=>{chatTouching=false;
     const box=$("#msgs");if(box){syncFollowFromPos(box);
       if(followMsgs)glideFollow();}};
   msgsEl.addEventListener("touchend",touchDone,{passive:true});
   msgsEl.addEventListener("touchcancel",touchDone,{passive:true});
-  msgsEl.addEventListener("wheel",()=>{cancelAnimationFrame(followRaf);
+  msgsEl.addEventListener("wheel",()=>{cancelAnimationFrame(followRaf);followRaf=0;
     const box=$("#msgs");if(box)syncFollowFromPos(box);},{passive:true});
-  $("#chatJump").addEventListener("pointerdown",e=>e.preventDefault());
-  $("#chatJump").onclick=()=>followAgain(); /* 点药丸回底并恢复跟随 */
   $("#chatMusicBtn").onclick=()=>{if(WEBPLAY.playing&&!MUSIC.playing)
       bridge({action:"musicWebRestore"},{preview:"需在 App 内打开"});else openPlayer("chatDisc");};
   syncChatMusic();
@@ -5669,77 +5672,89 @@ function syncChatHead(){
   const inp=$("#chatInput");if(inp)inp.placeholder=`发消息给 ${ai.name}…`;
   const qa=$("#quickAI");if(qa)qa.textContent="发给 "+ai.name;
 }
-/* build433 聊天滚动意图(根治上翻阅读被拽回底部):
-   旧逻辑三处漏:①贴底阈值仅14px且只在 chatSession 期停跟随,
-   读历史/回复结束后 followMsgs 恒真,新消息/键盘/回填全拽回;
-   ②addNotice/AI切换/历史回填多处无条件 scrollTop=scrollHeight,
-   历史回填逐条 addMsg("me") 还逐条 followAgain;
-   ③glide 程序滚动触发的 scroll 事件在贴底时反复 followAgain
-   重启 glide,与用户手指互相打架。
-   现:距底<=80px 或刚发送/点药丸才跟随;上翻超阈值永不强滚,
-   只计数并显示回到底部药丸;程序滚动打标记与用户滚动区分。 */
-const CHAT_FOLLOW_PX=80;
+/* ===== 对话流滚动引擎 =====
+   规则只有一条:followMsgs 为真才许程序滚动。
+   - 贴底跟随:流式增量合并到动画帧后直接钉底,不做逐 token 的
+     缓动追赶(缓动必然滞后,气泡底边被切、再加速追上就是扯动感)。
+   - 用户上滑:距底超过 STOP 立刻停跟随并取消在途滚动帧;之后
+     新 token 只往下长,阅读位置纹丝不动。
+   - 恢复跟随:用户自己滑回距底 RESUME 内(迟滞防阈值边抖动),
+     或发新消息(followAgain,大距离平滑滑下)。
+   - 切 AI/切历史:按消息锚点(第几条+条内偏移)恢复,不只记像素,
+     图片/附件后加载改高也不漂移。 */
+const CHAT_FOLLOW_STOP=56,CHAT_FOLLOW_RESUME=32;
 const msgsDistBottom=box=>box.scrollHeight-box.clientHeight-box.scrollTop;
-const msgsAtEnd=box=>msgsDistBottom(box)<=CHAT_FOLLOW_PX;
+/* 纯判定(可单测):当前跟随态+距底 -> 新跟随态,迟滞区间保持原态 */
+function chatFollowNext(follow,dist){
+  if(dist<=CHAT_FOLLOW_RESUME)return true;
+  if(dist>CHAT_FOLLOW_STOP)return false;
+  return !!follow;
+}
 function setMsgsTop(box,top){chatProgTop=top;chatProgAt=Date.now();
   box.scrollTop=top;chatProgTop=box.scrollTop;chatProgAt=Date.now();}
-function syncChatJump(){
-  const btn=$("#chatJump"),box=$("#msgs");if(!btn||!box)return;
-  const show=!followMsgs&&msgsDistBottom(box)>CHAT_FOLLOW_PX;
-  btn.classList.toggle("show",show);
-  const badge=$("#chatJumpBadge");
-  if(badge){const t=missedMsgs>0?(missedMsgs>99?"99+":missedMsgs)+" 条新消息"
-      :missedChars>0?"有新内容":"";
-    badge.textContent=t;badge.classList.toggle("show",!!t);}
-  btn.setAttribute("aria-label",missedMsgs>0||missedChars>0
-    ?"回到底部，有新内容":"回到底部");
-}
 function syncFollowFromPos(box){
-  if(msgsAtEnd(box)){followMsgs=true;missedChars=0;missedMsgs=0;}
-  else{followMsgs=false;cancelAnimationFrame(followRaf);}
-  syncChatJump();
+  const was=followMsgs;
+  followMsgs=chatFollowNext(followMsgs,msgsDistBottom(box));
+  if(was&&!followMsgs)cancelAnimationFrame(followRaf),followRaf=0;
 }
-function glideFollow(){
+/* 钉底:跟随中把底边钉住。只在合并帧里调用,一帧最多读一次布局 */
+function pinMsgsBottom(){
+  if(!followMsgs||chatTouching)return;
   const box=$("#msgs");if(!box)return;
-  if(!followMsgs||chatTouching){syncChatJump();return;}
-  cancelAnimationFrame(followRaf);
-  if(reducedMotion()){setMsgsTop(box,box.scrollHeight);syncChatJump();return;}
-  const step=()=>{const target=box.scrollHeight-box.clientHeight;
+  const target=box.scrollHeight-box.clientHeight;
+  if(target-box.scrollTop>0.5)setMsgsTop(box,target);
+}
+/* 大距离回底(发新消息/恢复跟随位):平滑滑下,手指一碰即停。
+   已在途的帧不重启,避免逐 token cancel/restart 与手指打架。 */
+function glideFollow(){
+  if(!followMsgs||chatTouching||followRaf)return;
+  const box=$("#msgs");if(!box)return;
+  if(reducedMotion()){pinMsgsBottom();return;}
+  const step=()=>{
+    followRaf=0;
+    if(!followMsgs||chatTouching)return;
+    const target=box.scrollHeight-box.clientHeight;
     const dist=target-box.scrollTop;
-    if(followMsgs&&!chatTouching&&dist>0.5){
-      /* 逐帧逼近不跳;大距离限速,点药丸回底是平滑滑下不是瞬移 */
-      setMsgsTop(box,box.scrollTop+Math.min(90,Math.max(0.5,dist*0.2)));
-      followRaf=requestAnimationFrame(step);}
-    else syncChatJump();};
+    if(dist<=0.5)return;
+    if(dist<140){setMsgsTop(box,target);return;}
+    setMsgsTop(box,box.scrollTop+Math.min(160,Math.max(24,dist*0.32)));
+    followRaf=requestAnimationFrame(step);
+  };
   followRaf=requestAnimationFrame(step);
 }
-function followAgain(){followMsgs=true;missedChars=0;missedMsgs=0;
-  syncChatJump();glideFollow();}
-function noteMissed(n,isMsg){
-  if(followMsgs)return;
-  if(n>0)missedChars+=n;
-  if(isMsg)missedMsgs++;
-  if(n>0||isMsg)syncChatJump();
-}
-function resetChatScroll(){followMsgs=true;missedChars=0;missedMsgs=0;
-  cancelAnimationFrame(followRaf);syncChatJump();}
+function followAgain(){followMsgs=true;glideFollow();}
+function resetChatScroll(){followMsgs=true;
+  cancelAnimationFrame(followRaf);followRaf=0;}
 function snapshotChatScroll(){
   const box=$("#msgs");
-  return {top:box?box.scrollTop:0,follow:followMsgs,
-    missedChars,missedMsgs};
+  if(!box)return {top:0,follow:true,anchorIdx:-1,anchorOff:0};
+  /* 锚点=第一条底边越过视口顶的消息,记序号+视口顶在条内的偏移 */
+  let anchorIdx=-1,anchorOff=0;
+  const rows=box.querySelectorAll(".msg"),boxTop=box.getBoundingClientRect().top;
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i].getBoundingClientRect();
+    if(r.bottom>boxTop+1){anchorIdx=i;
+      anchorOff=Math.round(boxTop-r.top);break;}
+  }
+  return {top:box.scrollTop,follow:followMsgs,anchorIdx,anchorOff};
 }
 function applyChatScroll(st){
   const box=$("#msgs");if(!box)return;
-  cancelAnimationFrame(followRaf);
-  if(!st){followMsgs=true;missedChars=0;missedMsgs=0;
-    setMsgsTop(box,box.scrollHeight);syncChatJump();
-    requestAnimationFrame(()=>{if(followMsgs)glideFollow();});return;}
-  followMsgs=!!st.follow;missedChars=st.missedChars||0;
-  missedMsgs=st.missedMsgs||0;
+  cancelAnimationFrame(followRaf);followRaf=0;
+  if(!st||!box.querySelector(".msg")){
+    /* 新对话/空对话:跟随态复位,不带上一对话的上翻状态进来 */
+    followMsgs=true;setMsgsTop(box,box.scrollHeight);
+    requestAnimationFrame(pinMsgsBottom);return;}
+  followMsgs=!!st.follow;
   if(followMsgs){setMsgsTop(box,box.scrollHeight);
-    requestAnimationFrame(()=>{if(followMsgs)glideFollow();});}
-  else setMsgsTop(box,st.top||0);
-  syncChatJump();
+    requestAnimationFrame(pinMsgsBottom);return;}
+  const rows=box.querySelectorAll(".msg");
+  const row=st.anchorIdx>=0?rows[Math.min(st.anchorIdx,rows.length-1)]:null;
+  if(row){
+    const boxTop=box.getBoundingClientRect().top;
+    const rowTop=row.getBoundingClientRect().top-boxTop+box.scrollTop;
+    setMsgsTop(box,Math.max(0,rowTop+(st.anchorOff||0)));
+  }else setMsgsTop(box,st.top||0);
 }
 /* 切换 AI:旧 AI 的内容+阅读位一起存,新 AI 有缓存恢复原位,
    无缓存(新对话)回底部跟随;通知页切换也走这里,不再串话 */
@@ -5767,10 +5782,35 @@ function paintStream(sess){
   if(full.length<shown){host.textContent=full;sess.shown=full.length;return;}
   if(full.length===shown)return;
   if(shown===0)host.textContent="";
+  /* tok span 只留最近几十个:长回复逐段 span 会堆出上千节点,
+     每帧样式/布局都扫一遍。旧段压平为纯文本,新段照样淡入。 */
+  else if(host.childElementCount>48)host.textContent=full.slice(0,shown);
   const tok=document.createElement("span");tok.className="tok";
   tok.textContent=full.slice(shown);
   host.appendChild(tok);
   sess.shown=full.length;
+}
+/* 流式合并渲染:原生回调再密,也只在动画帧里合并上屏一次
+   (最密 48ms 一帧),思考/正文/附件/来源同帧画完再钉底,
+   一帧只读一次布局。done/error/stop 走 flush 立即定稿,不等帧。 */
+function queueStreamPaint(sess,patch){
+  sess._pend=Object.assign(sess._pend||{},patch);
+  if(sess._paintQueued)return;
+  sess._paintQueued=true;
+  const wait=Math.max(0,48-(Date.now()-(sess._paintAt||0)));
+  const run=()=>requestAnimationFrame(()=>flushStreamPaint(sess));
+  if(wait>4)sess._paintTimer=setTimeout(run,wait);else run();
+}
+function flushStreamPaint(sess){
+  clearTimeout(sess._paintTimer);sess._paintQueued=false;
+  const p=sess._pend;sess._pend=null;
+  if(!p)return;
+  sess._paintAt=Date.now();
+  if(p.think||p.search)paintThink(sess,p.think||"",p.search||"",false);
+  if(p.text)paintStream(sess);
+  if(p.atts)paintAtts(sess,p.atts);
+  if(p.srcs)paintSrcs(sess,p.srcs);
+  pinMsgsBottom();
 }
 /* ===== build421 代码块对话内运行(DawnUI code-answer 适配) =====
    气泡里 ```代码块``` 渲染成代码卡:语言+复制+运行+展开模拟器;
@@ -6523,6 +6563,12 @@ function openMediaView(kind,url,name,cover,dims){
     void panel431.offsetWidth; /* 落定预排尺寸再恢复过渡 */
     panel431.style.transition="";
   }
+  const imgEl=wrap.querySelector(".mvStage img");
+  if(imgEl)imgEl.addEventListener("error",()=>{
+    const st=wrap.querySelector(".mvStage");
+    if(st)st.innerHTML=`<div class="mvEmpty"><div class="mvDoc">${ic("doc",34)}</div>
+      ${esc(name||"图片")}<br>图片加载失败，检查网络后再点开试试</div>`;
+  });
   const vid=wrap.querySelector("video");
   if(vid)vid.addEventListener("error",()=>{
     const st=wrap.querySelector(".mvStage");
@@ -6600,12 +6646,12 @@ function addMsg(who,text,ai,atts,opts){
   if(who==="ai")addCopyAct(d.querySelector(".bubble"),text);
   if(opts&&opts.silent){/* 历史回填逐条落位不滚动,整批结束统一恢复/回底 */}
   else if(who==="me")followAgain(); /* 自己发送重新贴底跟随 */
-  else if(followMsgs)glideFollow();
-  else noteMissed(0,true); /* 上翻阅读中来新回复:只计数出药丸 */
+  else pinMsgsBottom(); /* 跟随中钉底;上翻阅读中不许动阅读位 */
   return d;
 }
 function showChatEmpty(){
   const box=$("#msgs");if(!box)return;
+  resetChatScroll(); /* 空对话无多余状态:跟随复位,什么浮标都不出 */
   box.innerHTML=`<div class="chatEmpty" id="chatEmpty">发消息给 ${esc(curAI().name)} 开始对话${
     hasBridge()?"":"<br>浏览器预览无法发送，请在 App 内使用 Chat"}</div>`;
 }
@@ -6624,7 +6670,7 @@ function addNotice(text){
   box.querySelector("#chatEmpty")?.remove();
   const d=document.createElement("div");d.className="chatNotice";d.textContent=text;
   box.appendChild(d);
-  if(followMsgs)glideFollow();else noteMissed(0,true);
+  pinMsgsBottom();
 }
 function syncSendBtn(){
   const btn=$("#sendBtn"),input=$("#chatInput");if(!btn)return;
@@ -6773,10 +6819,13 @@ function paintThink(sess,think,search,done){
       sess.thinkFoldedByUser=!box.classList.contains("fold");
       box.classList.toggle("fold");};
   }
+  if(!sess._thEls)sess._thEls={t:box.querySelector(".thT"),
+    sec:box.querySelector(".thSec"),body:box.querySelector(".thBody")};
   const secs=Math.max(0,Math.round((Date.now()-sess.startedAt)/1000));
-  box.querySelector(".thT").textContent=done?"已思考":"思考中…";
-  box.querySelector(".thSec").textContent=secs>1?secs+" 秒":"";
-  const body=box.querySelector(".thBody");
+  const thT=done?"已思考":"思考中…",thSec=secs>1?secs+" 秒":"";
+  if(sess._thEls.t.textContent!==thT)sess._thEls.t.textContent=thT;
+  if(sess._thEls.sec.textContent!==thSec)sess._thEls.sec.textContent=thSec;
+  const body=sess._thEls.body;
   const tail=think.length>6000?"…\n"+think.slice(-6000):think;
   if(body.textContent!==tail){
     const wasNearEnd=body.scrollHeight-body.clientHeight-body.scrollTop<=80
@@ -6835,6 +6884,7 @@ function stopChat(){
   const sess=chatSession;sess.stopped=true;lastStopAt[sess.ai]=Date.now();
   bridge({action:"chatStop",ai:sess.ai},{quiet:true});
   ignoreChatAi.add(sess.ai); /* 忽略停止后原生迟到的回调，避免重复气泡 */
+  flushStreamPaint(sess);
   sess.bubble.querySelector(".typing")?.remove();
   sess.bubble.querySelector(".stallBox")?.remove();
   if(sess.think)paintThink(sess,sess.think,"",true);
@@ -6910,29 +6960,26 @@ function handleNativeChat(p){
      String(pTurn)!==String(chatSession.turnId))return;
   const sess=chatSession,bubble=sess.bubble;sess.gotCb=true;
   const killTyping=()=>bubble.querySelector(".typing")?.remove();
+  if(st==="done"||st==="error"||st==="stalled")flushStreamPaint(sess);
   if(st==="thinking"){
-    /* 思考/搜索增量立即上屏,三点只在真无内容时留 */
+    /* 思考/搜索增量合并上屏,三点只在真无内容时留 */
     const inc=think||text;
     if(inc||search){
       sess.lastIncAt=Date.now();
       if(inc)killTyping();
-      paintThink(sess,inc,search,false);
-      if(!followMsgs)noteMissed(1);
-      glideFollow();}
+      queueStreamPaint(sess,{think:inc,search});}
   }else if(st==="streaming"){
     sess.lastIncAt=Date.now();
     sess.stallShown=false;bubble.querySelector(".stallBox")?.remove();
-    if(think||search)paintThink(sess,think,search,false);
-    if(text){
-      const before=sess.shown||0;
+    if(text&&text!==sess._rawText){
+      sess._rawText=text;
       const clean=guardChatText(sess,text,think);
-      if(clean!==text){sess.shown=0;if(sess.mdEl)sess.mdEl.textContent="";}
+      if(clean!==text&&clean!==sess.text){
+        sess.shown=0;if(sess.mdEl)sess.mdEl.textContent="";}
       sess.text=clean; /* 原生累计全文为准,翻转帧不拼接重复 */
-      killTyping();
-      paintStream(sess);
-      noteMissed(Math.max(0,(sess.shown||0)-before));}
-    paintAtts(sess,p.atts);paintSrcs(sess,p.srcs);
-    glideFollow();
+      killTyping();}
+    queueStreamPaint(sess,{think,search,text:!!text,
+      atts:p.atts,srcs:p.srcs});
   }else if(st==="stalled"){
     /* 20s 无增量:已生成保留,出停止/重试/登录层入口,会话不杀 */
     addStalled(sess,p.reason||"stuck",p.level||1);
@@ -6969,7 +7016,6 @@ function handleNativeChat(p){
       if(sess.mdEl)sess.mdEl.textContent="没有收到回复，请重试";
       addRetry(sess);}
     finishSession();
-    if(!followMsgs)noteMissed(1);
   }else if(st==="error"){
     killTyping();bubble.querySelector(".stallBox")?.remove();
     if(think||sess.think)paintThink(sess,think||sess.think,search,true);
@@ -6984,7 +7030,7 @@ function handleNativeChat(p){
     addRetry(sess,p.reason);
     finishSession();
   }
-  glideFollow();
+  pinMsgsBottom();
 }
 /* build422 重试复用同一气泡:先 chatRetry 查后台证据续等,
    原生回 retryResend 才真重发;登录/验证码类加登录层入口 */
@@ -7669,7 +7715,7 @@ function registerCallbacks(){
     /* build433 回填不拽人:原生分多次推同一对话,旧版每次重建+
        逐条 followAgain,用户已上翻读历史也被拽回底部。现:切对话
        首推恢复该对话阅读位(无记录=新对话回底);同对话后续推送
-       跟随中才贴底,上翻中原样保留 scrollTop 与未读计数。 */
+       跟随中才贴底,上翻中原样保留 scrollTop。 */
     const wasEmpty=!box.querySelector(".msg");
     const keepTop=box.scrollTop,keepFollow=followMsgs;
     const pend=(pendingConvRestore&&pendingConvRestore.ai===ai)
@@ -7697,7 +7743,7 @@ function registerCallbacks(){
     if(pend)applyChatScroll(chatScrollByConv[ai+":"+pend.cid]||null);
     else if(wasEmpty)applyChatScroll(null); /* 首次载入/新对话:底部 */
     else if(keepFollow)followAgain();
-    else{setMsgsTop(box,keepTop);syncChatJump();} /* 上翻中:原位不动 */
+    else setMsgsTop(box,keepTop); /* 上翻中:原位不动 */
   };
   window.__onNativeChatHistory=p=>{
     histLoading=false;
@@ -7893,8 +7939,7 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
     root.setProperty("--vvtop","0px");
     root.setProperty("--kb",(fullH-vvh)+"px");
     if(!kbOpen){kbOpen=true;document.body.classList.add("kb-open");
-      const m=$("#msgs");if(m)setTimeout(()=>{if(followMsgs)glideFollow();
-        else syncChatJump();},80);}
+      const m=$("#msgs");if(m)setTimeout(pinMsgsBottom,80);}
     /* build409 自愈校准:动画结束后实测输入栏底边与键盘顶边
        差值,不贴就按实测差修正 --vvh(只在 Chat 页量得到时) */
     clearTimeout(window.__kbHealT);
@@ -7972,8 +8017,7 @@ function updateViewport(){
     kbOpen=open;
     document.body.classList.toggle("kb-open",open);
     requestAnimationFrame(()=>{if($("#toast")?.classList.contains("show"))placeToast();});
-    if(open){setTimeout(()=>{if(followMsgs)glideFollow();
-      else syncChatJump();},80);}
+    if(open)setTimeout(pinMsgsBottom,80);
   }
 }
 function setupViewport(){

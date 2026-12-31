@@ -24,6 +24,24 @@ struct NetworkHubView: View {
                             .foregroundStyle(.secondary)
                         if NetworkHubTunnelView.providerIsEmbedded {
                             LabeledContent(hubText("系统 VPN", "System VPN"), value: tunnel.statusText)
+                            if tunnel.status == .connected || tunnel.status == .connecting
+                                || tunnel.status == .reasserting {
+                                if let name = tunnel.activeNodeName {
+                                    LabeledContent(hubText("节点", "Node"), value: name)
+                                        .privacySensitive()
+                                }
+                                if tunnel.status == .connected {
+                                    LabeledContent(hubText("出口", "Egress"), value: tunnel.egressText)
+                                        .privacySensitive()
+                                    if let since = tunnel.connectedAt {
+                                        LabeledContent(hubText("已连接时长", "Connected for")) {
+                                            Text(since, style: .timer).monospacedDigit()
+                                        }
+                                    }
+                                }
+                            } else if let last = tunnel.lastDisconnectText {
+                                LabeledContent(hubText("最近断开", "Last disconnect"), value: last)
+                            }
                         }
                         LabeledContent(hubText("当前网络", "Network path"), value: model.path)
                         if let ip = model.publicIPv4 ?? model.publicIPv6 {
@@ -100,7 +118,7 @@ struct NetworkHubView: View {
                 case .ip: NetworkHubIPView(model: model)
                 case .dns: NetworkHubDNSView()
                 case .events: NetworkHubEventView(model: model)
-                case .backup: NetworkHubBackupView(model: model, stopTunnel: tunnel.stop)
+                case .backup: NetworkHubBackupView(model: model, stopTunnel: tunnel.stopAndEraseConfiguration)
                 case .tunnel: NetworkHubTunnelView(model: model, tunnel: tunnel)
                 case .bandwidth: NetworkHubBandwidthView()
                 }

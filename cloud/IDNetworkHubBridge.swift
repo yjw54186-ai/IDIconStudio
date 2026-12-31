@@ -9,12 +9,10 @@ import UIKit
 public final class IDNetworkHubBridge: NSObject {
     // 网页旧订阅页添加/更新时触发:把 ce.sub.urls 旧库链接导入
     // 原生资料库真解析(见 NetworkHubModel.migrateWebSubscriptions)。
-    @MainActor private static var importModel: NetworkHubModel?
     @objc public static func importWebSubscriptions() {
-        Task { @MainActor in
-            if importModel == nil { importModel = NetworkHubModel() }
-            importModel?.importWebSubscriptions()
-        }
+        // 与原生网络中心共用同一模型实例,避免两份资料库快照
+        // 互相覆盖、节点计数写回旧值。
+        Task { @MainActor in NetworkHubModel.shared.importWebSubscriptions() }
     }
     @objc public static func present() {
         Task { @MainActor in

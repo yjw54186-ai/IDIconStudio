@@ -5766,6 +5766,15 @@
             /* build210 抖音卡无<video>:点卡本身网页层播放/跳转 */
             var blk2 = entry ? blockAncestor(entry.el) : null;
             var card = blk2 ? blk2.querySelector('a[href*="douyin"],a[href*="iesdouyin"],[class*="video-card"],[class*="video_card"],[data-testid*="video"],[data-video-url]') : null;
+            /* build435 下标错位/条目无卡时按分享链全页找卡 */
+            if (!card && args.link) {
+              var wantId = (String(args.link).match(/\/(?:share\/)?video\/(\d{6,})/) || [])[1] || '';
+              var allCards = document.querySelectorAll('a[href*="douyin"],a[href*="iesdouyin"],[class*="video-card"],[data-video-url]');
+              for (var ci = 0; ci < allCards.length; ci++) {
+                var ch = allCards[ci].href || allCards[ci].getAttribute('data-video-url') || '';
+                if (ch === args.link || (wantId && ch.indexOf(wantId) >= 0)) { card = allCards[ci]; break; }
+              }
+            }
             if (card) {
               if (card.scrollIntoView) card.scrollIntoView({ block: 'center' });
               clickEl(card);
@@ -5783,7 +5792,7 @@
                 if(n<20){setTimeout(function(){poll211c(n+1);},500);}
                 else post('videoStream',{url:'',link:(card.href||'')});
               })(0); /* build433 点卡提取真流 */
-            } else post('error', '网页版没找到该视频（可能已滚出页面）build210');
+            } else post('videoStream', { url: '', link: args.link || '' }); /* build435 找不到卡也回终局,原生立即分享链兜底 */
           }
         }
         else if (name === 'fetchSources') { fetchSources(args.index || 0); }

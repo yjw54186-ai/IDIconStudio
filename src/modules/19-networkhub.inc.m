@@ -4,7 +4,16 @@
    本地 Linux 交叉编译无法编 Swift/Go,须 macOS 云编译接入(见仓库 workflow)。
    本地包此处只保留面板入口与状态占位,不假装已连通。
    GPL-3.0: LilaShift (fafa888uk/LilaShift-3.0), sing-box GPL-3.0-or-later。 */
-static int g_vpnN;                 /* 节点数(云编译接入后由 NetworkHubCore 填) */
+/* 节点数:原生网络中心资料库加密,计数落盘 idhub.nodeCount.v1
+   (NetworkHubModel.library didSet 写)。旧版 g_vpnN 从未被赋值,
+   统计/日志/入口永远显示节点 0 个。每次读落盘值,不缓存。 */
+static int vpnNodeCount(void) {
+    id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
+    if (!ud || !respondsTo(ud, "integerForKey:")) return 0;
+    long n = (long)((long long (*)(id_t, SEL_T, id_t))objc_msgSend)(
+        ud, S("integerForKey:"), ns("idhub.nodeCount.v1"));
+    return n > 0 ? (int)n : 0;
+}
 static id_t g_vpnModeBtn[2];
 static void vpnPersistFieldOnClose(void) { /* 订阅字段由 NetworkHubCore 持久化 */ }
 static void onVpnFetchDone(id_t self, SEL_T cmd) { (void)self; (void)cmd; }
