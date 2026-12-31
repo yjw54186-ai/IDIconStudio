@@ -945,7 +945,7 @@ private func idZipPack(root: URL, to dest: URL) throws {
                         let availInBefore = stream.avail_in
                         let status: Int32 = inBytes.withUnsafeMutableBufferPointer { inPtr in
                             outBuf.withUnsafeMutableBufferPointer { outPtr in
-                                stream.next_in = inBytes.isEmpty
+                                stream.next_in = inPtr.count == 0
                                     ? nil
                                     : inPtr.baseAddress?.advanced(by: consumed)
                                 stream.next_out = outPtr.baseAddress
