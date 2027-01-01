@@ -5,6 +5,10 @@ enum IDLiveActivityManager {
     private static var activity: Activity<IDPlayerActivityAttributes>?
     private static var lastKey = ""
     private static var lastSync = Date.distantPast
+    private static let launchedAt = Date()
+    static var hasExistingActivity: Bool {
+        activity != nil || !Activity<IDPlayerActivityAttributes>.activities.isEmpty
+    }
     static func sync(stateJSON: String) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             NSLog("[IDLiveActivity] activities disabled"); return
@@ -12,6 +16,10 @@ enum IDLiveActivityManager {
         guard let data = stateJSON.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let title = obj["title"] as? String, !title.isEmpty else {
+            // 冷启动点岛进来时 Coda 曲目可能尚未恢复,stateJSON 先空;
+            // 立刻 endAll 会把正在点的活动杀掉且后续无岛。启动 30s 内
+            // 空状态只保留已有活动,真无曲时超时后再清。
+            if hasExistingActivity, Date().timeIntervalSince(launchedAt) < 30 { return }
             endAll(); return
         }
         let state = IDPlayerActivityAttributes.ContentState(

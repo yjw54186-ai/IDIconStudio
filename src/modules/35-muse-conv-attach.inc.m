@@ -658,6 +658,11 @@ static void dbVideoTick(id_t slider) {
         }
     }
     double dur = dbVideoDurSec(), cur = dbVideoCurSec();
+    if (dur > 0 && cur >= dur - 0.05 && g_dbVideoPlaying) {
+        g_dbVideoPlaying = 0;
+        if (g_dbVideoBtn)
+            mCN(g_dbVideoBtn, "setTitle:forState:", ns("播放"), 0);
+    }
     if (g_pvVideoPoster && cur > 0.05) {   /* ai.db101 播起来摘封面 */
         v0(g_pvVideoPoster, "removeFromSuperview");
         g_pvVideoPoster = NULL;
@@ -1227,6 +1232,94 @@ static void dbSaveVideoToAlbum(const char *path) {
         showNotice("保存失败", "视频读不出来。", 0);
         return;
     }
+    /* 内容嗅探:封面图冒充视频(名 .mp4 实为 jpeg/png)转图片入册;
+       webm/mkv 相册不收明示;ftyp 品牌纠扩展名拷临时件入册,
+       扩展名不对 PhotoKit 必拒(同图片纠 .img 口径)。 */
+    {
+        FILE *vfp = fopen(path, "rb");
+        unsigned char vb[16] = {0};
+        size_t vn = vfp ? fread(vb, 1, sizeof(vb), vfp) : 0;
+        if (vfp) fclose(vfp);
+        int isImgV = vn >= 4 &&
+            ((vb[0] == 0x89 && vb[1] == 'P' && vb[2] == 'N' && vb[3] == 'G') ||
+             (vb[0] == 0xFF && vb[1] == 0xD8) || !memcmp(vb, "GIF8", 4) ||
+             (vn >= 12 && !memcmp(vb, "RIFF", 4) &&
+              !memcmp(vb + 8, "WEBP", 4)));
+        if (isImgV) {
+            dbNote("下到的是封面图不是视频，已按图片保存到相册");
+            dbSaveImageToAlbum(path);
+            return;
+        }
+        if (vn >= 4 && vb[0] == 0x1A && vb[1] == 0x45 &&
+            vb[2] == 0xDF && vb[3] == 0xA3) {
+            showNotice("保存失败",
+                       "这个视频是 webm/mkv 格式，相册不收；"
+                       "文件已保存在下载目录，可在下载管理里查看。", 0);
+            return;
+        }
+        if (vn >= 12 && !memcmp(vb + 4, "ftyp", 4)) {
+            const char *brand = (const char *)vb + 8;
+            const char *vext = !memcmp(brand, "qt  ", 4) ? "mov"
+                : (!memcmp(brand, "M4V", 3) || !memcmp(brand, "m4v", 3))
+                    ? "m4v" : "mp4";
+            if (!extIs(path, vext)) {
+                char vdir[MAX_PATH], vtmp[MAX_PATH];
+                snprintf(vdir, sizeof(vdir),
+                         "%s/Documents/muse-downloads", g_root);
+                dbMkdirs(vdir);
+                static int valbumSeq;
+                snprintf(vtmp, sizeof(vtmp), "%s/.album-v-%d-%d.%s",
+                         vdir, (int)dbNow(), ++valbumSeq, vext);
+                if (copyFileBytes(path, vtmp) > 0 &&
+                    dbFileSize(vtmp) == dbFileSize(path)) {
+                    char *pc0 = dbDup(vtmp);
+                    dbAlbumAuthThen(^(void) {
+                        id_t reqCls = K("PHAssetChangeRequest");
+                        id_t lib = m0(K("PHPhotoLibrary"),
+                                      "sharedPhotoLibrary");
+                        if (!reqCls || !lib ||
+                            !respondsTo(lib,
+                                "performChanges:completionHandler:")) {
+                            unlink(pc0); free(pc0);
+                            dbAlbumMainNote("保存到相册失败：相册组件不可用");
+                            return;
+                        }
+                        void (^change)(void) = ^(void) {
+                            id_t u = m1(K("NSURL"), "fileURLWithPath:",
+                                        ns(pc0));
+                            if (u) m1(reqCls,
+                                "creationRequestForAssetFromVideoAtFileURL:",
+                                u);
+                        };
+                        void (^done)(int, id_t) = ^(int ok, id_t err) {
+                            unlink(pc0); free(pc0);
+                            if (ok) {
+                                dbAlbumMainNote("已保存到相册");
+                                return;
+                            }
+                            const char *d = err &&
+                                respondsTo(err, "localizedDescription")
+                                ? utf8(m0(err, "localizedDescription"))
+                                : "";
+                            long code = err && respondsTo(err, "code")
+                                ? (long)mLL(err, "code") : 0;
+                            char msg[420];
+                            snprintf(msg, sizeof(msg),
+                                     "保存到相册失败（%ld %s）", code,
+                                     d && d[0] ? d
+                                               : "视频格式可能不被相册支持");
+                            dbAlbumMainNote(msg);
+                        };
+                        ((void (*)(id_t, SEL_T, void *, void *))objc_msgSend)(
+                            lib, S("performChanges:completionHandler:"),
+                            _Block_copy(change), _Block_copy(done));
+                    });
+                    return;
+                }
+                unlink(vtmp);
+            }
+        }
+    }
     char *pc = dbDup(path);
     dbAlbumAuthThen(^(void) {
         id_t reqCls = K("PHAssetChangeRequest");
@@ -1472,7 +1565,9 @@ static void dbDlFinishAsk(const char *path, const char *name) {
     if (g_dbDlThenAlbum) {
         g_dbDlThenAlbum = 0;
         const char *bn = name && name[0] ? name : path;
-        if (extIs(bn, "mp4") || extIs(bn, "mov")) dbSaveVideoToAlbum(path);
+        if (extIs(bn, "mp4") || extIs(bn, "mov") || extIs(bn, "m4v") ||
+            extIs(bn, "webm") || extIs(bn, "mkv"))
+            dbSaveVideoToAlbum(path);
         else dbSaveImageToAlbum(path);
         return;
     }
@@ -1486,7 +1581,8 @@ static void dbDownloadedAsk(const char *path, const char *name) {
     char *pc = dbDup(path), *nc = dbDup(bn);
     if (extIs(bn, "zip")) { dbAskJumpThenImport(pc, nc, 1); return; }
     if (extIs(bn, "png") || extIs(bn, "jpg") || extIs(bn, "jpeg") ||
-        extIs(bn, "webp")) {
+        extIs(bn, "webp") || extIs(bn, "gif") || extIs(bn, "heic") ||
+        extIs(bn, "heif")) {
         /* 保存相册并入下载完成流程:先问存相册,再走跳转/导入 */
         char msg[420];
         snprintf(msg, sizeof(msg), "「%s」已下载，保存在下载目录。\n是否保存到相册？", nc);
@@ -1496,7 +1592,7 @@ static void dbDownloadedAsk(const char *path, const char *name) {
         });
         return;
     }
-    if (extIs(bn, "mp4") || extIs(bn, "mov")) {
+    if (extIs(bn, "mp4") || extIs(bn, "mov") || extIs(bn, "m4v")) {
         char msg[420];
         snprintf(msg, sizeof(msg), "「%s」已下载，保存在下载目录。\n是否保存到相册？", nc);
         dbDialogShow("下载完成", msg, "保存到相册", "不保存", 0, ^(int r) {
@@ -2406,14 +2502,19 @@ static void attProcessMain(void) {
             snprintf(g_dbDlUrl, sizeof(g_dbDlUrl), "%s", j->url);
             dlRecOnDone(j->dest, j->name);
             if (isCur) {
-                int thenAlbum = g_dbDlThenAlbum;
-                int thenPreview = g_dbDlThenPreview;
+                int thenAlbum = j->thenAction == 2;
+                int thenPreview = j->thenAction == 3;
                 dbDlEnd(1);
                 if (thenAlbum) {
                     if (j->kind == 3) dbSaveVideoToAlbum(j->dest);
                     else dbSaveImageToAlbum(j->dest);
                 } else if (thenPreview) dbShowTextFile(j->dest, j->name);
                 else dbDlFinishAsk(j->dest, j->name);
+            } else if (j->thenAction == 2) {
+                if (j->kind == 3) dbSaveVideoToAlbum(j->dest);
+                else dbSaveImageToAlbum(j->dest);
+            } else if (j->thenAction == 3) {
+                dbShowTextFile(j->dest, j->name);
             } else {
                 char t[260];
                 snprintf(t, sizeof(t), "附件已下载：%s", j->name);

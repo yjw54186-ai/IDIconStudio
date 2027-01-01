@@ -53,14 +53,23 @@ struct IDPlayerLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: context.state.isPlaying ? "waveform" : "pause.fill")
+                    Link(destination: URL(string: "idstudio://player")!) {
+                        Image(systemName: context.state.isPlaying ? "waveform" : "pause.fill")
+                    }
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    // 点按跳转只靠下方外层 widgetURL,内层不再套 Link(去重,
-                    // 防双重触发/嵌套链接抢手势)。
-                    VStack(spacing: 2) {
-                        Text(context.state.title).font(.headline).lineLimit(1)
-                        Text(context.state.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    // 展开态必须用 Link:外层 widgetURL 只覆盖锁屏/compact/
+                    // minimal,展开区点按不走 widgetURL(此前点展开岛无跳转)。
+                    Link(destination: URL(string: "idstudio://player")!) {
+                        VStack(spacing: 2) {
+                            Text(context.state.title).font(.headline).lineLimit(1)
+                            Text(context.state.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Link(destination: URL(string: "idstudio://player")!) {
+                        Image(systemName: "chevron.right")
                     }
                 }
             } compactLeading: {
