@@ -2529,10 +2529,16 @@ _loginVisible = YES;
     [self playMessageAtIndex:idx link:@""];
 }
 - (void)playMessageAtIndex:(NSInteger)idx link:(NSString *)link {
-    /* build435 带分享链给桥:条目下标错位时按链找卡,不点错视频 */
+    [self playMessageAtIndex:idx link:link name:@"" cover:@""];
+}
+- (void)playMessageAtIndex:(NSInteger)idx link:(NSString *)link
+                      name:(NSString *)name cover:(NSString *)cover {
+    /* 带分享链/标题/封面给桥:下标错位时按链/封面/标题找卡补抓 */
     [self cmd:@"playMsg" args:[NSDictionary dictionaryWithObjectsAndKeys:
         [NSNumber numberWithInteger:idx], @"index",
-        link ? link : @"", @"link", nil]];
+        link ? link : @"", @"link",
+        name ? name : @"", @"name",
+        cover ? cover : @"", @"cover", nil]];
 }
 
 /* build332 发送验证:桥JS的sendResult ok不直接报成功(JS口径含

@@ -3379,6 +3379,95 @@
       }, 750);
     } catch (e) {}
   }
+  /* 豆包视频真流深挖:video currentSrc/src/source/data 属性/任意属性里的
+     mp4/m3u8 直链,卡片分享链与封面分开;blob 只标 blob 不冒充地址 */
+  function streamUrl443(u) {
+    u = absImg443(String(u || '').trim());
+    if (!/^https?:/i.test(u) || u.length > 8192) return '';
+    if (/\.(mp4|mov|m4v|m3u8|webm)(\?|#|$)/i.test(u)) return u;
+    if (/(douyinvod|bytev|tosv|snssdk|iesdouyin\.com\/aweme)/i.test(u) &&
+        /video|play|stream/i.test(u) &&
+        !/douyinpic|imagex|\.(jpe?g|png|webp)(\?|#|$)/i.test(u)) return u;
+    return '';
+  }
+  function shareUrl443(u) {
+    u = absImg443(String(u || '').trim());
+    return /^https?:/i.test(u) && u.length <= 4096 &&
+      /(^|\.)(douyin|iesdouyin)\.com/i.test(u) &&
+      !/douyinpic|imagex/i.test(u) && !streamUrl443(u) ? u : '';
+  }
+  function attrUrls443(node, maxNodes) {
+    var out = [], nodes = [node];
+    try {
+      var ds = node.querySelectorAll ? node.querySelectorAll('*') : [];
+      for (var i = 0; i < ds.length && nodes.length < (maxNodes || 60); i++)
+        nodes.push(ds[i]);
+    } catch (e) {}
+    nodes.forEach(function (n) {
+      if (!n || !n.attributes) return;
+      for (var a = 0; a < n.attributes.length; a++) {
+        var v = String(n.attributes[a].value || '');
+        var ms = v.match(/https?:\/\/[^\s"'<>\\]+/g) || [];
+        if (/^(https?:|\/\/|\/)/i.test(v.trim())) ms.push(v.trim());
+        ms.forEach(function (m) { if (out.indexOf(m) < 0) out.push(m); });
+      }
+      if (n.href && out.indexOf(n.href) < 0) out.push(n.href);
+    });
+    return out;
+  }
+  function videoElUrl443(vd) {
+    var cands = [vd.currentSrc, vd.src,
+      vd.getAttribute && vd.getAttribute('data-src'),
+      vd.getAttribute && vd.getAttribute('data-video-src'),
+      vd.getAttribute && vd.getAttribute('data-video-url'),
+      vd.getAttribute && vd.getAttribute('data-play-url'),
+      vd.getAttribute && vd.getAttribute('data-url')];
+    try {
+      var ss = vd.querySelectorAll ? vd.querySelectorAll('source') : [];
+      for (var i = 0; i < ss.length; i++) {
+        cands.push(ss[i].src, ss[i].getAttribute('src'),
+                   ss[i].getAttribute('data-src'));
+      }
+    } catch (e) {}
+    for (var c = 0; c < cands.length; c++) {
+      var u = streamUrl443(cands[c]);
+      if (u) return u;
+    }
+    var urls = attrUrls443(vd, 12);
+    for (var j = 0; j < urls.length; j++) {
+      var su = streamUrl443(urls[j]);
+      if (su) return su;
+    }
+    for (var b = 0; b < cands.length; b++)
+      if (/^(blob|data):/i.test(String(cands[b] || ''))) return cands[b];
+    return '';
+  }
+  function cardLink443(node) {
+    var urls = attrUrls443(node, 60), share = '';
+    for (var i = 0; i < urls.length; i++) {
+      var su = streamUrl443(urls[i]);
+      if (su) return su;
+      if (!share) share = shareUrl443(urls[i]);
+    }
+    var anc = node;
+    for (var d = 0; d < 4 && anc; d++) {
+      if (anc.href && shareUrl443(anc.href)) return anc.href;
+      anc = anc.parentElement;
+    }
+    return share;
+  }
+  function nudgeVideo443() {
+    var now = Date.now();
+    if (now - (window.__daVidSched443 || 0) < 1200) return;
+    if (now - (window.__daVidAt443 || 0) > 60000)
+      window.__daVidRetry443 = 0;
+    window.__daVidAt443 = now; window.__daVidSched443 = now;
+    var cnt = (window.__daVidRetry443 || 0) + 1;
+    window.__daVidRetry443 = cnt;
+    if (cnt <= 6)
+      daLater346('doubaoVid443', function () { schedule(); },
+                 1000 + cnt * 700);
+  }
   function attachmentsOf(el, role, strict340) {
     var out = [], seenA = {};
     /* build431 抖音稳定身份去重:同一条视频以封面图/真<video>/
@@ -3493,22 +3582,25 @@
     for (var v = 0; v < vids.length && out.length < 10; v++) {
       var vd = vids[v];
       if (inMenuOverlay(vd) || !mediaOwns340(vd, el, role, strict340)) continue;
-      var vsrc = vd.currentSrc || vd.src || vd.getAttribute('data-src') || '';
-      if (!vsrc && vd.querySelector) {
-        var sEl = vd.querySelector('source');
-        if (sEl) vsrc = sEl.src || sEl.getAttribute('src') || '';
-      }
-      /* data-src/source 相对路径宿主播放/下载打不开,先绝对化 */
-      if (vsrc && !/^(blob|data):/i.test(vsrc)) vsrc = absImg443(vsrc);
-      var blob = /^(blob|data):/i.test(vsrc);
+      var vsrc = videoElUrl443(vd);
+      var blob = !streamUrl443(vsrc);
+      var vlink = cardLink443(vd.parentElement || vd);
+      if (!vlink && streamUrl443(vsrc)) vlink = vsrc;
       /* build220 必须加封面:poster各字段->首帧canvas->后台截图卡区域 */
       var vcover = vd.poster || vd.getAttribute('poster') || vd.getAttribute('data-poster') ||
                    vd.getAttribute('data-cover') || vd.getAttribute('data-thumb') || '';
       if (vcover && !/^(blob|data):/i.test(vcover))
         vcover = absImg443(vcover);
       if (!vcover) vcover = firstFrame220(vd, vsrc);
-      var vatt = { kind: 'video', name: (vd.getAttribute && vd.getAttribute('title')) || '视频',
-             url: blob ? '' : vsrc, cover: vcover, blob: blob, link: vsrc };
+      var vname = (vd.getAttribute && (vd.getAttribute('title') ||
+                    vd.getAttribute('aria-label'))) || '';
+      if (!vname || vname === '视频') {
+        var cardTxt = txt(vd.parentElement || vd).split('\n')[0] || '';
+        if (cardTxt && cardTxt.length > 2) vname = cardTxt.slice(0, 60);
+      }
+      var vatt = { kind: 'video', name: vname || '视频',
+             url: blob ? '' : vsrc, cover: vcover, blob: blob, link: vlink };
+      if (blob) nudgeVideo443();
       if (!vcover) addShot220(vatt, vd, vsrc || vatt.name);
       push(vatt, vd);
     }
@@ -3689,15 +3781,13 @@
       var ce = cards[c];
       if (!mediaOwns340(ce, el, role, strict340)) continue;
       if (ce.querySelector && ce.querySelector('video')) continue; /* 真 video 已收 */
-      var curl = ce.getAttribute('data-video-url') || ce.getAttribute('data-video-src') ||
-                 ce.getAttribute('data-play-url') || ce.href || ce.getAttribute('data-url') || '';
-      if (curl.length > 4096) curl = '';
-      if (curl && !/^(blob|data):/i.test(curl)) curl = absImg443(curl);
-      var stream = /^https?:/i.test(curl) && /\.(mp4|mov|m3u8)(\?|#|$)/i.test(curl);
+      var curl = cardLink443(ce);
+      var stream = !!streamUrl443(curl);
       var catt = { kind: 'video', name: (txt(ce).split('\n')[0] || '抖音视频').slice(0, 60),
              url: stream ? curl : '', cover: coverOf210(ce), blob: !stream, link: curl };
       /* build431 同键/同封面/重叠的卡并进最富版,不再出第二张;
          嵌套卡(a在video-card内)同链接键也只留一张 */
+      if (!stream) nudgeVideo443();
       var kept431 = push(catt, ce);
       if (kept431 === catt && !catt.cover)
         addShot220(catt, ce, curl || catt.name);
@@ -6546,49 +6636,145 @@
           } else post('error', '左侧功能已变化，请重新打开抽屉再点');
         }
         else if (name === 'playMsg') {
-          /* blob/MSE video: play inside the page, native shows web layer */
+          /* 点开补抓:按条目/分享链/封面/标题定位豆包页内视频或卡,
+             点开后轮询真流;blob 转 data 回传应用内播,不丢弃 */
           var entry = lastEntries[args.index];
-          var vid = entry ? blockAncestor(entry.el).querySelector('video') : null;
-          if (!vid) {
-            var allV = document.querySelectorAll('video');
-            vid = allV[args.index] || null;
+          var blk = entry ? blockAncestor(entry.el) : null;
+          var wantCover = String(args.cover || '').split(/[?#]/)[0];
+          var wantName = String(args.name || '').replace(/\s+/g, '');
+          var wantId = (String(args.link || '')
+            .match(/\/(?:share\/)?video\/(\d{6,})/) || [])[1] || '';
+          function coverHit(node) {
+            if (!wantCover || !node || !node.querySelectorAll) return false;
+            if (node.poster &&
+                String(node.poster).split(/[?#]/)[0] === wantCover)
+              return true;
+            var ims = node.querySelectorAll('img');
+            for (var i = 0; i < ims.length; i++) {
+              var iu = ims[i].currentSrc || ims[i].src || '';
+              if (iu && iu.split(/[?#]/)[0] === wantCover) return true;
+            }
+            return false;
           }
-          if (vid) {
-            if (vid.scrollIntoView) vid.scrollIntoView({ block: 'center' });
-            if (vid.play) { var pr = vid.play(); if (pr && pr.catch) pr.catch(function () {}); }
-            (function poll211(n){ var src=vid?(vid.currentSrc||vid.src||''):''; if(src&&/^https?:/i.test(src)){post('videoStream',{url:src,poster:(vid.poster||''),link:''});return;} if(n<8){setTimeout(function(){poll211(n+1);},400);}else post('videoStream',{url:'',link:''});})(0); /* build211 提取真流弹窗播,不展开网页版 */
-          } else {
-            /* build210 抖音卡无<video>:点卡本身网页层播放/跳转 */
-            var blk2 = entry ? blockAncestor(entry.el) : null;
-            var card = blk2 ? blk2.querySelector('a[href*="douyin"],a[href*="iesdouyin"],[class*="video-card"],[class*="video_card"],[data-testid*="video"],[data-video-url]') : null;
-            /* build435 下标错位/条目无卡时按分享链全页找卡 */
-            if (!card && args.link) {
-              var wantId = (String(args.link).match(/\/(?:share\/)?video\/(\d{6,})/) || [])[1] || '';
-              var allCards = document.querySelectorAll('a[href*="douyin"],a[href*="iesdouyin"],[class*="video-card"],[data-video-url]');
-              for (var ci = 0; ci < allCards.length; ci++) {
-                var ch = allCards[ci].href || allCards[ci].getAttribute('data-video-url') || '';
-                if (ch === args.link || (wantId && ch.indexOf(wantId) >= 0)) { card = allCards[ci]; break; }
+          function nameHit(node) {
+            if (!wantName || wantName.length < 4 || !node) return false;
+            return txt(node).replace(/\s+/g, '').indexOf(
+              wantName.slice(0, 24)) >= 0;
+          }
+          var vid = blk ? blk.querySelector('video') : null;
+          var card = blk ? blk.querySelector(
+            'a[href*="douyin"],a[href*="iesdouyin"],[class*="video-card"],[class*="video_card"],[data-testid*="video"],[data-video-url]') : null;
+          if (!vid && !card) {
+            var allV = document.querySelectorAll('video');
+            for (var vi = 0; vi < allV.length; vi++) {
+              if (coverHit(allV[vi]) ||
+                  coverHit(allV[vi].parentElement) ||
+                  nameHit(allV[vi].parentElement)) {
+                vid = allV[vi]; break;
               }
             }
-            if (card) {
-              if (card.scrollIntoView) card.scrollIntoView({ block: 'center' });
-              clickEl(card);
-              (function poll211c(n){
-                /* build433 点卡后真流可能晚到/只进网络层:video元素与
-                   performance资源都扫,等满10s */
-                var vs=document.querySelectorAll('video');
-                for(var i=0;i<vs.length;i++){ var src=vs[i].currentSrc||vs[i].src||'';
-                  if(!src&&vs[i].querySelector){var se=vs[i].querySelector('source'); if(se)src=se.src||'';}
-                  if(src&&/^https?:/i.test(src)){post('videoStream',{url:src,poster:(vs[i].poster||''),link:(card.href||'')});return;} }
-                try{var rs=performance.getEntriesByType('resource');
-                  for(var j=rs.length-1;j>=0;j--){var ru=rs[j].name||'';
-                    if(/^https?:/i.test(ru)&&/\.(mp4|m3u8)(\?|#|$)/i.test(ru)&&/douyin|iesdouyin|byte|snssdk|toutiao/i.test(ru)){
-                      post('videoStream',{url:ru,poster:'',link:(card.href||'')});return;}}}catch(e433){}
-                if(n<20){setTimeout(function(){poll211c(n+1);},500);}
-                else post('videoStream',{url:'',link:(card.href||'')});
-              })(0); /* build433 点卡提取真流 */
-            } else post('videoStream', { url: '', link: args.link || '' }); /* build435 找不到卡也回终局,原生立即分享链兜底 */
           }
+          if (!vid && !card) {
+            var allC = document.querySelectorAll(
+              'a[href*="douyin"],a[href*="iesdouyin"],[class*="video-card"],[class*="video_card"],[data-testid*="video"],[data-video-url],[data-video-src],[data-play-url]');
+            for (var ci = 0; ci < allC.length; ci++) {
+              var cl = cardLink443(allC[ci]);
+              if ((args.link && cl === args.link) ||
+                  (wantId && cl.indexOf(wantId) >= 0) ||
+                  coverHit(allC[ci]) || nameHit(allC[ci])) {
+                card = allC[ci]; break;
+              }
+            }
+          }
+          var target = vid || card;
+          if (target && target.scrollIntoView)
+            target.scrollIntoView({ block: 'center' });
+          if (vid && vid.play) {
+            var pr = vid.play(); if (pr && pr.catch) pr.catch(function () {});
+          } else if (card) clickEl(card);
+          var done443 = false;
+          function finish443(url, link, reason) {
+            if (done443) return; done443 = true;
+            post('videoStream', { url: url || '',
+              poster: (vid && vid.poster) || args.cover || '',
+              link: link || args.link || '', reason: reason || '' });
+          }
+          function blobToData443(blobUrl) {
+            try {
+              fetch(blobUrl).then(function (r) { return r.blob(); })
+                .then(function (b) {
+                  if (!b || b.size > 12582912) {
+                    finish443('', args.link || '',
+                      '视频是页面内流且体积过大，没法转出播放');
+                    return;
+                  }
+                  var fr = new FileReader();
+                  fr.onload = function () {
+                    var d = String(fr.result || '');
+                    if (/^data:(video|application\/octet-stream)/i.test(d))
+                      finish443(d.replace(/^data:application\/octet-stream/i,
+                                          'data:video/mp4'),
+                                args.link || '', '');
+                    else finish443('', args.link || '',
+                                   '视频转换失败');
+                  };
+                  fr.onerror = function () {
+                    finish443('', args.link || '', '视频转换失败');
+                  };
+                  fr.readAsDataURL(b);
+                }).catch(function () {
+                  finish443('', args.link || '',
+                            '视频是页面内流，转换被页面拒绝');
+                });
+            } catch (e) {
+              finish443('', args.link || '', '视频转换失败');
+            }
+          }
+          (function poll443(n) {
+            if (done443) return;
+            var vids = [];
+            if (vid) vids.push(vid);
+            var all = document.querySelectorAll('video');
+            for (var i = 0; i < all.length; i++)
+              if (all[i] !== vid &&
+                  (coverHit(all[i]) || coverHit(all[i].parentElement) ||
+                   nameHit(all[i].parentElement) || !target))
+                vids.push(all[i]);
+            for (var j = 0; j < vids.length; j++) {
+              var su = streamUrl443(videoElUrl443(vids[j]));
+              if (su) { finish443(su, args.link || '', ''); return; }
+            }
+            if (card) {
+              var cl2 = cardLink443(card);
+              if (streamUrl443(cl2)) { finish443(cl2, cl2, ''); return; }
+            }
+            try {
+              var rs = performance.getEntriesByType('resource');
+              for (var k = rs.length - 1; k >= 0; k--) {
+                var ru = streamUrl443(rs[k].name || '');
+                if (ru && /douyin|iesdouyin|byte|snssdk|toutiao|tosv/i
+                      .test(ru)) {
+                  finish443(ru, args.link || '', ''); return;
+                }
+              }
+            } catch (e) {}
+            if (n < 20) {
+              if (n === 8 && card && !vid) clickEl(card);
+              setTimeout(function () { poll443(n + 1); }, 500);
+              return;
+            }
+            /* 轮询无真流:blob 视频转 data;否则明确原因回终局 */
+            for (var m = 0; m < vids.length; m++) {
+              var bu = videoElUrl443(vids[m]);
+              if (/^blob:/i.test(bu)) { blobToData443(bu); return; }
+              if (/^data:video/i.test(bu)) {
+                finish443(bu, args.link || '', ''); return;
+              }
+            }
+            finish443('', (card && cardLink443(card)) || args.link || '',
+              target ? '豆包页面没给出视频直链'
+                     : '豆包页面里没找到这条视频（可能已切走会话）');
+          })(0);
         }
         else if (name === 'fetchSources') { fetchSources(args.index || 0); }
         else if (name === 'scrapeMessages') { if (!checkLogin()) scrapeMessages(true); }

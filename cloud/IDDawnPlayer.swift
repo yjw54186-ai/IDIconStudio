@@ -8,6 +8,7 @@
 // 淡出/封面背景/专辑/播放列表/平台/接下来收进标题旁 ··· 的液态玻璃
 // 播放选项,不再底部常显。专辑页一屏。
 // Coda(Wow-CaiCai/Coda,AGPL-3.0-or-later)声明见 NOTICE.md。
+import AVFoundation
 import AVKit
 import Combine
 import Foundation
@@ -273,9 +274,87 @@ public enum IDDawnPlayerBridge {
     // 时大封面直接命中缓存,不再现下。
     private static var warmedCover = ""
 
+    // MARK: 不被其他应用打断(混音开关 ce.musicMix,默认开)
+    // 开:.playback + .mixWithOthers,与其他应用同时出声,不被
+    // 暂停也不压低别人(不带 duckOthers);关:去掉 mixWithOthers
+    // 独占,其他应用播放时按系统规则中断。Coda 内部起播可能
+    // 重设会话盖掉混音,stateJSON tick 发现选项不符且在播时
+    // 自愈重配;切换开关立即重配,不停当前曲。
+    private static var interruptionObserverInstalled = false
+    private static var wasPlayingBeforeInterruption = false
+
+    public static var musicMixEnabled: Bool {
+        UserDefaults.standard.object(forKey: "ce.musicMix") == nil
+            || UserDefaults.standard.bool(forKey: "ce.musicMix")
+    }
+
+    public static func applyMusicMix() {
+        installInterruptionObserver()
+        let session = AVAudioSession.sharedInstance()
+        let options: AVAudioSession.CategoryOptions =
+            musicMixEnabled ? [.mixWithOthers] : []
+        try? session.setCategory(.playback, mode: .default,
+                                 options: options)
+        try? session.setActive(true)
+    }
+
+    private static func installInterruptionObserver() {
+        guard !interruptionObserverInstalled else { return }
+        interruptionObserverInstalled = true
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(), queue: .main) { note in
+            MainActor.assumeIsolated {
+                guard let raw = note.userInfo?[
+                        AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(
+                        rawValue: raw) else { return }
+                switch type {
+                case .began:
+                    wasPlayingBeforeInterruption =
+                        PlayerService.shared.isPlaying
+                    // 混音开时其他媒体本不该打断;真打断多为来电,
+                    // 先重激活会话,结束时按系统建议恢复。
+                    if musicMixEnabled { applyMusicMix() }
+                case .ended:
+                    let optsRaw = note.userInfo?[
+                        AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                    let shouldResume = AVAudioSession
+                        .InterruptionOptions(rawValue: optsRaw)
+                        .contains(.shouldResume)
+                    if wasPlayingBeforeInterruption,
+                       shouldResume || musicMixEnabled {
+                        applyMusicMix()
+                        if !PlayerService.shared.isPlaying {
+                            PlayerService.shared.togglePlayPause()
+                        }
+                    }
+                    wasPlayingBeforeInterruption = false
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+
+    // 起播/切歌后 Coda 可能重设会话:稍后按开关重配一遍。
+    private static func reapplyMusicMixSoon() {
+        applyMusicMix()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            MainActor.assumeIsolated { applyMusicMix() }
+        }
+    }
+
     public static func stateJSON() -> String {
         let p = PlayerService.shared
         guard let t = p.currentTrack else { return "" }
+        // 混音自愈:Coda 起播重设会话盖掉开关选项时,在播中
+        // 发现不符立即按开关重配(只查选项,相符零动作)。
+        if p.isPlaying {
+            let hasMix = AVAudioSession.sharedInstance()
+                .categoryOptions.contains(.mixWithOthers)
+            if hasMix != musicMixEnabled { applyMusicMix() }
+        }
         let pic = t.album.picUrl ?? ""
         if !pic.isEmpty, pic != warmedCover {
             warmedCover = pic
@@ -298,9 +377,18 @@ public enum IDDawnPlayerBridge {
               let s = String(data: data, encoding: .utf8) else { return "" }
         return s
     }
-    public static func toggle() { PlayerService.shared.togglePlayPause() }
-    public static func next() { PlayerService.shared.next() }
-    public static func prev() { PlayerService.shared.previous() }
+    public static func toggle() {
+        PlayerService.shared.togglePlayPause()
+        reapplyMusicMixSoon()
+    }
+    public static func next() {
+        PlayerService.shared.next()
+        reapplyMusicMixSoon()
+    }
+    public static func prev() {
+        PlayerService.shared.previous()
+        reapplyMusicMixSoon()
+    }
 
     // build421 简单搜歌(DawnUI 设计):顶部搜索展开只留搜索框+最近搜过+
     // 结果列表,不列平台;搜索走 Coda AggregateSearch 全平台合并匹配,
@@ -348,6 +436,7 @@ public enum IDDawnPlayerBridge {
         guard searchCache.indices.contains(index) else { return }
         PlayerService.shared.play(tracks: searchCache, source: .none,
                                   startAt: searchCache[index])
+        reapplyMusicMixSoon()
     }
 }
 
@@ -739,6 +828,16 @@ public struct IDDawnPlayerView: View {
     // 整屏背景,切歌交叉淡化,加载失败/无封面回默认主题背景。
     @AppStorage("id.player.coverBackground.v1")
     private var coverBackground = false
+    // 不被其他应用打断:默认开(与本地音乐会话原混音行为一致),
+    // 开=与其他应用同时出声不被暂停/压低,关=独占。键与原生
+    // 本地音乐/视频会话共用 ce.musicMix,一处开关全 App 生效。
+    @AppStorage("ce.musicMix")
+    private var musicMix = true
+    // 主题跟随应用:默认关=文字固定黑色、背景跟随主题;
+    // 开=文字与背景全部跟随应用主题色/深浅色。持久化,
+    // 切换立即生效(ink/sub/accentInk 按开关取色)。
+    @AppStorage("id.player.themeFollowApp.v1")
+    private var themeFollowApp = false
     @State private var bgLayers: [DawnCoverArt] = []
     @State private var bgDrift = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -749,11 +848,16 @@ public struct IDDawnPlayerView: View {
     // 且视图没消失不会再走 onAppear——靠 scenePhase 补重启
     @Environment(\.scenePhase) private var scenePhase
 
-    // build422 跟随主题:全部派生自 IDDawnTheme,不再写死绿色
+    // 背景/图标/开关始终跟随主题;文字看「主题跟随应用」开关:
+    // 关=固定黑色(次级黑 55%),开=跟随应用主题 ink/sub,
+    // 主题底按钮上的字开时白色、关时黑色。
     private var green: Color { theme.accent }
     private var bg: Color { theme.bg }
-    private var ink: Color { theme.ink }
-    private var sub: Color { theme.sub }
+    private var ink: Color { themeFollowApp ? theme.ink : .black }
+    private var sub: Color {
+        themeFollowApp ? theme.sub : .black.opacity(0.55)
+    }
+    private var accentInk: Color { themeFollowApp ? .white : .black }
     private var card: Color { theme.card }
 
     private static let platforms: [(raw: String, name: String)] = [
@@ -800,6 +904,8 @@ public struct IDDawnPlayerView: View {
         .animation(reduceMotion ? .easeOut(duration: 0.2) : DawnMotion.tide, value: theme.mode)
         .animation(reduceMotion ? .easeOut(duration: 0.2) : DawnMotion.tide,
                    value: coverBackground)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : DawnMotion.tide,
+                   value: themeFollowApp)
         .loginSheet(isPresented: $showLogin)
         .sheet(isPresented: $showCodaLibrary) {
             ZStack(alignment: .topLeading) {
@@ -848,7 +954,10 @@ public struct IDDawnPlayerView: View {
         // 进播放器/切歌/切样式/关选择器都会重建封面视图,旧
         // repeatForever 动画随视图丢弃,但锚点还在——必须强制
         // 重锚重启,否则只能手动开关一次清锚点才转。
-        .onAppear { updateSpin(force: true) }
+        .onAppear {
+            updateSpin(force: true)
+            if player.isPlaying { IDDawnPlayerBridge.applyMusicMix() }
+        }
         .onDisappear { stopSpin() }
         .onChange(of: player.isPlaying) { _ in updateSpin(force: true) }
         .onChange(of: player.currentTrack?.id) { _ in updateSpin(force: true) }
@@ -869,6 +978,10 @@ public struct IDDawnPlayerView: View {
             if !open { updateSpin(force: true) }
         }
         .onChange(of: coverBackground) { _ in updateSpin(force: true) }
+        // 混音开关切换立即重配音频会话,不中断当前播放
+        .onChange(of: musicMix) { _ in
+            IDDawnPlayerBridge.applyMusicMix()
+        }
         .onChange(of: theme.accentHex) { _ in updateSpin(force: true) }
         .onChange(of: theme.mode) { _ in updateSpin(force: true) }
         .onChange(of: scenePhase) { phase in
@@ -1254,7 +1367,7 @@ public struct IDDawnPlayerView: View {
                 .padding(.horizontal, 36)
             Button { showCodaLibrary = true } label: {
                 Text("打开 Coda 曲库选歌")
-                    .font(.system(size: 16 * m.s, weight: .bold)).foregroundStyle(.white)
+                    .font(.system(size: 16 * m.s, weight: .bold)).foregroundStyle(accentInk)
                     .frame(maxWidth: .infinity).padding(.vertical, 13 * m.s)
                     .background(green, in: Capsule())
             }
@@ -1357,7 +1470,7 @@ public struct IDDawnPlayerView: View {
                                 Text(p.name)
                                     .font(.system(size: 15 * m.s,
                                                   weight: selectedProvider == p.raw ? .bold : .medium))
-                                    .foregroundStyle(selectedProvider == p.raw ? .white : green)
+                                    .foregroundStyle(ink)
                                     .lineLimit(1).minimumScaleFactor(0.8)
                             }
                             .frame(maxWidth: .infinity).padding(.vertical, 7 * m.s)
@@ -1391,7 +1504,7 @@ public struct IDDawnPlayerView: View {
                 } label: {
                     Text(loggedIn ? "切换账号 / 重新登录\(selectedName)"
                                   : "扫码登录\(selectedName)")
-                        .font(.system(size: 16 * m.s, weight: .bold)).foregroundStyle(.white)
+                        .font(.system(size: 16 * m.s, weight: .bold)).foregroundStyle(accentInk)
                         .frame(maxWidth: .infinity).padding(.vertical, 13 * m.s)
                         .background(green, in: Capsule())
                 }
@@ -1426,7 +1539,7 @@ public struct IDDawnPlayerView: View {
                                     Text(lines[i].text.isEmpty ? "♪" : lines[i].text)
                                         .font(.system(size: i == idx ? 20 * m.s : 16 * m.s,
                                                       weight: i == idx ? .bold : .regular))
-                                        .foregroundStyle(i == idx ? green : sub)
+                                        .foregroundStyle(i == idx ? ink : sub)
                                         .fixedSize(horizontal: false, vertical: true)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .id(i)
@@ -1458,7 +1571,7 @@ public struct IDDawnPlayerView: View {
                                 Text(lines[i].text.isEmpty ? "♪" : lines[i].text)
                                     .font(.system(size: 16 * m.s,
                                                   weight: off == 0 ? .bold : .regular))
-                                    .foregroundStyle(off == 0 ? green : sub)
+                                    .foregroundStyle(off == 0 ? ink : sub)
                                     .lineLimit(1).minimumScaleFactor(0.75)
                                     .truncationMode(.tail)
                             } else {
@@ -1721,12 +1834,13 @@ public struct IDDawnPlayerView: View {
                                             Image(systemName: mode.icon)
                                                 .font(.system(size: 16 * m.s,
                                                               weight: .bold))
+                                                .foregroundStyle(on ? .white : green)
                                             Text(mode.rawValue)
                                                 .font(.system(size: 12 * m.s,
                                                               weight: on ? .bold : .medium))
+                                                .foregroundStyle(on ? accentInk : ink)
                                                 .lineLimit(1).minimumScaleFactor(0.75)
                                         }
-                                        .foregroundStyle(on ? .white : green)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 10 * m.s)
                                         .background(on ? green : green.opacity(0.12),
@@ -1753,6 +1867,18 @@ public struct IDDawnPlayerView: View {
                                             sub: "封面渲染整屏",
                                             on: coverBackground, m) {
                                 coverBackground.toggle()
+                            }
+                            optionToggleRow(icon: "speaker.wave.2",
+                                            title: "不被其他应用打断",
+                                            sub: "开启后与其他应用同时出声",
+                                            on: musicMix, m) {
+                                musicMix.toggle()
+                            }
+                            optionToggleRow(icon: "paintpalette",
+                                            title: "主题跟随应用",
+                                            sub: "开:文字背景跟随应用 · 关:文字固定黑",
+                                            on: themeFollowApp, m) {
+                                themeFollowApp.toggle()
                             }
                         }
 
@@ -2144,7 +2270,7 @@ public struct IDDawnPlayerView: View {
                                 Text(style.label)
                                     .font(.system(size: 13 * m.s,
                                                   weight: on ? .bold : .medium))
-                                    .foregroundStyle(on ? green : ink)
+                                    .foregroundStyle(ink)
                                     .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity)
@@ -2171,7 +2297,7 @@ public struct IDDawnPlayerView: View {
                 } label: {
                     Text("完成")
                         .font(.system(size: 16 * m.s, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(accentInk)
                         .frame(maxWidth: .infinity).padding(.vertical, 12 * m.s)
                         .background(green, in: Capsule())
                 }
@@ -2261,7 +2387,7 @@ public struct IDDawnPlayerView: View {
                         } label: {
                             Label("播放全部", systemImage: "play.fill")
                                 .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(accentInk)
                                 .lineLimit(1).minimumScaleFactor(0.8)
                                 .padding(.horizontal, 13).padding(.vertical, 9)
                                 .background(green, in: Capsule())
@@ -2284,7 +2410,7 @@ public struct IDDawnPlayerView: View {
                             Label(albumSaved == true ? "已收藏" : "收藏专辑",
                                   systemImage: albumSaved == true ? "heart.fill" : "plus")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(green)
+                                .foregroundStyle(ink)
                                 .lineLimit(1).minimumScaleFactor(0.8)
                                 .padding(.horizontal, 11).padding(.vertical, 9)
                                 .background(chipBg, in: Capsule())
@@ -2451,7 +2577,7 @@ public struct IDDawnPlayerView: View {
         } label: {
             Text(title)
                 .font(.system(size: 15, weight: listTab == tab ? .bold : .medium))
-                .foregroundStyle(listTab == tab ? .white : green)
+                .foregroundStyle(listTab == tab ? accentInk : ink)
                 .frame(maxWidth: .infinity).padding(.vertical, 10)
                 .background(listTab == tab ? green : .clear, in: Capsule())
         }
@@ -2469,7 +2595,7 @@ public struct IDDawnPlayerView: View {
             Spacer()
             if !queue.isEmpty {
                 Button("清空队列") { player.resetForMusicAccountChange() }
-                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(green)
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .background(green.opacity(0.13), in: Capsule())
                     .dawnHit44()
@@ -2481,7 +2607,7 @@ public struct IDDawnPlayerView: View {
                 .font(.system(size: 15)).foregroundStyle(sub).padding(.vertical, 36)
             Button { showCodaLibrary = true } label: {
                 Text("打开 Coda 曲库选歌")
-                    .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    .font(.system(size: 15, weight: .bold)).foregroundStyle(accentInk)
                     .padding(.horizontal, 24).padding(.vertical, 12)
                     .background(green, in: Capsule())
             }
@@ -2505,7 +2631,7 @@ public struct IDDawnPlayerView: View {
                     playlistGeneration += 1; listLoading = false
                 } label: {
                     Label("全部歌单", systemImage: "chevron.left")
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(green)
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
                 }
                 .dawnHit44()
                 Spacer()
@@ -2519,7 +2645,7 @@ public struct IDDawnPlayerView: View {
                                                     name: opened.summary.name))
                     withAnimation(reduceMotion ? .easeOut(duration: 0.15) : DawnMotion.spring) { page = .player }
                 }
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(green)
+                .font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
                 .dawnHit44()
                 .disabled(opened.tracks.isEmpty)
             }
@@ -2640,7 +2766,7 @@ public struct IDDawnPlayerView: View {
                     Text("\(index)")
                         .font(.system(size: 15,
                                       weight: isCurrent ? .bold : .regular))
-                        .foregroundStyle(isCurrent ? green : sub)
+                        .foregroundStyle(isCurrent ? ink : sub)
                         .frame(width: 26)
                 } else {
                     // 行内小封面不带阴影:每行一次离屏阴影渲染,
@@ -2652,7 +2778,7 @@ public struct IDDawnPlayerView: View {
                     Text(track.name)
                         .font(.system(size: 16,
                                       weight: isCurrent ? .bold : .medium))
-                        .foregroundStyle(isCurrent ? green : ink)
+                        .foregroundStyle(ink)
                         .lineLimit(1)
                     if index == nil {
                         Text(track.artistNames.isEmpty ? "未知歌手" : track.artistNames)

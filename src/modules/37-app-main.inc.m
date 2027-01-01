@@ -493,7 +493,7 @@ static void sceneConnect(id_t self, SEL_T cmd, id_t scene, id_t session, id_t op
         ceHandleURLContexts(m0(options, "URLContexts"));
     if (options && respondsTo(options, "userActivities"))
         ceHandleUserActivities(m0(options, "userActivities"));
-    /* 冷启动无 URL/活动投递时,已有 Live Activity 也布防跳转 */
+    /* 冷启动只装播放器生命周期观察者,不因已有 Live Activity 自动弹播放器 */
     { id_t cls = C("IDCodaBridge");
       if (cls && respondsTo(cls, "prepareLiveActivityJump"))
           v0(cls, "prepareLiveActivityJump"); }

@@ -463,11 +463,18 @@ static int ceAudioPlaybackSpeaker(const char *why) {
         int external = ceAudioRouteExternal(sess, route, sizeof(route));
         id_t err = NULL;
         signed char catOk = 0, modeOk = 0, actOk = 0, ovOk = 0;
+        /* 混音开关 ce.musicMix(播放器选项「不被其他应用打断」,
+           默认开):开=MixWithOthers+DuckOthers+A2DP+AirPlay,
+           其他媒体/TTS不打断音乐,音乐压低混播结束恢复;
+           关=只留 A2DP+AirPlay 独占,按系统规则中断。 */
+        id_t mixUd = m0(K("NSUserDefaults"), "standardUserDefaults");
+        id_t mixV = mixUd ? m1(mixUd, "objectForKey:", ns("ce.musicMix")) : NULL;
+        int musicMix = mixV ? (mBool0(mixV, "boolValue") ? 1 : 0) : 1;
         if (respondsTo(sess, "setCategory:withOptions:error:"))
             catOk = ((signed char (*)(id_t, SEL_T, id_t, unsigned long, id_t *))objc_msgSend)(
                 sess, S("setCategory:withOptions:error:"),
                 ns("AVAudioSessionCategoryPlayback"),
-                1UL | 2UL | 32UL | 64UL, &err); /* build431 MixWithOthers+DuckOthers+A2DP+AirPlay:其他媒体/TTS不打断音乐,音乐压低混播,结束恢复 */
+                musicMix ? (1UL | 2UL | 32UL | 64UL) : (32UL | 64UL), &err);
         err = NULL;
         if (respondsTo(sess, "setMode:error:"))
             modeOk = ((signed char (*)(id_t, SEL_T, id_t, id_t *))objc_msgSend)(

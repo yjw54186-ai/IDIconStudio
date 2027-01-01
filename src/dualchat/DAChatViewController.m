@@ -5569,10 +5569,16 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
    bridge:videoStream: 弹窗播;找不到条但有分享链直接弹窗
    网页兜底,不再报地址未就绪。 */
 - (void)hostPlayVideoLink:(NSString *)link name:(NSString *)name {
+    [self hostPlayVideoLink:link name:name cover:@""];
+}
+- (void)hostPlayVideoLink:(NSString *)link name:(NSString *)name
+                    cover:(NSString *)cover {
     [self activate];
     [_vidLink release]; _vidLink = [link retain];
     [_vidName release];
     _vidName = [([name length] ? name : @"抖音视频") retain];
+    NSString *coverPath = [[cover componentsSeparatedByString:@"?"]
+        firstObject] ?: @"";
     for (NSInteger i = (NSInteger)[_messages count] - 1; i >= 0; i--) {
         DAMessage *m = [_messages objectAtIndex:(NSUInteger)i];
         for (NSUInteger a = 0; a < [m.attachments count]; a++) {
@@ -5585,25 +5591,44 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
                 isKindOfClass:[NSString class]] ? [d objectForKey:@"link"] : @"";
             NSString *au = [[d objectForKey:@"url"]
                 isKindOfClass:[NSString class]] ? [d objectForKey:@"url"] : @"";
-            if (([link length] && [al isEqualToString:link]) ||
-                (![au length] && [[d objectForKey:@"blob"] boolValue])) {
-                if (![_vidLink length] && [al length]) {
-                    [_vidLink release]; _vidLink = [al retain];
-                }
-                _vidPending = YES;
-                _vidBg333 = YES;
-                [self status:@"正在打开视频弹窗…" kind:1];
-                [_bridge playMessageAtIndex:i link:_vidLink];
-                [NSObject cancelPreviousPerformRequestsWithTarget:self
-                    selector:@selector(vidFallbackPopup) object:nil];
-                [self performSelector:@selector(vidFallbackPopup)
-                           withObject:nil afterDelay:5.0];
-                return;
+            NSString *an = [[d objectForKey:@"name"]
+                isKindOfClass:[NSString class]] ? [d objectForKey:@"name"] : @"";
+            NSString *ac = [[d objectForKey:@"cover"]
+                isKindOfClass:[NSString class]] ? [d objectForKey:@"cover"] : @"";
+            NSString *acPath = [[ac componentsSeparatedByString:@"?"]
+                firstObject] ?: @"";
+            BOOL hit = ([link length] && [al isEqualToString:link]) ||
+                ([coverPath length] && [acPath isEqualToString:coverPath]) ||
+                ([name length] && [an isEqualToString:name]) ||
+                (![au length] && [[d objectForKey:@"blob"] boolValue] &&
+                 ![link length] && ![coverPath length]);
+            if (!hit) continue;
+            if (![_vidLink length] && [al length]) {
+                [_vidLink release]; _vidLink = [al retain];
             }
+            if (![cover length] && [ac length]) cover = ac;
+            _vidPending = YES;
+            _vidBg333 = YES;
+            [self status:@"正在打开视频…" kind:1];
+            [_bridge playMessageAtIndex:i link:_vidLink
+                                   name:_vidName cover:cover];
+            [NSObject cancelPreviousPerformRequestsWithTarget:self
+                selector:@selector(vidFallbackPopup) object:nil];
+            [self performSelector:@selector(vidFallbackPopup)
+                       withObject:nil afterDelay:14.0];
+            return;
         }
     }
-    if ([link length]) [self vidShowPopupStream:@"" link:link];
-    else [self status:@"视频流没提取到，稍后再点" kind:3];
+    /* 本地条目对不上也交桥按封面/标题全页补抓,不直接报没就绪 */
+    _vidPending = YES;
+    _vidBg333 = YES;
+    [self status:@"正在打开视频…" kind:1];
+    [_bridge playMessageAtIndex:-1 link:_vidLink
+                           name:_vidName cover:cover];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+        selector:@selector(vidFallbackPopup) object:nil];
+    [self performSelector:@selector(vidFallbackPopup)
+               withObject:nil afterDelay:14.0];
 }
 - (void)hostSaveState { [self notifyState]; }
 - (void)refreshSoon { [_bridge scrapeMessages]; }
@@ -6053,9 +6078,12 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         _vidPending = YES;
         [self status:@"正在打开视频弹窗…" kind:1];
         _vidBg333 = YES; /* build333 后台video已点开待同步关 */
-        [_bridge playMessageAtIndex:idx link:link];
+        [_bridge playMessageAtIndex:idx link:link name:nm
+                                   cover:([[a objectForKey:@"cover"]
+                                       isKindOfClass:[NSString class]]
+                                       ? [a objectForKey:@"cover"] : @"")];
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(vidFallbackPopup) object:nil];
-        [self performSelector:@selector(vidFallbackPopup) withObject:nil afterDelay:4.0];
+        [self performSelector:@selector(vidFallbackPopup) withObject:nil afterDelay:14.0];
         return;
     }
 da_group_preview:
@@ -6183,13 +6211,23 @@ da_group_preview:
     NSString *u = [[info objectForKey:@"url"] isKindOfClass:[NSString class]] ? [info objectForKey:@"url"] : @"";
     NSString *lk = [[info objectForKey:@"link"] isKindOfClass:[NSString class]] ? [info objectForKey:@"link"] : @"";
     if (![lk length]) lk = _vidLink ? _vidLink : @"";
-    if ([u length]) {
+    NSString *reason = [[info objectForKey:@"reason"]
+        isKindOfClass:[NSString class]] ? [info objectForKey:@"reason"] : @"";
+    if ([u hasPrefix:@"data:video"]) {
+        [self vidShowPopupStream:u link:lk];
+        [self vidStopBackground333Resume:YES];
+    } else if ([u length]) {
         const char *urls[1] = { [u UTF8String] };
         const char *names[1] = { _vidName ? [_vidName UTF8String] : "视频" };
         int kinds[1] = { 3 };
         daHostPreviewGroup(urls, names, kinds, 1, 0, (int)_aiIdx, -1);
         [self vidStopBackground333Resume:YES]; /* build333 交宿主预览即停后台+恢复刮取,不等无回调的关闭 */
-    } else [self vidShowPopupStream:u link:lk];
+    } else if ([lk length]) [self vidShowPopupStream:u link:lk];
+    else {
+        [self vidStopBackground333Resume:YES];
+        [self status:([reason length] ? reason
+                      : @"视频直链没取到，稍后再点会自动重试") kind:3];
+    }
 }
 - (NSString *)vidFmt:(double)sec {
     if (!(sec > 0)) sec = 0;
@@ -6506,6 +6544,23 @@ da_group_preview:
                 played = YES;
             }
         }
+    }
+    if (!played && [stream hasPrefix:@"data:video"]) {
+        WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+        [cfg setAllowsInlineMediaPlayback:YES];
+        _vidWeb = [[WKWebView alloc] initWithFrame:vf configuration:cfg];
+        daHostKillWKAccessory314(_vidWeb);
+        [cfg release];
+        [_vidWeb setBackgroundColor:[UIColor blackColor]];
+        [_vidCard addSubview:_vidWeb];
+        NSString *html = [NSString stringWithFormat:
+            @"<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<body style='margin:0;background:#000'>"
+            "<video controls autoplay playsinline "
+            "style='width:100%%;height:100%%' src='%@'></video></body>",
+            stream];
+        [_vidWeb loadHTMLString:html baseURL:nil];
+        played = YES;
     }
     if (!played && [link length]) {
         WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];

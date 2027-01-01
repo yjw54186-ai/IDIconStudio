@@ -25,11 +25,12 @@ enum IDLiveActivityManager {
         let state = IDPlayerActivityAttributes.ContentState(
             title: title,
             artist: obj["artist"] as? String ?? "",
-            isPlaying: obj["playing"] as? Bool ?? obj["isPlaying"] as? Bool ?? false)
+            isPlaying: obj["playing"] as? Bool ?? obj["isPlaying"] as? Bool ?? false,
+            coverURL: obj["cover"] as? String)
         // tick 每秒都来:同状态 5 秒内不重复 update,状态变立刻同步。
         // build430 只在进后台同步一次,岛上常是系统 Now Playing,
         // 点按只回 App 不带 widgetURL,故日志无跳转记录。
-        let key = "\(title)|\(state.artist)|\(state.isPlaying)"
+        let key = "\(title)|\(state.artist)|\(state.isPlaying)|\(state.coverURL ?? "")"
         if key == lastKey, Date().timeIntervalSince(lastSync) < 5 { return }
         lastKey = key; lastSync = Date()
         // 接管已有活动(重装/重启后旧活动还在),多余的结束,防双岛

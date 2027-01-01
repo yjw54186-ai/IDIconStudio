@@ -132,7 +132,8 @@
 - (void)hostRefresh;             /* 重新刮取+会话列表 */
 - (void)hostEvalJS:(NSString *)js completion:(void (^)(id, id))cb;
 - (void)hostPlayBlob;
-- (void)hostPlayVideoLink:(NSString *)link name:(NSString *)name; /* build433 网页抖音卡提取真流 */            /* 最近一条 blob 视频交网页层播放 */
+- (void)hostPlayVideoLink:(NSString *)link name:(NSString *)name; /* build433 网页抖音卡提取真流 */
+- (void)hostPlayVideoLink:(NSString *)link name:(NSString *)name cover:(NSString *)cover;            /* 最近一条 blob 视频交网页层播放 */
 - (void)hostSaveState;           /* 落盘钩子(状态由宿主保存) */
 @end
 

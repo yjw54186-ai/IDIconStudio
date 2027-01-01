@@ -17,14 +17,13 @@ public final class IDCodaBridge: NSObject {
     @MainActor private static var presentRetryGeneration = 0
     @MainActor private static var lifecycleObserversInstalled = false
 
-    // 灵动岛/锁屏点按必须落到播放器(用户 2027-01-01 再次明确)。
-    // iOS 26+ compact/minimal 点按常只普通激活 App,不投递
-    // widgetURL/NSUserActivity;系统 Now Playing 岛更不带 URL。
-    // 故三路并行:展开态 Link / widgetURL / NSUserActivity 精确入口,
-    // 加回前台兜底——进后台时有曲目或 Live Activity 就布防,回前台
-    // active 后开播放器。代价:有曲目时从桌面图标/任务切换回来也进
-    // 播放器(与主流音乐 App 根页即播放器一致),收起即可回原页。
-    // 手动待呈现重试仍在进后台作废,防旧重试与兜底叠弹。
+    // 灵动岛/锁屏点按只走精确入口:展开态 Link / widgetURL /
+    // NSUserActivity(idstudio://player)。2027-01-01 用户反馈没点
+    // 播放器它自己弹出来——原回前台布防兜底无法区分点岛与点桌面
+    // 图标/任务切换/通知回来,已整条拆除:普通回前台绝不自动弹
+    // 播放器。compact/minimal/系统 Now Playing 若只普通激活不带
+    // URL,就只回原页,不再用布防猜测。手动待呈现重试仍在进后台
+    // 作废,防旧重试回前台补弹。
 
     /// 入口原位(网页上报:顶部长胶囊/Chat 唱片圆钮),转场从此位
     /// 展开、收起缩回此位;未上报时用默认顶部胶囊位。
@@ -50,7 +49,6 @@ public final class IDCodaBridge: NSObject {
             guard Date().timeIntervalSince(lastPresentFromURL) > 1.5
             else { return }
             lastPresentFromURL = Date()
-            pendingIslandReturn = false
             presentMain(attempt: 0, maxAttempts: 25)
         }
     }
@@ -66,97 +64,33 @@ public final class IDCodaBridge: NSObject {
         }
     }
 
-    // 锁屏系统 Now Playing 卡点按是普通激活、不带 URL(日志无
-    // openURL 记录证实),widgetURL 只覆盖自绘胶囊/灵动岛。区分
-    // 锁屏卡点按与桌面图标打开:点卡时 App 在设备仍锁定时就开始
-    // 回前台(isProtectedDataAvailable=false,等 FaceID),图标打开
-    // 时已解锁。锁定时回前台且有曲目 -> 标记,解锁/激活后跳播放页。
-    @MainActor private static var pendingLockScreenTap = false
-    @MainActor private static var pendingIslandReturn = false
-    @MainActor private static var islandJumpArmedAt = Date.distantPast
-
-    /// Scene/AppDelegate 的 NSUserActivity 入口与冷启动检查统一走这里。
+    /// Scene/AppDelegate 的 NSUserActivity 精确入口统一走这里。
     @objc public static func handleLiveActivityTap() {
         presentFromURL()
     }
-    /// 冷启动:进程被杀后点岛/锁屏进来可能不带 URL,但 Live Activity
-    /// 还在。scene 连上后查一次,有活动就开播放器;无活动不打扰。
+    /// 冷启动 scene 连上后只装生命周期观察者(进后台同步岛状态)。
+    /// 不再因已有 Live Activity 自动开播放器:冷启动点桌面图标与
+    /// 点岛无 URL 时无法区分,宁可只靠精确入口。已有活动不被空
+    /// 状态误杀的保护在 IDLiveActivityManager(启动 30s)保留。
     @objc public static func prepareLiveActivityJump() {
-        Task { @MainActor in
-            installLifecycleObservers()
-            if IDLiveActivityManager.hasExistingActivity {
-                pendingIslandReturn = true
-                islandJumpArmedAt = Date()
-                if UIApplication.shared.applicationState == .active,
-                   UIApplication.shared.isProtectedDataAvailable {
-                    pendingIslandReturn = false
-                    presentMain(attempt: 0, maxAttempts: 25)
-                }
-            }
-        }
-    }
-    @MainActor private static func playerAlreadyPresented() -> Bool {
-        var chain = topViewController()
-        while let vc = chain {
-            if vc is IDCodaHostController { return true }
-            chain = vc.presentingViewController
-        }
-        return false
+        Task { @MainActor in installLifecycleObservers() }
     }
 
     @MainActor
     private static func installLifecycleObservers() {
         guard !lifecycleObserversInstalled else { return }
         lifecycleObserversInstalled = true
+        // 只保留进后台两件事:作废待呈现重试(防回前台补弹)、同步
+        // Live Activity 状态。回前台/激活不再布防、不再自动开播放器,
+        // 播放器只由精确入口(Link/widgetURL/NSUserActivity/手动点开)呈现。
         NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 presentRetryGeneration += 1
                 presentRetryScheduled = false
-                pendingLockScreenTap = false
-                let json = IDDawnPlayerBridge.stateJSON()
-                IDLiveActivityManager.sync(stateJSON: json)
-                // 布防回前台兜底:有曲目/活动且播放器未在呈现链中。
-                // 播放器已开着退后台,回来本来就在播放器,不重复弹。
-                pendingIslandReturn = (!json.isEmpty ||
-                    IDLiveActivityManager.hasExistingActivity) &&
-                    !playerAlreadyPresented()
-                islandJumpArmedAt = Date()
-            }
-        }
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.willEnterForegroundNotification,
-            object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                if !UIApplication.shared.isProtectedDataAvailable,
-                   !IDDawnPlayerBridge.stateJSON().isEmpty {
-                    pendingLockScreenTap = true
-                }
-                if IDLiveActivityManager.hasExistingActivity,
-                   !playerAlreadyPresented() {
-                    pendingIslandReturn = true
-                    islandJumpArmedAt = Date()
-                }
-            }
-        }
-        for name in [UIApplication.didBecomeActiveNotification,
-                     UIApplication.protectedDataDidBecomeAvailableNotification] {
-            NotificationCenter.default.addObserver(
-                forName: name, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated {
-                    guard pendingLockScreenTap || pendingIslandReturn,
-                          UIApplication.shared.isProtectedDataAvailable,
-                          UIApplication.shared.applicationState == .active
-                    else { return }
-                    pendingLockScreenTap = false
-                    pendingIslandReturn = false
-                    // 与 widgetURL 精确入口去重:URL 已处理则不叠弹。
-                    guard Date().timeIntervalSince(lastPresentFromURL) > 1.5
-                    else { return }
-                    lastPresentFromURL = Date()
-                    presentMain(attempt: 0, maxAttempts: 25)
-                }
+                IDLiveActivityManager.sync(
+                    stateJSON: IDDawnPlayerBridge.stateJSON())
             }
         }
     }

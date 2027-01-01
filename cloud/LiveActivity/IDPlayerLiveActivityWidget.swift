@@ -6,6 +6,33 @@ struct IDPlayerWidgetBundle: WidgetBundle {
     var body: some Widget { IDPlayerLiveActivity() }
 }
 struct IDPlayerLiveActivity: Widget {
+    // 专辑封面(compact 右侧/minimal):有封面 URL 显示封面原图,
+    // 无封面/加载失败回退音符;暂停时封面加暂停角标,不换掉封面。
+    // 整个视图被外层 Link 包裹,点封面即 idstudio://player 跳转。
+    @ViewBuilder
+    private func coverView(_ state: IDPlayerActivityAttributes.ContentState) -> some View {
+        ZStack {
+            if let s = state.coverURL, let url = URL(string: s), !s.isEmpty {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "music.note")
+                    }
+                }
+            } else {
+                Image(systemName: "music.note")
+            }
+            if !state.isPlaying {
+                Image(systemName: "pause.fill")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white)
+                    .shadow(radius: 2)
+            }
+        }
+        .frame(width: 24, height: 24)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: IDPlayerActivityAttributes.self) { context in
             // build433 锁屏白卡最小化(用户:白卡丑/不要,只留灵动岛点按跳转):
@@ -73,11 +100,20 @@ struct IDPlayerLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: "music.note")
+                // compact/minimal 除外层 widgetURL 外再包 Link:双保险,
+                // 系统认哪条走哪条。右侧/minimal 是专辑封面(用户截图
+                // 红圈即封面),不许用 waveform 等图标替换封面。
+                Link(destination: URL(string: "idstudio://player")!) {
+                    Image(systemName: "music.note")
+                }
             } compactTrailing: {
-                Image(systemName: context.state.isPlaying ? "waveform" : "pause.fill")
+                Link(destination: URL(string: "idstudio://player")!) {
+                    coverView(context.state)
+                }
             } minimal: {
-                Image(systemName: "music.note")
+                Link(destination: URL(string: "idstudio://player")!) {
+                    coverView(context.state)
+                }
             }
             .widgetURL(URL(string: "idstudio://player"))
         }

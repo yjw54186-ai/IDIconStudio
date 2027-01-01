@@ -139,6 +139,7 @@
 - (void)clickSideItem:(NSString *)key;
 - (void)playMessageAtIndex:(NSInteger)idx;
 - (void)playMessageAtIndex:(NSInteger)idx link:(NSString *)link; /* blob video: in-page play */
+- (void)playMessageAtIndex:(NSInteger)idx link:(NSString *)link name:(NSString *)name cover:(NSString *)cover;
 - (void)fetchSourcesAtIndex:(NSInteger)idx; /* build182 点开网页来源面板全量刮回 */
 - (void)evalJS:(NSString *)js completion:(void (^)(id, id))cb;
 @end
