@@ -372,7 +372,11 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
           id wv443 = [ud443 objectForKey:
               [NSString stringWithFormat:@"daToggle443_%@_webSearch", pid443]];
           if ([wv443 isKindOfClass:[NSNumber class]])
-              _webOn = [wv443 boolValue]; }
+              _webOn = [wv443 boolValue];
+          id kv447 = [ud443 objectForKey:
+              [NSString stringWithFormat:@"daToggle443_%@_work", pid443]];
+          if ([kv447 isKindOfClass:[NSNumber class]])
+              _workOn = [kv447 boolValue]; }
         _themeGen241 = -1; /* build297 哨兵根因:经典蓝浅色代次恰0,旧==0判首次吞掉第一次切主题重渲 */
     }
     return self;
@@ -4570,6 +4574,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 - (void)bridge:(DAWebBridge *)b didChangeToggle:(NSString *)name on:(BOOL)on found:(BOOL)found {
     if ([name isEqualToString:@"thinking"]) _thinkingOn = on;
     if ([name isEqualToString:@"webSearch"]) _webOn = on;
+    if ([name isEqualToString:@"work"]) _workOn = on;
     if (!found) {
         NSString *label = [name isEqualToString:@"thinking"]
             ? ([_provider.providerId isEqualToString:@"kimi"] ? @"进阶模式" : @"深度思考")
@@ -4578,6 +4583,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         [self status:@"开关未生效" kind:0];
         if ([name isEqualToString:@"thinking"]) _thinkingOn = !on;
         if ([name isEqualToString:@"webSearch"]) _webOn = !on;
+        if ([name isEqualToString:@"work"]) _workOn = !on;
     }
     /* 开关真值落盘:只落回滚落定后的本地真值(桥回读校准
        found=true 时即桥真值),乐观下发态不落盘,重启恢复
@@ -4586,12 +4592,17 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         [self persistToggle443:name on:_thinkingOn];
     else if ([name isEqualToString:@"webSearch"])
         [self persistToggle443:name on:_webOn];
+    else if ([name isEqualToString:@"work"])
+        [self persistToggle443:name on:_workOn];
     /* 终态回网页:found=false 时桥上报的是期望值,本地态已回滚为
        !on,传落定后的本地真值,网页据此回滚开关不假显已开 */
     if ([name isEqualToString:@"thinking"] ||
-        [name isEqualToString:@"webSearch"]) {
+        [name isEqualToString:@"webSearch"] ||
+        [name isEqualToString:@"work"]) {
         int trueOn = [name isEqualToString:@"thinking"]
-                     ? (_thinkingOn ? 1 : 0) : (_webOn ? 1 : 0);
+                     ? (_thinkingOn ? 1 : 0)
+                     : ([name isEqualToString:@"work"]
+                        ? (_workOn ? 1 : 0) : (_webOn ? 1 : 0));
         daHostToggleResult((int)_aiIdx, [name UTF8String],
                            trueOn, found ? 1 : 0);
     }
@@ -5077,9 +5088,11 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 - (void)hostOpenAttachment { [self activate]; [_bridge openAttachment]; }
 - (BOOL)hostThinkingOn { return _thinkingOn; }
 - (BOOL)hostWebOn { return _webOn; }
+- (BOOL)hostWorkOn { return _workOn; }
 - (void)persistToggle443:(NSString *)name on:(BOOL)on {
     if (![name isEqualToString:@"thinking"] &&
-        ![name isEqualToString:@"webSearch"]) return;
+        ![name isEqualToString:@"webSearch"] &&
+        ![name isEqualToString:@"work"]) return;
     NSString *k443 = [NSString stringWithFormat:@"daToggle443_%@_%@",
         ([_provider.providerId lowercaseString] ?: @""), name];
     [[NSUserDefaults standardUserDefaults]
@@ -5095,6 +5108,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     [self activate];
     if ([name isEqualToString:@"thinking"]) _thinkingOn = on;
     if ([name isEqualToString:@"webSearch"]) _webOn = on;
+    if ([name isEqualToString:@"work"]) _workOn = on;
     [_bridge setToggle:name on:on];
 }
 /* 网页版2.6原样(用户01:45强调就像原来那样):页内网页窗右上角锚点

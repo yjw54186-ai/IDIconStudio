@@ -209,6 +209,23 @@ private struct DawnAirPlayView: UIViewRepresentable {
             if artworkTrackID == String(describing: track.id), let image = artworkImage {
                 info[MPMediaItemPropertyArtwork] =
                     MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            } else {
+                // artworkStable446:真封面未到先发占位,不让系统面空白
+                let size = CGSize(width: 512, height: 512)
+                let image = UIGraphicsImageRenderer(size: size).image { ctx in
+                    UIColor(red: 0.16, green: 0.18, blue: 0.24, alpha: 1).setFill()
+                    ctx.fill(CGRect(origin: .zero, size: size))
+                    let note = "♪" as NSString
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: UIFont.systemFont(ofSize: 230, weight: .medium),
+                        .foregroundColor: UIColor.white.withAlphaComponent(0.92)]
+                    let box = note.size(withAttributes: attrs)
+                    note.draw(at: CGPoint(x: (size.width - box.width) / 2,
+                                          y: (size.height - box.height) / 2),
+                              withAttributes: attrs)
+                }
+                info[MPMediaItemPropertyArtwork] =
+                    MPMediaItemArtwork(boundsSize: size) { _ in image }
             }
             let center = MPNowPlayingInfoCenter.default()
             center.nowPlayingInfo = info
@@ -229,7 +246,7 @@ private struct DawnAirPlayView: UIViewRepresentable {
                 presentingRoutes = false
                 // 恢复前台不显示灵动岛的抑制;若已退后台则保留,
                 // 交给 NowPlayingManager 的后台发布逻辑接管。
-                if UIApplication.shared.applicationState != .background {
+                if UIApplication.shared.applicationState == .active {
                     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
                 }
             }
