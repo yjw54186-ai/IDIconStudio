@@ -1,5 +1,4 @@
-# IDIconStudio 云编译:主 App(ObjC unity + DawnUI 网页界面)+ Coda 播放器
-# (Wow-CaiCai/Coda,AGPL-3.0-or-later,固定 commit 克隆)。
+# IDIconStudio 云编译:主 App(ObjC unity + 网页界面)+ 自有音乐宿主。
 # 产物未签名 IPA,本地企业/p12 重签,证书不进 CI。
 name: cloud-ipa
 
@@ -36,35 +35,6 @@ jobs:
       - name: Decode binary assets (base64 in repo)
         run: bash cloud/decode-assets.sh
 
-      - name: Clone Coda (pinned, AGPL-3.0-or-later)
-        run: |
-          set -euo pipefail
-          git clone --filter=blob:none https://github.com/Wow-CaiCai/Coda.git CodaPkg
-          git -C CodaPkg checkout 1e8deb626ff2b2d270bd967a2a9e1c8f674b8c4c
-          cat > CodaPkg/Package.swift <<'EOF'
-          // swift-tools-version: 6.1
-          import PackageDescription
-          let package = Package(
-              name: "Coda",
-              defaultLocalization: "zh-Hans",
-              platforms: [.iOS("16.0")],
-              products: [.library(name: "CodaCore", targets: ["CodaCore"])],
-              targets: [
-                  .target(
-                      name: "CodaCore",
-                      path: "Sources/Coda",
-                      exclude: ["Resources"],
-                      resources: [
-                          .copy("Features/Home/QishuiModeIcons"),
-                          .copy("Core/Player/AutoMix/BeatNet"),
-                      ],
-                      swiftSettings: [.swiftLanguageMode(.v5)]
-                  )
-              ]
-          )
-          EOF
-          ls CodaPkg/Sources/Coda | head
-
       # 工具缓存:runner 每次全新,brew install xcodegen 实测约 4 分钟。
       # 改为钉版下载官方 zip 并用 actions/cache 缓存,命中后零下载。
       - name: Cache XcodeGen
@@ -99,21 +69,6 @@ jobs:
           key: ${{ runner.os }}-spm-${{ hashFiles('cloud/project.yml') }}
           restore-keys: |
             ${{ runner.os }}-spm-
-
-      # 原 build-xcframework.sh 前半段:Coda 播放器内页注入 + 前台灵动岛抑制补丁。
-      # 网络中心移除后不再编 xcframework,但这步不能省,否则 IDCodaBridge
-      # 因 IDDawnPlayerView 未定义编译失败。
-      - name: Inject DawnPlayer into CodaCore
-        run: |
-          set -euo pipefail
-          test -f cloud/IDDawnPlayer.swift || { echo "ERROR: cloud/IDDawnPlayer.swift 缺失"; exit 1; }
-          test -d CodaPkg/Sources/Coda/Features || { echo "ERROR: CodaPkg/Sources/Coda/Features 缺失"; exit 1; }
-          cp cloud/IDDawnPlayer.swift CodaPkg/Sources/Coda/Features/IDDawnPlayer.swift
-          echo "== IDDawnPlayer.swift 已注入 CodaCore"
-          nowplaying="CodaPkg/Sources/Coda/Core/Player/NowPlayingManager.swift"
-          test -f "$nowplaying" || { echo "ERROR: NowPlayingManager.swift 缺失"; exit 1; }
-          test -f cloud/patch-coda-nowplaying.py || { echo "ERROR: patch-coda-nowplaying.py 缺失"; exit 1; }
-          python3 cloud/patch-coda-nowplaying.py "$nowplaying"
 
       - name: Generate Xcode project
         run: xcodegen generate --spec cloud/project.yml --project cloud
@@ -154,8 +109,6 @@ jobs:
           # LiveActivity 扩展须真进包(project.yml: IDPlayerLiveActivity embed:true,
           # PRODUCT_NAME=IDPlayerLiveActivity -> PlugIns/IDPlayerLiveActivity.appex)
           test -d "$app/PlugIns/IDPlayerLiveActivity.appex" || { echo "ERROR: LiveActivity appex 未进包"; exit 1; }
-          # Coda AGPL LICENSE 随包(project.yml: ../CodaPkg/LICENSE resources -> 包根 LICENSE)
-          test -s "$app/LICENSE" || { echo "ERROR: Coda LICENSE 未随包"; exit 1; }
           # 防回归:主 App 不得含 PacketTunnel 扩展(网络中心已移除,自签可装)
           if find "$app/PlugIns" -maxdepth 1 -iname '*PacketTunnel*' 2>/dev/null | grep -q .; then
             echo "ERROR: 主 App 包内出现 PacketTunnel appex"; exit 1
@@ -199,7 +152,7 @@ jobs:
             else
               gh release create "$tag" build/idstudio-unsigned.ipa \
                 --title "IDIconStudio 1.0 build${ver}" \
-                --notes "IDIconStudio 1.0 build${ver},未签名 IPA,下载后用自己的证书签名安装;已无隧道扩展,自签可直接装。音乐播放器基于 Coda(AGPL-3.0-or-later),对应源码见公开仓库 Wow-CaiCai/Coda 固定 commit 1e8deb626ff2b2d270bd967a2a9e1c8f674b8c4c,注入文件 cloud/IDDawnPlayer.swift 在本仓库内。" || true
+                --notes "IDIconStudio 1.0 build${ver},未签名 IPA,下载后用自己的证书签名安装;已无隧道扩展,自签可直接装。音乐播放器为自有插件宿主,插件源内置。" || true
             fi
             if has_ipa; then ok=1; break; fi
             echo "release 附件校验未通过 (attempt $i),20s 后重试"; sleep 20
