@@ -40,7 +40,7 @@
     sideNoiseWords: ['复制', '重新生成', '分享', '点赞', '点踩', '停止生成', '编辑', '朗读', 'Copy', 'Share', 'Edit', 'Good response', 'Bad response'],
     visibleOnly: true,
     actionWords: ['分享', '朗读', '复制', '重新生成', '好评', '差评', '编辑', 'Copy', 'Share'],
-    toggles: { thinking: [], webSearch: [] }
+    toggles: { thinking: [], webSearch: [], work: ['Deep Research', '深度研究'] }, toggleMenuWords: ['工具', 'Tools'],
   };
   var lastMsgHash = '', lastConvHash = '', lastDiag = '', wasGenerating = false, lastLoginPost = 0, lastBlockedPost = 0, lastLoggedInPost = 0, observer = null, timer = null, scheduleSince = 0;
   /* Generic (CFG-driven, all providers): sidebar mirror (sideItems),
@@ -331,6 +331,9 @@
         if (btnOpt.length >= 3 && btnOpt.length <= 300 &&
             /^(?:选项\s*)?[A-Ha-h]\s*[.、)）:：]\s*\S/.test(btnOpt))
           out.push('\n' + btnOpt + '\n');
+        else if (btnOpt.length >= 2 && btnOpt.length <= 40 &&
+            !/^(复制|分享|好评|差评|重新生成|朗读|更多|展开|收起|Copy|Share|Like|Dislike|Regenerate|More|Show)/i.test(btnOpt))
+          out.push('\n- ' + btnOpt + '\n'); /* 原生追问chip无字母前缀,作项目符选项行 */
         return;
       }
       if (tag === 'mat-icon' ||
@@ -3125,7 +3128,7 @@
       '（' + (conv.sel || '未命中') + '）· 左侧功能 ' + side.length +
       ' · 云电脑 ' + (cloudMode() ? '开' : '关') + ' · ' + r.diag);
     /* sync native toggle buttons with actual web state on load */
-    ['thinking', 'webSearch'].forEach(function (name) {
+    ['thinking', 'webSearch', 'work'].forEach(function (name) {
       var words = (CFG.toggles || {})[name] || [];
       if (!words.length) return;
       var el = findToggle(words);
@@ -4877,7 +4880,7 @@
           }, 350);
         }
         else if (name === 'setToggle') {
-          var words = CFG.toggles[args.name] || [];
+          var words = (!args.on && CFG.toggleOffWords && CFG.toggleOffWords[args.name]) || CFG.toggles[args.name] || [];
           /* 本家开关未适配(words空):直接found:false,
              不许落到下面拿附件钮当菜单点开上传入口 */
           if (!words.length) {

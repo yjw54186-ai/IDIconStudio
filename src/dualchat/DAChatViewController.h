@@ -31,7 +31,7 @@
     BOOL _loginAutoShown;
     BOOL _cloudAutoShown;
     BOOL _cloudOn;
-    BOOL _thinkingOn; BOOL _webOn;
+    BOOL _thinkingOn; BOOL _webOn; BOOL _workOn;
     id _synthesizer;
     CGRect _webFrame; BOOL _webShown; NSUInteger _webAnimGen; /* 网页版2.6原样:页内对角展开窗 */
     UIView *_webGlass; /* build223 浏览器展开页液态玻璃底板(网页窗下垫,四周露6pt玻璃边) */
@@ -111,7 +111,7 @@
 - (void)hostSendText:(NSString *)text files:(NSArray *)files turnId:(NSString *)turnId;
 - (void)hostStop;
 - (void)hostOpenAttachment;      /* 网页文件输入(附件进网页) */
-- (BOOL)hostThinkingOn; - (BOOL)hostWebOn;
+- (BOOL)hostThinkingOn; - (BOOL)hostWebOn; - (BOOL)hostWorkOn;
 - (void)hostSetToggle:(NSString *)name on:(BOOL)on;
 /* 网页层(登录/云电脑/blob) */
 - (void)hostShowWebLayer;

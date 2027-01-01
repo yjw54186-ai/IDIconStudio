@@ -66,7 +66,7 @@
        进阶 (on) / 快速 (off) per web wording */
     sideSelectors: ['[class*="sidebar"]', 'aside', 'nav', '[class*="history"]', '[class*="side-bar"]'],
     sideNoiseWords: ['复制', '重新生成', '分享', '赞', '踩', '点赞', '点踩', '停止生成', '编辑', '朗读', '来源', '参考资料', '快速', '进阶'],
-    toggles: { thinking: ['进阶', '深度思考'], webSearch: [] } /* build229 网页无联网pill,去掉防误点上传 */, thinkingOffWords: ['快速']
+    toggles: { thinking: ['进阶', '深度思考'], webSearch: [], work: ['深度研究', 'Deep Research', '智能体模式', 'Agent 模式'] } /* build229 网页无联网pill,去掉防误点上传 */, thinkingOffWords: ['快速']
   };
   var lastMsgHash = '', lastConvHash = '', lastDiag = '', wasGenerating = false, lastLoginPost = 0, lastBlockedPost = 0, lastLoggedInPost = 0, observer = null, timer = null, scheduleSince = 0;
   /* Generic (CFG-driven, all providers): sidebar mirror (sideItems),
@@ -456,6 +456,9 @@
             else if (/lower-alpha/i.test(olStyle431)) olType431 = 'a';
             else if (/upper-roman/i.test(olStyle431)) olType431 = 'I';
             else if (/lower-roman/i.test(olStyle431)) olType431 = 'i';
+            if (!olType431) { try { var cs447 = getComputedStyle(node).listStyleType || '';
+              if (/upper-alpha/i.test(cs447)) olType431 = 'A';
+              else if (/lower-alpha/i.test(cs447)) olType431 = 'a'; } catch (e447) {} }
           }
         }
         var idx = 0;
@@ -2060,6 +2063,20 @@
     } catch (e) {}
     /* reference/citation containers are a separate slot (sourcesOf),
        never body text (Doubao refs) */
+    /* Kimi 猜你想问建议条嵌在助手轮内会成选项尾巴污染宿主识别:
+       摘最内层建议容器(含A-H选项行的不摘,防误删真选项) */
+    try {
+      var sugs447 = clone.querySelectorAll('div, section, ul');
+      for (var si447 = sugs447.length - 1; si447 >= 0; si447--) {
+        var se447 = sugs447[si447], stx447 = txt(se447);
+        if (/(?:^|\n)\s*[A-H][.、)）:：]\s*\S/.test(stx447)) continue;
+        if (/suggest|recommend|follow[-_]?up|guess[-_]?question|related[-_]?question/i
+              .test(String(se447.className || '')) ||
+            (stx447.length <= 600 &&
+             stx447.replace(/^\s+/, '').indexOf('猜你想问') === 0))
+          drop(se447);
+      }
+    } catch (e447) {}
     qAllUnion(CFG.refsSelectors || [], clone).forEach(drop);
     /* source-list / search-result containers duplicate the sources area;
        citation chips inside the body stay (class ...-cite, not -list) */
@@ -3259,7 +3276,7 @@
       '（' + (conv.sel || '未命中') + '）· 左侧功能 ' + side.length +
       ' · 云电脑 ' + (cloudMode() ? '开' : '关') + ' · ' + r.diag);
     /* sync native toggle buttons with actual web state on load */
-    ['thinking', 'webSearch'].forEach(function (name) {
+    ['thinking', 'webSearch', 'work'].forEach(function (name) {
       var words = (CFG.toggles || {})[name] || [];
       if (!words.length) return;
       var el = findToggle(words);
@@ -5074,7 +5091,7 @@
           }, 350);
         }
         else if (name === 'setToggle') {
-          var words = CFG.toggles[args.name] || [];
+          var words = (!args.on && CFG.toggleOffWords && CFG.toggleOffWords[args.name]) || CFG.toggles[args.name] || [];
           /* 关思考逻辑反修复:点的是「快速」(off钮),它被选中才=思考关,
              期望态是!args.on;旧版拿toggleOn(快速)比args.on(false):
              进阶选中时快速未选中=false==false不点,永远关不掉;

@@ -52,8 +52,9 @@ replace_once(
 # 2) 抑制/发布逻辑 + 前后台观察者,插在 attach 之前
 replace_once(
     "    func attach(to player: PlayerService) {\n",
-    """    // IDIconStudio:进软件(前台/非后台)不显示灵动岛播放——不发布
-    // Now Playing;退后台/锁屏才发布,灵动岛与锁屏控制照常。在其他
+    """    // IDIconStudio:进软件(前台 active)不显示灵动岛播放——不发布
+    // Now Playing;inactive(控制中心/锁屏转场)/后台发布,音乐播放器
+    // 始终占控制中心/锁屏,不被抖音 WebView 抢占。在其他
     // 软件点灵动岛是系统普通激活(不带 URL),只回原页面;本逻辑只
     // 负责回前台撤岛、退后台发布,不拦截、不误路由到播放器。
     private var foregroundObserversInstalled = false
@@ -61,7 +62,7 @@ replace_once(
 
     private var suppressForForeground: Bool {
         #if os(iOS)
-        return UIApplication.shared.applicationState != .background
+        return UIApplication.shared.applicationState == .active
         #else
         return false
         #endif
@@ -114,6 +115,7 @@ replace_once(
         // App 内停留),didBecomeActive 兜底不经后台的回活。
         for name in [UIApplication.willEnterForegroundNotification,
                      UIApplication.didBecomeActiveNotification,
+                     UIApplication.willResignActiveNotification,
                      UIApplication.didEnterBackgroundNotification] {
             NotificationCenter.default.addObserver(
                 forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -134,6 +136,24 @@ replace_once(
         MPNowPlayingInfoCenter.default().playbackState = .playing
         refreshLikeState()""",
     """        publish()
+        refreshLikeState()""",
+)
+
+# 2b) artworkStable446:切歌同步占位/同曲缓存,不再先发无封面信息
+replace_once(
+    """            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+        ]
+        publish()
+        refreshLikeState()""",
+    """            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+        ]
+        currentArtworkKey446 = "\\(track.id)|\\(track.album.picUrl ?? "")"
+        if let art = lastArtwork433, lastArtworkKey446 == currentArtworkKey446 {
+            info[MPMediaItemPropertyArtwork] = art
+        } else {
+            info[MPMediaItemPropertyArtwork] = placeholderArtwork446
+        }
+        publish()
         refreshLikeState()""",
 )
 
@@ -194,11 +214,12 @@ replace_once(
                       self.player?.currentTrack?.id == trackID else { return }
                 let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 self.lastArtwork433 = artwork
+                self.lastArtworkKey446 = self.currentArtworkKey446
                 self.info[MPMediaItemPropertyArtwork] = artwork
                 self.publish()
             }
             var urls: [URL] = []
-            for size in [1024, 512, 300] {
+            for size in [512, 300, 1024] {
                 if let u = pic.resizedImageURL(size), !urls.contains(u) { urls.append(u) }
             }
             if let u = URL(string: pic), !urls.contains(u) { urls.append(u) }
@@ -213,17 +234,61 @@ replace_once(
 )
 replace_once(
     "    private var foregroundObserversInstalled = false\n",
-    "    private var foregroundObserversInstalled = false\n"
-    "    private var lastArtwork433: MPMediaItemArtwork?\n",
+    """    private var foregroundObserversInstalled = false
+    // artworkStable446:占位图同步发布,真封面按曲目键回填
+    private var lastArtwork433: MPMediaItemArtwork?
+    private var lastArtworkKey446: String?
+    private var currentArtworkKey446: String?
+    private lazy var placeholderArtwork446: MPMediaItemArtwork = {
+        let size = CGSize(width: 512, height: 512)
+        #if os(iOS)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor(red: 0.16, green: 0.18, blue: 0.24, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let note = "♪" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 230, weight: .medium),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.92)]
+            let box = note.size(withAttributes: attrs)
+            note.draw(at: CGPoint(x: (size.width - box.width) / 2,
+                                  y: (size.height - box.height) / 2),
+                      withAttributes: attrs)
+        }
+        #else
+        let image = PlatformImage(size: size)
+        #endif
+        return MPMediaItemArtwork(boundsSize: size) { _ in image }
+    }()
+""",
 )
 replace_once(
     """        foregroundSuppressed = false
         center.nowPlayingInfo = info""",
     """        foregroundSuppressed = false
-        if info[MPMediaItemPropertyArtwork] == nil, let art = lastArtwork433 {
-            info[MPMediaItemPropertyArtwork] = art
+        if info[MPMediaItemPropertyArtwork] == nil {
+            if let art = lastArtwork433,
+               lastArtworkKey446 == currentArtworkKey446 {
+                info[MPMediaItemPropertyArtwork] = art
+            } else {
+                info[MPMediaItemPropertyArtwork] = placeholderArtwork446
+            }
         }
         center.nowPlayingInfo = info""",
+)
+
+# 7) clear 同步清封面缓存键,防下一首串图
+replace_once(
+    """    func clear() {
+        artworkTask?.cancel()
+        artworkTask = nil
+        info = [:]""",
+    """    func clear() {
+        artworkTask?.cancel()
+        artworkTask = nil
+        lastArtwork433 = nil
+        lastArtworkKey446 = nil
+        currentArtworkKey446 = nil
+        info = [:]""",
 )
 
 path.write_text(src, encoding="utf-8")
