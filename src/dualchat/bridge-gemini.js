@@ -2171,11 +2171,23 @@
   function messageSnapshot() {
     var users = [], assistants = [];
     var uf = pruneNested(qAllUnion(CFG.userSelectors || [])); /* Gemini 嵌套选择器同轮多份,基线/末条须按轮 */
+    /* build435 发送验真同口径:user-query/model-response语义标签
+       本体不因浮层误判被快照排除,否则pending确认不到已发轮次 */
+    function semantic435(el, tag) {
+      var n = el;
+      for (var d = 0; n && d < 6; d++) {
+        if (String(n.tagName || '').toLowerCase() === tag) return true;
+        n = n.parentElement;
+      }
+      return false;
+    }
     uf.forEach(function (el) {
-      if (!inMenuOverlay(el)) users.push(txt(el)); });
+      if (semantic435(el, 'user-query') || !inMenuOverlay(el))
+        users.push(txt(el)); });
     var af = pruneNested(qAllUnion(CFG.aiSelectors || []));
     af.forEach(function (el) {
-      if (!inMenuOverlay(el)) assistants.push(txt(el)); });
+      if (semantic435(el, 'model-response') || !inMenuOverlay(el))
+        assistants.push(txt(el)); });
     if (!users.length || !assistants.length) {
       var needUsers = !users.length, needAssistants = !assistants.length;
       textBlockEntries().forEach(function (x) {
@@ -2269,6 +2281,7 @@
       }
     }
     diagParts.push('结构用户' + sUser + '·结构助手' + sAi);
+    var preFilter435 = entries.slice(); /* build435 Gemini过滤前留底救援 */
     /* hidden desktop copies (Doubao keeps one) would double every turn */
     if (CFG.visibleOnly)
       entries = entries.filter(function (e) { return visible(e.el); });
@@ -2284,6 +2297,44 @@
       if (CFG.name && c === CFG.name) return false; /* avatar name row */
       return true;
     });
+    /* build435 Gemini真机:登录后新会话/app/c3cbd9...组2(U1/A1)
+       块2,消息却0,网页已回复——visibleOnly/浮层判定把
+       user-query/model-response真轮次全灭,pending永不确认、
+       idle20s误报卡住。过滤后缺角色时,按Gemini语义标签救援:
+       条目本体或祖先是user-query(用户)/model-response(助手)
+       且带真正文才救(排除纯操作词/站名/免责声明单行),
+       组有U/A时消息不为0。 */
+    (function () {
+      var have435 = roles(entries);
+      if (have435.u > 0 && have435.a > 0) return;
+      var rescued435 = 0;
+      preFilter435.forEach(function (e) {
+        var c435 = (e.msg.content || '').trim();
+        if (!c435 || c435 === CFG.name || c435 === 'Gemini' ||
+            isActionOnly(c435) || isMenuChromeCombo(c435, true)) return;
+        if (/^Gemini (是一款|is an) AI/.test(c435) &&
+            c435.length <= 60) return; /* 免责声明不是回复 */
+        var tag435 = e.msg.role === 'user' ? 'user-query' : 'model-response';
+        var n435 = e.el, semantic435 = false;
+        for (var d435 = 0; n435 && d435 < 6; d435++) {
+          if (String(n435.tagName || '').toLowerCase() === tag435) {
+            semantic435 = true; break;
+          }
+          n435 = n435.parentElement;
+        }
+        if (!semantic435) return;
+        if (e.msg.role === 'user' && have435.u > 0) return;
+        if (e.msg.role !== 'user' && have435.a > 0) return;
+        if (entries.indexOf(e) >= 0) return;
+        /* 救援条剥掉尾部免责声明行,正文只留真回复 */
+        if (e.msg.role !== 'user')
+          e.msg.content = c435.replace(
+            /\n+Gemini (是一款|is an) AI[^\n]*$/, '').trim();
+        entries.push(e); rescued435++;
+        if (e.msg.role === 'user') have435.u++; else have435.a++;
+      });
+      if (rescued435) diagParts.push('build435过滤救援' + rescued435);
+    })();
     /* build179 整表替换前按视觉序定版:组内 user/ai 先后、结构补入
        位置全按屏幕上下,baseline 坐标与此一致 */
     entries = entries.slice().sort(function (x, y) { return visualCmp(x.el, y.el); });

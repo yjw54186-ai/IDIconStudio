@@ -38,7 +38,7 @@
      theme{color,mode} 真切换主题,回 __onNativeTheme+__STATS__
      searchStore{q,region} 真查 iTunes 商店(选中区+四区兜底),
                       回 __onNativeSearch({list,message,query})
-     chatSend{ai,text} ai=0..5 或 muse/doubao/deepseek/kimi/
+     chatSend{ai,text} ai=0..6 或 muse/doubao/deepseek/kimi/
                       gemini/chatgpt;后台切该 AI(daCoreSwitchTo/
                       daCoreMountChat+daVCActivate)后 hostSendText:,
                       tick 轮询 generating/latestAssistantText,
@@ -136,53 +136,53 @@ static int  g_wuiPacksDone;      /* 至少真注入过一次 __PACKS__ */  /* �
    合并,首字不等 done);8s 无增量自动重刮,20s 发 stalled 给网页层
    出停止/重试/登录层入口,60s 无增量定稿保留已生成(生图生成中
    放宽到 180s 总 cap);error 后 park 基线供 chatRetry 幂等续等。) */
-static int    g_wuiChatOn[6];        /* 1=正在等该 AI 回复 */
-static int    g_wuiChatSawGen[6];    /* 见过 generating=YES */
-static int    g_wuiChatStopped[6];   /* chatStop 已发,下一 tick 收尾 done */
-static double g_wuiChatStart[6];     /* 发送时刻 caNow,180s 超时 */
-static double g_wuiChatGenOffAt[6];  /* generating 转 NO 时刻(同文宽限) */
-static char  *g_wuiChatBase[6];      /* 发送前最新助手文本(防旧回复冒充) */
-static char  *g_wuiChatBaseAtts[6];  /* 发送前最新助手附件JSON(防旧图串话) */
-static char  *g_wuiChatSent[6];      /* 本轮发出文本(防刮取把用户原话当回复) */
-static char  *g_wuiChatLast[6];      /* 上次已推送的 streaming 文本 */
-static char  *g_wuiChatLastAtts[6];  /* 上次已推送的 streaming 附件JSON */
-static double g_wuiChatStableAt[6]; /* 新文本首次出现时刻(done 稳定门) */
-static char  *g_wuiChatBaseThink[6]; /* 发送前最新思考(防旧思考冒充本轮) */
-static char  *g_wuiChatBaseSearch[6];
-static char  *g_wuiChatLastThink[6]; /* 上次已推送思考 */
-static char  *g_wuiChatLastSearch[6];
-static double g_wuiChatLastInc[6];   /* 最近增量时刻(看门狗) */
-static double g_wuiChatRescrapeAt[6];
-static double g_wuiChatGenOnAt[6];
-static double g_wuiChatProbeUntil[6]; /* chatRetry 证据探针截止 */
-static int    g_wuiChatStalled[6];   /* 已发 stalled,增量恢复清零 */
-static int    g_wuiChatAutoRetry431[6]; /* build431 本轮卡住自动恢复已试 */
-static int    g_wuiChatGraceRetry431[6]; /* build431 宽限首次到期已强制重刮续等 */
-static int    g_wuiChatAttExpect[6]; /* 疑似生图/视频:附件宽限才等满 */
-static int    g_wuiChatParked[6];    /* error 后保留基线待重试 */
-static long   g_wuiChatBaseTurn[6] = {-1,-1,-1,-1,-1,-1}; /* build425 发送前助手条数基线,-1未知 */
-static char  *g_wuiChatBaseSrc[6];   /* build425 发送前搜索来源JSON基线 */
-static char  *g_wuiChatLastSrc[6];   /* build425 上次已推送来源JSON */
+static int    g_wuiChatOn[7];        /* 1=正在等该 AI 回复 */
+static int    g_wuiChatSawGen[7];    /* 见过 generating=YES */
+static int    g_wuiChatStopped[7];   /* chatStop 已发,下一 tick 收尾 done */
+static double g_wuiChatStart[7];     /* 发送时刻 caNow,180s 超时 */
+static double g_wuiChatGenOffAt[7];  /* generating 转 NO 时刻(同文宽限) */
+static char  *g_wuiChatBase[7];      /* 发送前最新助手文本(防旧回复冒充) */
+static char  *g_wuiChatBaseAtts[7];  /* 发送前最新助手附件JSON(防旧图串话) */
+static char  *g_wuiChatSent[7];      /* 本轮发出文本(防刮取把用户原话当回复) */
+static char  *g_wuiChatLast[7];      /* 上次已推送的 streaming 文本 */
+static char  *g_wuiChatLastAtts[7];  /* 上次已推送的 streaming 附件JSON */
+static double g_wuiChatStableAt[7]; /* 新文本首次出现时刻(done 稳定门) */
+static char  *g_wuiChatBaseThink[7]; /* 发送前最新思考(防旧思考冒充本轮) */
+static char  *g_wuiChatBaseSearch[7];
+static char  *g_wuiChatLastThink[7]; /* 上次已推送思考 */
+static char  *g_wuiChatLastSearch[7];
+static double g_wuiChatLastInc[7];   /* 最近增量时刻(看门狗) */
+static double g_wuiChatRescrapeAt[7];
+static double g_wuiChatGenOnAt[7];
+static double g_wuiChatProbeUntil[7]; /* chatRetry 证据探针截止 */
+static int    g_wuiChatStalled[7];   /* 已发 stalled,增量恢复清零 */
+static int    g_wuiChatAutoRetry431[7]; /* build431 本轮卡住自动恢复已试 */
+static int    g_wuiChatGraceRetry431[7]; /* build431 宽限首次到期已强制重刮续等 */
+static int    g_wuiChatAttExpect[7]; /* 疑似生图/视频:附件宽限才等满 */
+static int    g_wuiChatParked[7];    /* error 后保留基线待重试 */
+static long   g_wuiChatBaseTurn[7] = {-1,-1,-1,-1,-1,-1,-1}; /* build425 发送前助手条数基线,-1未知 */
+static char  *g_wuiChatBaseSrc[7];   /* build425 发送前搜索来源JSON基线 */
+static char  *g_wuiChatLastSrc[7];   /* build425 上次已推送来源JSON */
 /* build433 DeepSeek条数抖动/看门狗误报:TurnSeen锁存本轮新条
    证据(条数1<->2交替时turnNew不翻转);LastProg记真增量时刻
    (重刮判据与看门狗idle分离,DS生成证据重置idle不饿死重刮);
    ThinkAt记思考末次变化(同文判定防思考期旧正文冒充);
    Atts/SrcsCache附件/来源JSON 300ms节流缓存(旧版每150ms
    tick在DA侧重序列化JSON,正文/思考仍每tick查不拖流式) */
-static int    g_wuiChatTurnSeen433[6];
-static double g_wuiChatLastProg433[6];
-static double g_wuiChatThinkAt433[6];
-static char  *g_wuiChatAttsCache433[6];
-static double g_wuiChatAttsAt433[6];
-static char  *g_wuiChatSrcsCache433[6];
-static double g_wuiChatSrcsAt433[6];
+static int    g_wuiChatTurnSeen433[7];
+static double g_wuiChatLastProg433[7];
+static double g_wuiChatThinkAt433[7];
+static char  *g_wuiChatAttsCache433[7];
+static double g_wuiChatAttsAt433[7];
+static char  *g_wuiChatSrcsCache433[7];
+static double g_wuiChatSrcsAt433[7];
 /* build431 网页轮次/附件保留:turnId 随每条回调回带,网页只认
    当前轮;发送清托盘前按 AI+turnId 留一份托盘副本,重试
    retryResend/useTray 时原样恢复重挂,不降级纯文字。 */
-static char  *g_wuiChatTurnId[6];
-static DbTrayItem g_wuiTrayRetain[6][DB_TRAY_MAX];
-static int    g_wuiTrayRetainN[6];
-static char  *g_wuiTrayRetainTurn[6];
+static char  *g_wuiChatTurnId[7];
+static DbTrayItem g_wuiTrayRetain[7][DB_TRAY_MAX];
+static int    g_wuiTrayRetainN[7];
+static char  *g_wuiTrayRetainTurn[7];
 static char g_wuiBundlePath[MAX_PATH];
 static char *g_wuiSeedJS;       /* 缓存的 window.__SEED__=...; 注入串 */
 static char *g_wuiCompanyJS;    /* build407 window.__COMPANY__ 公司分组注入串 */
@@ -632,23 +632,25 @@ static int wuiGetBool(id_t dict, const char *const *keys, int n, int def) {
 /* ---------- Chat 后台服务(VC 在原生 Chat 页内、网页之下保活) ---------- */
 static void wuiLoadPage(void);   /* 定义在安装段,reloadWeb/重试共用 */
 /* ai 参数:0..5 下标(数字/数字串)或 key 字符串(daKeyOf 顺序
-   muse,doubao,deepseek,kimi,gemini,chatgpt);缺省=当前 AI;
+   muse,doubao,deepseek,kimi,gemini,chatgpt,qianwen);缺省=当前 AI;
    给了但认不出 *valid=0,调用方如实报错不乱发。 */
 static int wuiAiValue(id_t body, int *valid) {
     const char *keys[3] = { "ai", "idx", "index" };
     int found = 0;
     int v = wuiGetInt(body, keys, 3, -1, &found);
     if (found) {
-        if (valid) *valid = (v >= 0 && v < 6);
-        return (v >= 0 && v < 6) ? v : aiCurIdx();
+        if (valid) *valid = (v >= 0 && v < 7);
+        return (v >= 0 && v < 7) ? v : aiCurIdx();
     }
     const char *str = wuiGetStr(body, keys, 3);
     if (!str) { if (valid) *valid = 1; return aiCurIdx(); }
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 7; i++)
         if (!strcmp(str, daKeyOf(i))) { if (valid) *valid = 1; return i; }
     if (!strcmp(str, "claude")) { if (valid) *valid = 1; return 0; }
     if (!strcmp(str, "google")) { if (valid) *valid = 1; return 4; }
     if (!strcmp(str, "gpt"))    { if (valid) *valid = 1; return 5; }
+    if (!strcmp(str, "tongyi") || !strcmp(str, "qwen"))
+        { if (valid) *valid = 1; return 6; } /* build435 千问别名 */
     if (valid) *valid = 0;
     return aiCurIdx();
 }
@@ -697,7 +699,7 @@ static void wuiEmitChatEx2(int idx, const char *state, const char *text,
         ok = wuiBufAdd(&js, &len, &cap, ",srcs:") &&
              wuiBufAdd(&js, &len, &cap, srcs);
     /* build431 回带 turnId:网页验轮次,迟到回调不落新轮气泡 */
-    if (ok && idx >= 0 && idx < 6 && g_wuiChatTurnId[idx] &&
+    if (ok && idx >= 0 && idx < 7 && g_wuiChatTurnId[idx] &&
         g_wuiChatTurnId[idx][0]) {
         char et[512];
         wuiJsonEscape(et, sizeof(et), g_wuiChatTurnId[idx]);
@@ -868,7 +870,7 @@ static void wuiChatParkPoll(int idx) {
     g_wuiChatParked[idx] = 1;
 }
 static int wuiChatAnyOn(void) {
-    for (int i = 0; i < 6; i++) if (g_wuiChatOn[i]) return 1;
+    for (int i = 0; i < 7; i++) if (g_wuiChatOn[i]) return 1;
     return 0;
 }
 /* 本轮是否疑似生图/视频:附件宽限与 60s 看门狗只对它放宽,
@@ -1053,7 +1055,7 @@ static void wuiTrayClearInternal(void) {
    副本 muse-ref/tray,清托盘不删文件);重试时托盘为空且
    turnId 对得上(或网页没带 turnId)才恢复,防串轮附件。 */
 static void wuiTrayRetain431(int idx, const char *turnId) {
-    if (idx < 0 || idx >= 6) return;
+    if (idx < 0 || idx >= 7) return;
     int n = g_dbTrayN;
     if (n < 0) n = 0;
     if (n > DB_TRAY_MAX) n = DB_TRAY_MAX;
@@ -1063,7 +1065,7 @@ static void wuiTrayRetain431(int idx, const char *turnId) {
     g_wuiTrayRetainTurn[idx] = wuiDup(turnId ? turnId : "");
 }
 static int wuiTrayRestore431(int idx, const char *turnId) {
-    if (idx < 0 || idx >= 6 || g_dbTrayN > 0) return 0;
+    if (idx < 0 || idx >= 7 || g_dbTrayN > 0) return 0;
     int n = g_wuiTrayRetainN[idx];
     if (n <= 0) return 0;
     if (turnId && turnId[0] && g_wuiTrayRetainTurn[idx] &&
@@ -1279,7 +1281,7 @@ static void wuiChatRetry(id_t body) {
 /* 历史列表注入:DAConversation 字段 convId/title/active(DAModels.h),
    对外口径 cid;字典形态也认。空/未建注入 []。 */
 static void wuiChatHistoryInject(int idx) {
-    if (idx < 0 || idx >= 6) return; /* build422 */
+    if (idx < 0 || idx >= 7) return; /* build422 */
     id_t vc = g_daVC[idx];
     id_t list = vc ? m0(vc, "conversations") : NULL;
     unsigned long n = (list && isKindOf(list, "NSArray")) ? countOf(list) : 0;
@@ -1364,7 +1366,7 @@ static void wuiChatHistory(id_t body) {
 /* 历史消息回填:切对话后刮取是异步的,0.8/2.2/4.5s 各推一次,
    网页层按内容去重,只认当前 AI 且无进行中会话时替换 */
 static void wuiChatMessagesInject(int idx) {
-    if (idx < 0 || idx >= 6) return; /* build422 */
+    if (idx < 0 || idx >= 7) return; /* build422 */
     id_t vc = g_daVC[idx];
     const char *list = "[]";
     if (vc && ceSafeSel(vc, "messagesJSON")) {
@@ -1456,7 +1458,7 @@ static void wuiChatNew(id_t body) {
    登录失效 6s 明示,验证码/网络按 DA 阻断原因分类。 */
 static void wuiChatPollTick(void) {
     double now = caNow();
-    for (int idx = 0; idx < 6; idx++) {
+    for (int idx = 0; idx < 7; idx++) {
         if (!g_wuiChatOn[idx]) continue;
         id_t vc = g_daVC[idx];
         if (!vc) {
@@ -1807,7 +1809,11 @@ static void wuiChatPollTick(void) {
            恢复与60s定稿仍兜底 */
         int preScrape433 = isDS433 && !g_wuiChatSawGen[idx] &&
             !progNew && !replyNew && elapsed < 30.0;
-        if (idle >= 20.0 && !g_wuiChatStalled[idx] && !preScrape433) {
+        /* build435 Muse生成中(gen证据在)长思考/工具调用20s无
+           正文增量是常态,不误报卡住,放宽到45s;无gen仍20s */
+        double stallAt435 = (idx == 0 && (gen || g_wuiChatSawGen[idx]))
+            ? 45.0 : 20.0;
+        if (idle >= stallAt435 && !g_wuiChatStalled[idx] && !preScrape433) {
             g_wuiChatStalled[idx] = 1;
             const char *reason = wuiChatReason(vc);
             wuiEmitChatEx(idx, "stalled",
@@ -3584,7 +3590,7 @@ static void wuiEmitAccount(void) {
     char *js = NULL; size_t len = 0, cap = 0;
     int ok = wuiBufAdd(&js, &len, &cap,
                        "window.__onNativeAccount&&window.__onNativeAccount({ais:[");
-    for (int i = 0; ok && i < 6; i++) {
+    for (int i = 0; ok && i < 7; i++) {
         id_t vc = g_daVC[i];   /* 没建过的 AI 不为查状态而建:known=false */
         int known = vc && mBool0(vc, "loggedInKnown") ? 1 : 0;
         int logged = vc && known && mBool0(vc, "loggedIn") ? 1 : 0;
@@ -3680,7 +3686,7 @@ static void wuiDawnOut(id_t box, void (^done)(void)) {
 static void wuiLoginClose(void) {
     if (!g_wuiLoginBox) return;
     int idx = g_wuiLoginAI;
-    id_t vc = (idx >= 0 && idx < 6) ? g_daVC[idx] : NULL;
+    id_t vc = (idx >= 0 && idx < 7) ? g_daVC[idx] : NULL;
     if (vc) v0(vc, "hostHideWebLayer");
     g_dbWebVisible = 0;
     g_daWebAuto = 0;
@@ -5564,7 +5570,7 @@ static void wuiEmitSub(const char *note) {
     } else if (ok) ok = wuiBufAdd(&js, &len, &cap, "],rules:[");
     if (ok) ok = wuiBufAdd(&js, &len, &cap,
         "\"Muse / Gemini / ChatGPT 走线路\","
-        "\"豆包 / DeepSeek / Kimi 直连\","
+        "\"豆包 / DeepSeek / Kimi / 千问 直连\","
         "\"节点与规则以网络中心为准\"],logs:[");
     int first = 1;
     if (ok && note && note[0]) {
@@ -6549,12 +6555,12 @@ static void wuiOnRefreshPacks(id_t self, SEL_T cmd, id_t sender) {
 static void wuiOnChatHistoryLater(id_t self, SEL_T cmd, id_t sender) {
     (void)self; (void)cmd;
     int idx = sender ? (int)mLL(sender, "intValue") : -1;
-    if (idx >= 0 && idx < 6) wuiChatHistoryInject(idx);
+    if (idx >= 0 && idx < 7) wuiChatHistoryInject(idx);
 }
 static void wuiOnChatMessagesLater(id_t self, SEL_T cmd, id_t sender) {
     (void)self; (void)cmd;
     int idx = sender ? (int)mLL(sender, "intValue") : -1;
-    if (idx >= 0 && idx < 6) wuiChatMessagesInject(idx);
+    if (idx >= 0 && idx < 7) wuiChatMessagesInject(idx);
 }
 static void wuiOnPendRefreshLater(id_t self, SEL_T cmd, id_t sender) {
     (void)self; (void)cmd; (void)sender;

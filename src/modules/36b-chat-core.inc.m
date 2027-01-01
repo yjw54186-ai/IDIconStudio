@@ -7,22 +7,22 @@
    登录态由网页桥判定）、dbEvalFwdIdle（24 内空实现）、dbHistLayoutSync
    （消息表自理贴底）、dbContainerPause（托盘暂停语义）、loginExport/
    Import（26 改走 WKWebsiteDataStore cookie）。 */
-static id_t g_daVC[6];            /* DAChatViewController 六家保活 */
+static id_t g_daVC[7];            /* DAChatViewController 六家保活 */
 static int g_daCur = -1;          /* 当前 AI 下标，-1 未载入 */
 static int g_daCurLoaded;
-static char *g_daDraft[6];        /* 每 AI 输入草稿（切换保留） */
+static char *g_daDraft[7];        /* 每 AI 输入草稿（切换保留） */
 static int g_daWebAuto;           /* 网页层自动展开（登录/云电脑） */
-static char g_daNote[6][220];     /* build240 每AI状态note隔离,切换不串台 */
-static int g_daOutcome[6];        /* build240 每AI发送结果隔离 */
+static char g_daNote[7][220];     /* build240 每AI状态note隔离,切换不串台 */
+static int g_daOutcome[7];        /* build240 每AI发送结果隔离 */
 static void dbLeftCardRefresh(void);
 static void daToggleCapsulesRefresh(void);
 static id_t daVCEnsure(int idx);
 static void daStateSyncToHost(int idx);
 
 static const char *daKeyOf(int idx) {
-    static const char *keys[6] = { "muse", "doubao", "deepseek",
-                                   "kimi", "gemini", "chatgpt" };
-    return (idx >= 0 && idx < 6) ? keys[idx] : "muse";
+    static const char *keys[7] = { "muse", "doubao", "deepseek",
+                                   "kimi", "gemini", "chatgpt", "qianwen" };
+    return (idx >= 0 && idx < 7) ? keys[idx] : "muse";
 }
 static void daLoadCur(void) {
     if (g_daCurLoaded) return;
@@ -34,10 +34,10 @@ static void daLoadCur(void) {
         char *txt = storeKvGet("chat3", "cur_ai", &len);
         if (txt) {
             int v = atoi(txt);
-            if (v >= 0 && v < 6) g_daCur = v;
+            if (v >= 0 && v < 7) g_daCur = v;
             free(txt);
         }
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 7; i++) {
             char key[40];
             snprintf(key, sizeof(key), "draft_%s", daKeyOf(i));
             long dl = 0;
@@ -54,7 +54,7 @@ static void daSaveCur(void) {
     ids_kv_set(g_store, "chat3", "cur_ai", buf, strlen(buf));
 }
 static void daSaveDraft(int idx) {
-    if (idx < 0 || idx >= 6) return;
+    if (idx < 0 || idx >= 7) return;
     storeEnsureOpen();
     if (!storeReady()) return;
     char key[40];
@@ -68,7 +68,7 @@ static const char *aiCurName(void) {
 }
 static int aiAnyBusy(void) {
     double now = caNow();
-    for (int i = 0; i < 6; i++) if (g_aiStateGen[i]) {
+    for (int i = 0; i < 7; i++) if (g_aiStateGen[i]) {
         if (g_aiStateGenAt253[i] > 0 && now - g_aiStateGenAt253[i] > 180.0) {
             g_aiStateGen[i] = 0; /* build253 卡死生成态超时自清,防后台续命误触发 */
             crumbLog("build253 生成忙超时自清 ai=%d", i);
@@ -80,7 +80,7 @@ static int aiAnyBusy(void) {
 }
 /* DAChatViewController 实例（类在 dualchat 编译单元，运行时查找） */
 static id_t daVCEnsure(int idx) {
-    if (idx < 0 || idx >= 6) idx = 0;
+    if (idx < 0 || idx >= 7) idx = 0;
     if (g_daVC[idx]) return g_daVC[idx];
     id_t regCls = K("DAProviderRegistry");
     id_t vcCls = K("DAChatViewController");
@@ -109,7 +109,7 @@ static void daVCActivate(int idx) {
     if (vc) v0(vc, "activate");
 }
 static void daVCDeactivate(int idx) {
-    if (idx >= 0 && idx < 6 && g_daVC[idx]) v0(g_daVC[idx], "deactivate");
+    if (idx >= 0 && idx < 7 && g_daVC[idx]) v0(g_daVC[idx], "deactivate");
 }
 /* 中卡挂载：消息表整页铺满（inset 让位悬浮头/快捷栏/输入框），
    宿主旧滚动区隐藏（保留作布局参照，不再显示旧气泡）。 */
@@ -117,7 +117,7 @@ void daCoreMountChat(void) {
     daLoadCur();
     if (!g_musePage) return;
     if (g_dbChatScroll) vBool(g_dbChatScroll, "setHidden:", 1);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         if (!g_daVC[i]) continue;
         id_t v = m0(g_daVC[i], "view");
         if (v && m0(v, "superview") == g_musePage && i != g_daCur)
@@ -172,7 +172,7 @@ void daCoreLayoutChatAnim305(double dur305) { /* build305 气泡过渡同拍 */
     if (!g_musePage) return;
     double W = g_dbPageW > 0 ? g_dbPageW : screenBounds().size.w;
     double H = g_dbPageH > 0 ? g_dbPageH : screenBounds().size.h;
-    id_t vc = (g_daCur >= 0 && g_daCur < 6) ? g_daVC[g_daCur] : NULL;
+    id_t vc = (g_daCur >= 0 && g_daCur < 7) ? g_daVC[g_daCur] : NULL;
     if (!vc) return;
     id_t view = m0(vc, "view");
     if (view) vR(view, "setFrame:", RECT(0, 0, W, H));
@@ -333,8 +333,8 @@ static void dbContainerPause(int on) { g_dbContPause = on; }
 /* 移植禁区:dbAvatarPauseSync/dbCaptureCookies 保留 sixai 26 原实现,36b 桩删除防重复定义 */
 void daCoreSaveState(void) {
     daSaveCur();
-    for (int i = 0; i < 6; i++) daSaveDraft(i);
-    id_t vc = (g_daCur >= 0 && g_daCur < 6) ? g_daVC[g_daCur] : NULL;
+    for (int i = 0; i < 7; i++) daSaveDraft(i);
+    id_t vc = (g_daCur >= 0 && g_daCur < 7) ? g_daVC[g_daCur] : NULL;
     if (vc) v0(vc, "hostSaveState");
 }
 void daCoreEvalCurrent(const char *js, void (^cb)(id_t, id_t)) {
@@ -371,7 +371,7 @@ void daCoreClearCurrent(void) {
 const char *daCoreLatestAssistantText(int idx) {
     static char buf[8192];
     buf[0] = 0;
-    id_t vc = (idx >= 0 && idx < 6) ? g_daVC[idx] : NULL;
+    id_t vc = (idx >= 0 && idx < 7) ? g_daVC[idx] : NULL;
     if (vc) {
         id_t t = m0(vc, "latestAssistantText");
         const char *s = t ? utf8(t) : NULL;
@@ -382,7 +382,7 @@ const char *daCoreLatestAssistantText(int idx) {
 /* 切换 AI：草稿保留、消息表换挂、左卡/开关/头像全跟随 */
 void daCoreSwitchTo(int idx) {
     daLoadCur();
-    if (idx < 0 || idx >= 6 || idx == g_daCur) return;
+    if (idx < 0 || idx >= 7 || idx == g_daCur) return;
     int was = g_daCur;
     /* 保存当前草稿 */
     if (g_dbInput) {
@@ -442,7 +442,7 @@ static void daStateSyncToHost(int idx) {
        g_dbGenStartAt只有旧Muse发送路dbGenBegin写,切AI还清零,
        状态行sec恒0。切回生成中按本家生成起点回填真实秒数。 */
     if (g_dbGen && g_dbGenStartAt <= 0) {
-        double at316 = (idx >= 0 && idx < 6) ? g_aiStateGenAt253[idx] : 0;
+        double at316 = (idx >= 0 && idx < 7) ? g_aiStateGenAt253[idx] : 0;
         g_dbGenStartAt = at316 > 0 ? dbNow() - (caNow() - at316) : dbNow();
         crumbLog("build316 思考计时起点回填 idx=%d", idx);
     }
@@ -504,7 +504,7 @@ void daHostOpenURL(const char *url) {
     if (url && url[0]) openURLString(url);
 }
 void daHostStatus(int aiIdx, const char *text, int kind) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     /* build240 后台AI状态只存本家,不写当前显示态 */
     if (text && text[0])
         snprintf(g_daNote[aiIdx], sizeof(g_daNote[aiIdx]), "%s", text);
@@ -526,7 +526,7 @@ void daHostStatus(int aiIdx, const char *text, int kind) {
    开关:我的页「消息音效」行,NSUserDefaults ceChatSound435,
    无记录默认开。 */
 extern void *dlsym(void *handle, const char *symbol);
-static double g_dbSendSoundArmAt331[6];
+static double g_dbSendSoundArmAt331[7];
 static int dbChatSoundEnabled435(void) {
     id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
     id_t v = ud ? m1(ud, "objectForKey:", ns("ceChatSound435")) : NULL;
@@ -568,12 +568,12 @@ void dbRecvSoundPlay435(int aiIdx) {
 /* 发送下桥后统一武装(原生输入/网页 chatSend 同口径):
    已在生成中连发即响,否则等生成态 0->1 确认成功 */
 void dbSendSoundArm435(int aiIdx) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     if (g_aiStateGen[aiIdx]) dbSendSoundPlay331(aiIdx);
     else g_dbSendSoundArmAt331[aiIdx] = caNow();
 }
 void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     if (generating && !g_aiStateGen[aiIdx] &&
         g_dbSendSoundArmAt331[aiIdx] > 0) {
         double armAge331 = caNow() - g_dbSendSoundArmAt331[aiIdx];
@@ -623,7 +623,7 @@ void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
     dbSendBtnRefresh();
 }
 void daHostUnread(int aiIdx) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     /* 走壳原未读口径:正看不计、落盘、dock角标;再同步左上角合计 */
     aiUnreadMark(aiIdx);
     aiUnreadTopSync();
@@ -677,21 +677,21 @@ static int g_daLeftForce; /* build192 前置声明,定义在左卡段 */
    2收纳一键删(单删串行队列) 3多选删除;state 0闲 1进行中
    2失败/部分/已取消可重试(一键删)。进度只进左卡横幅可取消,
    不再dbNote串主聊天;失败左卡重试,主聊天永不入队。 */
-static int g_daDelKind346[6], g_daDelState346[6];
-static int g_daPendDeleteAll347[6]; /* build347 pendingDeleteAll标志:一键删进行中左列表非主行全过滤秒清 */
-static double g_daPendDeleteAllAt347[6]; /* build347 一键删总超时起算 */
+static int g_daDelKind346[7], g_daDelState346[7];
+static int g_daPendDeleteAll347[7]; /* build347 pendingDeleteAll标志:一键删进行中左列表非主行全过滤秒清 */
+static double g_daPendDeleteAllAt347[7]; /* build347 一键删总超时起算 */
 static void daLeftTickSchedule(double delay); /* build347 回读晋升复查 */
-static int g_daDelDone346[6], g_daDelTotal346[6];
-static int g_daDelFail346[6], g_daDelUnknown346[6];
-static double g_daDelUiAt346[6];
-static id_t g_daBridge346[6]; /* 每provider桥注册,左卡取消删除用 */
+static int g_daDelDone346[7], g_daDelTotal346[7];
+static int g_daDelFail346[7], g_daDelUnknown346[7];
+static double g_daDelUiAt346[7];
+static id_t g_daBridge346[7]; /* 每provider桥注册,左卡取消删除用 */
 void daHostBridge346(int aiIdx, void *bridge) {
-    if (aiIdx < 0 || aiIdx >= 6 || !bridge) return;
+    if (aiIdx < 0 || aiIdx >= 7 || !bridge) return;
     if (g_daBridge346[aiIdx] == (id_t)bridge) return; /* build347 重复监听/注册去重 */
     g_daBridge346[aiIdx] = (id_t)bridge;
 }
 void daHostBridgeGone346(int aiIdx, void *bridge) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     if (g_daBridge346[aiIdx] == (id_t)bridge)
         g_daBridge346[aiIdx] = NULL; /* 只摘自己,不误摘新桥 */
 }
@@ -699,7 +699,7 @@ static void daLeftNoticeSet(int aiIdx, int kind, const char *msg);
 static void daDelPendFinishAll346(int aiIdx, int ok);
 static void daDelBatchStep346(int aiIdx, int okDelta, int failDelta);
 void daHostClearAllProgress(int aiIdx, int done, int total, int remaining, int failed, int state, const char *message) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     g_daDelKind346[aiIdx] = 1;
     if (done >= 0) g_daDelDone346[aiIdx] = done;
     if (total > 0) g_daDelTotal346[aiIdx] = total;
@@ -799,14 +799,14 @@ typedef struct {
     double initAt;          /* 本AI左卡首次刷新时刻(加载空态判定) */
     int seenConv, seenSide; /* 本会话见过数据后空态才报暂无 */
 } DaLeftState;
-static DaLeftState g_daLeftState[6];
+static DaLeftState g_daLeftState[7];
 static int g_daLeftStateInit;
 static DaLeftState *daLeftStateOf(int aiIdx) {
     if (!g_daLeftStateInit) {
         g_daLeftStateInit = 1;
-        for (int i = 0; i < 6; i++) g_daLeftState[i].stashExpanded = 1;
+        for (int i = 0; i < 7; i++) g_daLeftState[i].stashExpanded = 1;
     }
-    if (aiIdx < 0 || aiIdx >= 6) aiIdx = 0;
+    if (aiIdx < 0 || aiIdx >= 7) aiIdx = 0;
     return &g_daLeftState[aiIdx];
 }
 static DaLeftState *daLeftStateCur(void) {
@@ -821,14 +821,14 @@ static void daLeftModeSet(int aiIdx, int mode, const char *why) {
     if (mode == DA_LEFT_BROWSE) st->searchKw[0] = 0;
 }
 /* 左页提示每AI一份:切AI不串台,失败横幅带重试删除 */
-static char g_daLeftNotice[6][320];
-static int g_daLeftNoticeKind[6]; /* 0信息(主题色,6s自消) 1失败(红,点x消) */
-static double g_daLeftNoticeAt[6];
+static char g_daLeftNotice[7][320];
+static int g_daLeftNoticeKind[7]; /* 0信息(主题色,6s自消) 1失败(红,点x消) */
+static double g_daLeftNoticeAt[7];
 static int g_daLeftNoticeTop; /* 失败横幅出现时左卡滚回顶部确保看得见 */
 static int g_daLeftNoticeBtnAi = -1; /* 信息自消钮对应AI */
-static char g_daLeftFailIds[6][160];   /* 删除失败待重试(每AI一条) */
-static char g_daLeftFailTitles[6][200];
-static int g_daLeftFailHas[6];
+static char g_daLeftFailIds[7][160];   /* 删除失败待重试(每AI一条) */
+static char g_daLeftFailTitles[7][200];
+static int g_daLeftFailHas[7];
 static void daLeftNoticeSet(int aiIdx, int kind, const char *msg);
 static int daLeftPendHasTitle347(const char *cid, const char *title); /* build347 标题兜底墓碑读 */
 static int daLeftIsVirtual347(const char *cid); /* build347 local:menu-no-item:hash */
@@ -846,9 +846,9 @@ void daHostLeftNote334(int aiIdx, const char *message) {
         strstr(message, "不支持删除") ||
         strstr(message, "无删除入口")) {
         daLeftPendDropOldestNoRetry335(aiIdx);
-        if (aiIdx >= 0 && aiIdx < 6) g_daLeftFailHas[aiIdx] = 0;
+        if (aiIdx >= 0 && aiIdx < 7) g_daLeftFailHas[aiIdx] = 0;
         /* build346 批量单删中一条不支持计失败继续串行,不停整批 */
-        if (aiIdx >= 0 && aiIdx < 6 && g_daDelState346[aiIdx] == 1 &&
+        if (aiIdx >= 0 && aiIdx < 7 && g_daDelState346[aiIdx] == 1 &&
             g_daDelKind346[aiIdx] >= 2)
             daDelBatchStep346(aiIdx, 0, 1);
         else
@@ -862,7 +862,7 @@ void daHostLeftNote334(int aiIdx, const char *message) {
     daLeftPendDropOldest(aiIdx); /* 后台删失败:撤墓碑,行恢复原区 */
     /* build346 批量删除失败计入进度,终态横幅带单删重试;非批量
        原口径失败横幅+重试。只左页横幅,不动主聊天。 */
-    if (aiIdx >= 0 && aiIdx < 6 && g_daDelState346[aiIdx] == 1 &&
+    if (aiIdx >= 0 && aiIdx < 7 && g_daDelState346[aiIdx] == 1 &&
         g_daDelKind346[aiIdx] >= 2)
         daDelBatchStep346(aiIdx, 0, 1);
     else
@@ -910,7 +910,7 @@ void daHostFocusGateResign431(void *web) {
     ceFocusGateResignIfBackground431((id_t)web);
 }
 static void daCoreCancelDeferred(void) { /* build205 关抽屉取消当前VC延迟任务 */
-    id_t vc = (g_daCur >= 0 && g_daCur < 6) ? g_daVC[g_daCur] : NULL;
+    id_t vc = (g_daCur >= 0 && g_daCur < 7) ? g_daVC[g_daCur] : NULL;
     if (vc && respondsTo(vc, "hostCancelDeferred")) v0(vc, "hostCancelDeferred");
 }
 void daHostWebLayer(int aiIdx, int on, int automatic) {
@@ -920,7 +920,7 @@ void daHostWebLayer(int aiIdx, int on, int automatic) {
     else if (!on && g_dbWebVisible) dbShowWeb(0, 0); /* 弹出页收起同步宿主 */
 }
 void daHostCloud(int aiIdx, int on) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     if (aiIdx == 1) {   /* 云电脑只有豆包 */
         g_dbCloudPageState = on;
         g_dbCloudLastKnown = on;
@@ -1784,7 +1784,7 @@ static void daLeftPendLocalClear347(const char *cid, const char *title) {
 }
 /* build335 unsupported 撤墓碑:行恢复,但不留档、不给重试删除 */
 static void daLeftPendDropOldestNoRetry335(int aiIdx) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     for (int i = 0; i < g_daLeftPendN; i++) {
         if (g_daLeftPendAi[i] != aiIdx ||
             g_daLeftPendState346[i] != 0) continue;
@@ -1793,7 +1793,7 @@ static void daLeftPendDropOldestNoRetry335(int aiIdx) {
     }
 }
 static void daLeftPendDropOldest(int aiIdx) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     for (int i = 0; i < g_daLeftPendN; i++) {
         if (g_daLeftPendAi[i] != aiIdx ||
             g_daLeftPendState346[i] != 0) continue;
@@ -1861,7 +1861,7 @@ static void daLeftPendPrune(void) {
 /* build347 一键删终态:ok(remaining0/failed0)批次转state3待回读,
    回读列表确无该行才晋升state1清收纳;非ok转verify恢复。 */
 static void daDelPendFinishAll346(int aiIdx, int ok) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     g_daPendDeleteAll347[aiIdx] = 0;
     for (int i = 0; i < g_daLeftPendN; i++) {
         if (g_daLeftPendAi[i] != aiIdx || !g_daLeftPendAll346[i] ||
@@ -1919,7 +1919,7 @@ static int daStashVisibleN(void) {
    只存当前一条,新提示顶旧。绝不走 dbNote 聊天状态栏。 */
 static id_t g_daLeftNoticeBtn;
 static void daLeftNoticeSet(int aiIdx, int kind, const char *msg) {
-    if (aiIdx < 0 || aiIdx >= 6) aiIdx = 0;
+    if (aiIdx < 0 || aiIdx >= 7) aiIdx = 0;
     snprintf(g_daLeftNotice[aiIdx], 320, "%s", msg ? msg : "");
     g_daLeftNoticeKind[aiIdx] = kind;
     g_daLeftNoticeAt[aiIdx] = caNow();
@@ -1945,7 +1945,7 @@ static void daLeftNoticeSet(int aiIdx, int kind, const char *msg) {
             S("doMuse:"), btn, 6.0);
 }
 static void daLeftNoticeClearAi(int aiIdx) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     g_daLeftNotice[aiIdx][0] = 0;
     g_daLeftNoticeKind[aiIdx] = 0;
     if (aiIdx == aiCurIdx()) g_daLeftNoticeTop = 0;
@@ -3317,7 +3317,7 @@ static void daLeftDeleteConfirm(char *cid, char *title) {
    队列+clearAllProgress),收纳一键删/多选逐条走墓碑+桥串行队列;
    进度/取消/失败重试全在左卡横幅,主聊天永不入队,每AI隔离。 */
 static void daDelBatchStep346(int aiIdx, int okDelta, int failDelta) {
-    if (aiIdx < 0 || aiIdx >= 6) return;
+    if (aiIdx < 0 || aiIdx >= 7) return;
     if (g_daDelState346[aiIdx] != 1 || g_daDelKind346[aiIdx] < 2) return;
     g_daDelDone346[aiIdx] += okDelta;
     g_daDelFail346[aiIdx] += failDelta;
@@ -3363,7 +3363,7 @@ static void daDelBatchStep346(int aiIdx, int okDelta, int failDelta) {
 }
 /* build346 桥单删成功回读:清墓碑/收纳+批量进度,不等45s猜测 */
 void daHostDeleteOk346(int aiIdx, const char *cid) {
-    if (aiIdx < 0 || aiIdx >= 6 || !cid || !cid[0]) return;
+    if (aiIdx < 0 || aiIdx >= 7 || !cid || !cid[0]) return;
     daLeftPendMarkDone346(aiIdx, cid);
     if (g_daDelState346[aiIdx] == 1 && g_daDelKind346[aiIdx] >= 2) {
         daDelBatchStep346(aiIdx, 1, 0);
@@ -3868,7 +3868,7 @@ static int daLeftHandleTag(long tag) {
         dbLeftCardRefresh();
     } else if (tag == DA_LEFT_TAG0 + 7) {
         int ai7 = g_daLeftNoticeBtnAi;
-        if (ai7 >= 0 && ai7 < 6 && g_daLeftNoticeKind[ai7] == 0) {
+        if (ai7 >= 0 && ai7 < 7 && g_daLeftNoticeKind[ai7] == 0) {
             daLeftNoticeClearAi(ai7); /* 信息横幅6s自消,失败常驻 */
             if (ai7 == aiCurIdx()) {
                 g_daLeftForce = 1;
@@ -4055,7 +4055,7 @@ static void dbAvatarStaticRefresh(void) {
    旧逻辑找不到会误点上传钮,联网搜索去掉;Muse(0)/Gemini(4)本无;
    ChatGPT(5)暂未适配,两开关去掉不再显示假开关 */
 static int daToggleCount(int idx) {
-    return (idx == 1 || idx == 2) ? 2 : idx == 3 ? 1 : 0;
+    return (idx == 1 || idx == 2 || idx == 6) ? 2 : idx == 3 ? 1 : 0; /* build435 千问深度思考+联网搜索 */
 }
 double daToggleRowH(void) {
     return 0.0;   /* build176 开关进快捷栏行,不再占单独一行高 */

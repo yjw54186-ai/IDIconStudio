@@ -34,7 +34,7 @@ static int g_dbAvatarWebReady, g_dbAvatarWebLoaded;
 static int g_wuiAvatarOn, g_wuiAvatarVisible; /* build422 webui实时头像overlay托管:38上报置位,26/36b刷新不得把隐藏态写回显出 */
 static int g_dbAvatarOutcomeBackup;
 static char g_dbAvatarUrl[1200] = ""; static int g_dbAvatarReady;
-static id_t g_aiStaticAvatar; static id_t g_aiTopAvatarBox[6];
+static id_t g_aiStaticAvatar; static id_t g_aiTopAvatarBox[7];
 static id_t g_dbWeb;              /* 旧主窗句柄恒 NULL:网页层已交 36b/dualchat 六家隔离 WebView */
 static id_t g_dbAvatarRing, g_dbAvatarDot, g_dbAvatarConnBadge, g_dbAvatarConnBadgeLabel;
 static id_t g_dbAvatarTap;

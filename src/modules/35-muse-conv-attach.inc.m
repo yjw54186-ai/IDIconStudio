@@ -401,6 +401,7 @@ static const char *dbVideoReferer(void) {
     case 3: return "https://www.kimi.com/";
     case 4: return "https://gemini.google.com/";
     case 5: return "https://chatgpt.com/";
+    case 6: return "https://www.qianwen.com/";
     default: return "https://muse.ai/";
     }
 }

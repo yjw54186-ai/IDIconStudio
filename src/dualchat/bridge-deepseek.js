@@ -1419,11 +1419,21 @@
         }
       }
     }
-    var uploading = /上传中|处理中|解析中|正在上传/.test(scopeText) ||
+    var uploading = /上传中|处理中|解析中|识别中|正在上传|uploading|processing/i.test(scopeText) ||
       !!(scope.querySelector &&
-         scope.querySelector('progress, [class*="progress"], ' +
-           '[class*="spinner"], [class*="loading"]'));
-    return { seen: seen, uploading: uploading };
+         scope.querySelector('progress, [role="progressbar"], [aria-busy="true"], ' +
+           '[class*="progress"], [class*="spinner"], [class*="loading"], ' +
+           '[class*="uploading"], [class*="pending"], svg animate, svg animateTransform'));
+    /* 托盘签名:预览图src/文件名/进度文案变化=还在上传或重渲染,
+       签名稳定才算上传落位(3.5MB图预览秒出但上传没完,旧版
+       只看预览出现1.2s就发,页面重渲染把填字清掉还没发) */
+    var sig431 = imgN + '|' + scopeText.slice(0, 120);
+    if (scope.querySelectorAll) {
+      var imgs431 = scope.querySelectorAll('img');
+      for (var ii431 = 0; ii431 < imgs431.length; ii431++)
+        sig431 += '|' + String(imgs431[ii431].src || '').slice(0, 80);
+    }
+    return { seen: seen, uploading: uploading, sig: sig431 };
   }
   function injectFiles300(files) {
     /* build431 DS附件入口打分:旧版取首个file input或首个
@@ -1566,17 +1576,25 @@
        还在上传时点发送/报成功,附件实际没跟上。托盘预览
        出现+无上传中+发送钮可用,稳定2拍才发;15s没确认
        报失败,不把文字单独发掉丢附件。 */
-    var polls = 0, stable431 = 0;
+    var polls = 0, stable431 = 0, lastSig431 = '';
+    var totalBytes431 = files.reduce(function (a, f) {
+      return a + (f.size || 0); }, 0);
+    /* 大图最短等待:预览出现不等于上传完成,按体积给上传时间
+       (约1MB/s估,2s打底),期间托盘签名须稳定 */
+    var minPolls431 = Math.ceil((2000 +
+      Math.min(9000, totalBytes431 / 1000)) / 600);
     var go = function () {
       polls++;
       var tray431 = dsTray431(files, base431);
       var b = null;
       try { b = sendButton(); } catch (e) {}
-      var btnReady431 = !b || btnEnabled(b);
-      if (tray431.seen && !tray431.uploading && btnReady431) stable431++;
+      var btnReady431 = !!b && btnEnabled(b);
+      if (tray431.seen && !tray431.uploading && btnReady431 &&
+          tray431.sig === lastSig431) stable431++;
       else stable431 = 0;
-      if (stable431 < 2) {
-        if (polls < 25) { setTimeout(go, 600); return; }
+      lastSig431 = tray431.sig;
+      if (stable431 < 3 || polls < minPolls431) {
+        if (polls < 75) { setTimeout(go, 600); return; }
         daSendRelease347(sendKey347);
         sendLog('files431-upload-unconfirmed',
           'seen=' + tray431.seen + ' uploading=' + tray431.uploading);
@@ -1822,6 +1840,19 @@
       if (idx >= attempts.length) { pollVerify(11); return; }
       var v = verified();
       if (v && idx > 0) { finish(true, attempts[idx - 1].name, v); return; }
+      /* 带附件发送:上传完成/页面重渲染会把已填文字清掉
+         (截图:图挂托盘、文字不在框)。每级尝试前框里不是
+         原文就重填,绝不空框点发送把图单独发掉或堵在gen-wait */
+      if (gated347 && text) {
+        var cc431 = composer();
+        if (cc431 && norm(composerText(cc431)) !== norm(text)) {
+          var strat431 = setComposerValue(cc431, text,
+            idx % 2 ? 'native' : 'chars');
+          fillMatched = norm(composerText(cc431)) === norm(text);
+          sendLog('refill-gated431', 'idx=' + idx + ' strategy=' +
+            strat431 + ' match=' + fillMatched);
+        }
+      }
       /* build431 生成中重试会点到停止钮取消生成:每级尝试前
          查生成态,生成中只等不点(上一轮生成/刚发出未验到
          都等),等满约32s才走轮询定案。 */
@@ -1887,15 +1918,13 @@
       if (!c || composerText(c).trim()) return null;
       var b = geometricSendButton(c, true);
       if (!b || !btnEnabled(b)) return null;
-      var scope = c;
-      for (var up = 0; up < 2 && scope; up++) {
-        /* 图片/文件附件暂存待发时空框发送钮也启用,不是停止态;
-           只查img会漏文件卡,闲置挂附件被误判生成中 */
-        if (scope.querySelector &&
-            scope.querySelector('img, [class*="file-card"], [class*="attachment"], [class*="upload-preview"], [class*="file-preview"]'))
-          return null;
-        scope = scope.parentElement;
-      }
+      /* 附件托盘在输入框祖先层(截图实证:只爬2层查不到预览图,
+         空框+附件发送钮被误判停止钮,gen假1、发送尝试被
+         gen-wait堵32s)。用与托盘确认同一输入区范围查。 */
+      var scope = dsComposerScope431();
+      if (scope && scope.querySelector &&
+          scope.querySelector('img, [class*="file-card"], [class*="attachment"], [class*="upload-preview"], [class*="file-preview"], [class*="file-item"]'))
+        return null;
       return b;
     } catch (e) { return null; }
   }

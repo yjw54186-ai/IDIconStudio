@@ -1,6 +1,6 @@
 /* IDIconStudio 3.0 宿主 C API:dualchat 新核心 -> 宿主壳。
    宿主实现在 src/modules/36b-chat-core.inc.m。aiIdx 与宿主
-   kMxAssistants 同序:0 Muse 1 豆包 2 DeepSeek 3 Kimi 4 Gemini 5 ChatGPT。 */
+   kMxAssistants 同序:0 Muse 1 豆包 2 DeepSeek 3 Kimi 4 Gemini 5 ChatGPT 6 千问。 */
 #ifndef DA_HOST_H
 #define DA_HOST_H
 #ifdef __cplusplus

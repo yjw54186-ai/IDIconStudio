@@ -1112,6 +1112,7 @@ enum HubRoutingRules {
     static let domesticDirectDomains = [
         "doubao.com", "bytedance.com", "volcengine.com", "volces.com",
         "deepseek.com", "kimi.com", "moonshot.cn", "moonshot.ai",
+        "qianwen.com", "tongyi.aliyun.com", "aliyun.com",
         "baidu.com", "bdstatic.com", "qq.com", "tencent.com",
         "bilibili.com", "hdslb.com", "aliyuncs.com", "alicdn.com", "cn"
     ]

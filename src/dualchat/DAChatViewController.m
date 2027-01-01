@@ -2713,7 +2713,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     NSMutableArray *out = [NSMutableArray array];
     static NSArray *pfx = nil; if (!pfx) pfx = [[NSArray alloc] initWithObjects:@"你：",@"你:",@"用户：",@"用户:",
         @"You:",@"you:",@"Human:",@"人类：",@"助手：",@"Assistant:",
-        @"Muse：",@"Muse:",@"豆包：",@"DeepSeek：",@"Kimi：",nil]; /* build346 静态表不逐轮建 */
+        @"Muse：",@"Muse:",@"豆包：",@"DeepSeek：",@"Kimi：",@"千问：",@"通义千问：",nil]; /* build346 静态表不逐轮建 */
     /* build329 chrome状态词六家同门:121159日志模型恒24刮回22,
        锚点保留窗外尾2条=截图「空闲中」「消息\n空闲中」,旧词表
        缺状态词且整条拼合不等于单词,chrome进模型后永不清除。
@@ -5285,6 +5285,10 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
             line:[NSString stringWithFormat:
           @"build324 Muse轮询timer活着 bridge=%@", _bridge ? @"有" : @"nil"]];
     /* build331 心跳节流:同状态只记一次,evaluate心跳在接口层 */
+    /* build435 空闲降频:非生成时隔一轮刮(3s),生成中1.5s;
+       旧版恒1.5s与桥内刮取叠加抢页面主线程致evaluate超时 */
+    static int idleSkip435;
+    if (!_generating && (++idleSkip435 & 1)) return;
     [_bridge scrapeMessages]; /* build323 无条件刮,空表也记心跳计数 */
 }
 

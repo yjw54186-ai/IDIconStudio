@@ -3551,12 +3551,12 @@
 
   function schedule() {
     if (timer) return; /*347 schedule合并节流:50ms尾随不重置防饿死*/
-    if (window.__daSched347 && Date.now() - window.__daSched347 < 50) return; /*347 重注入双闭包合并*/
+    if (window.__daSched347 && Date.now() - window.__daSched347 < 200) return; /*435 50->200ms:三路刮取叠加抢主线程致evaluate超时*/
     window.__daSched347 = Date.now(); /*347*/
     timer = setTimeout(function () {
       timer = null; window.__daSched347 = null; /*347*/
       scrapeMessages(false);
-    }, 50);
+    }, 200); /*435 合并窗200ms,流式增量仍够密*/
   }
   function startObserver() {
     if (!document.body) return;
@@ -3578,7 +3578,7 @@
         /* 生成中force一刮即可:旧版先false再true背靠背双刮,
            第二刮还把相同表重复post给原生 */
         scrapeMessages(wasGen);
-      }, 2000);
+      }, 3500); /*435 原生evaluate为主路,桥内轮询降频减 contention*/
     }
   }
   /* build335 页面落点诊断(只读,不改刮取):视口尺寸/UA类/登录态/

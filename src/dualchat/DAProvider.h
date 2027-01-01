@@ -19,5 +19,5 @@
 @end
 
 @interface DAProviderRegistry : NSObject
-+ (NSArray *)allProviders; /* DeepSeek, Doubao, Muse, ChatGPT, Kimi, Gemini */
++ (NSArray *)allProviders; /* Muse, 豆包, DeepSeek, Kimi, Gemini, ChatGPT, 千问 */
 @end

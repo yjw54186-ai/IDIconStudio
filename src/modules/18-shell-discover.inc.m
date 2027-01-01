@@ -18,7 +18,7 @@ static id_t g_dockBadge;
 static id_t g_dockJump352; static int g_dockJumpTab352 = -1; /* build352 选中圆上跳 */ /* dock未读角标:数字胶囊压Claude段图标右上角 */
 static id_t g_dockTextSwitch; /* 我的页外观隐藏底部文字开关 dock.hidetext */
 static int g_dockTextHidden, g_dockTextLoaded;
-static int g_aiUnread[6]; /* 每AI未读完成回复数 ai.unread:三处角标同源 */
+static int g_aiUnread[7]; /* 每AI未读完成回复数 ai.unread:三处角标同源 */
 static int g_aiUnreadLoaded;
 static int aiCurIdx(void);          /* 当前助手下标(35e) */
 static void aiUnreadLoad(void); static int aiUnreadTotal(void); /* 本文件后段实现,页头同步先用 */
@@ -543,15 +543,15 @@ static void dockPillSync(int tab, int animate) {
    dock显全部AI未读总数,左上角显其他AI合计,切换列表显每AI数,
    三处同源 g_aiUnread[6]。当前正看的AI不计,看过清零。 */
 static int aiUnreadTotal(void) {
-    int t = 0; for (int i = 0; i < 6; i++) t += g_aiUnread[i]; return t;
+    int t = 0; for (int i = 0; i < 7; i++) t += g_aiUnread[i]; return t;
 }
 static void aiUnreadSave(void) {
     storeEnsureOpen();
     if (!storeReady()) return;
     char buf[64];
-    snprintf(buf, sizeof(buf), "%d,%d,%d,%d,%d,%d",
+    snprintf(buf, sizeof(buf), "%d,%d,%d,%d,%d,%d,%d",
              g_aiUnread[0], g_aiUnread[1], g_aiUnread[2],
-             g_aiUnread[3], g_aiUnread[4], g_aiUnread[5]);
+             g_aiUnread[3], g_aiUnread[4], g_aiUnread[5], g_aiUnread[6]);
     ids_kv_set(g_store, "ai_unread", "counts", buf,
                (unsigned long)strlen(buf));
 }
@@ -563,10 +563,11 @@ static void aiUnreadLoad(void) {
     long len = 0;
     char *txt = storeKvGet("ai_unread", "counts", &len);
     if (!txt) return;
-    int v[6] = {0, 0, 0, 0, 0, 0};
-    if (sscanf(txt, "%d,%d,%d,%d,%d,%d",
-               &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6)
-        for (int i = 0; i < 6; i++)
+    int v[7] = {0, 0, 0, 0, 0, 0, 0};
+    int nv = sscanf(txt, "%d,%d,%d,%d,%d,%d,%d",
+               &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+    if (nv == 6 || nv == 7)   /* 旧6家存档兼容,千问从0起 */
+        for (int i = 0; i < 7; i++)
             g_aiUnread[i] = v[i] < 0 ? 0 : (v[i] > 999 ? 999 : v[i]);
     free(txt);
 }

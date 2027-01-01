@@ -23,7 +23,7 @@ static DAProvider *mk(NSString *pid, NSString *name, NSString *url, NSString *br
     static NSArray *all = nil;
     if (!all) {
         all = [[NSArray alloc] initWithObjects:
-            /* 顺序与宿主 kMxAssistants 一致:Muse/豆包/DeepSeek/Kimi/Gemini/ChatGPT */
+            /* 顺序与宿主 kMxAssistants 一致:Muse/豆包/DeepSeek/Kimi/Gemini/ChatGPT/千问(build435 第7家追加末位,旧下标不动) */
             mk(@"muse", @"Muse" /* build325 providerId小写:旧大写Muse致_isMuse318恒NO+handler daBridge_Muse与桥daBridge_muse对不上,post永不到原生 */, @"https://muse.ai/", @"bridge-claude", 0,
                0.16, 0.42, 0.95, YES, @"已接入：数据来自 muse.ai 网页版，可能需代理"),
             mk(@"doubao", @"豆包", @"https://www.doubao.com/chat/", @"bridge-doubao", 0,
@@ -36,6 +36,8 @@ static DAProvider *mk(NSString *pid, NSString *name, NSString *url, NSString *br
                0.20, 0.45, 0.95, YES, @"已接入：数据来自 gemini.google.com 网页版，可能需代理；Google 登录可能被网页版拦截"),
             mk(@"chatgpt", @"ChatGPT", @"https://chatgpt.com/", @"bridge-chatgpt", 0,
                0.05, 0.55, 0.48, YES, @"已接入：数据来自 chatgpt.com 网页版，可能需代理；Google 登录被拦时改邮箱密码"),
+            mk(@"qianwen", @"千问", @"https://www.qianwen.com/", @"bridge-qianwen", 0,
+               0.42, 0.30, 0.95, NO, @"已接入：数据来自 qianwen.com 网页版，手机号/扫码登录"),
             nil];
     }
     return all;

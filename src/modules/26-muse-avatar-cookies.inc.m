@@ -1307,8 +1307,8 @@ static void dbChatStatusRefresh(void) {
                初始"正在连接"会一直挂着(截图定案),这里兜底清掉 */
             const char *note = g_dbSyncNote;
             /* build240 串台防线:别家名字开头的状态一律不显 */
-            { static const char *names[6] = {"Muse","豆包","DeepSeek","Kimi","Gemini","ChatGPT"};
-              for (int ni = 0; ni < 6; ni++)
+            { static const char *names[7] = {"Muse","豆包","DeepSeek","Kimi","Gemini","ChatGPT","千问"};
+              for (int ni = 0; ni < 7; ni++)
                   if (ni != aiCurIdx() && strstr(note, names[ni])) { note = "已同步"; break; } }
             if (strstr(note, "已登录")) note = "已同步"; /* 状态去重:不显豆包已登录重复 */
             else if (!strcmp(note, "已同步对话")) note = "已同步";
@@ -1322,9 +1322,9 @@ static void dbChatStatusRefresh(void) {
         /* build240 登录态未确认时不显残留note(截图:Muse下显豆包已登录);
            只认本家短词,其余回正在连接 */
         const char *note = g_dbSyncNote;
-        static const char *names[6] = {"Muse","豆包","DeepSeek","Kimi","Gemini","ChatGPT"};
+        static const char *names[7] = {"Muse","豆包","DeepSeek","Kimi","Gemini","ChatGPT","千问"};
         int cross = strstr(note, "已登录") != NULL;
-        for (int ni = 0; ni < 6; ni++)
+        for (int ni = 0; ni < 7; ni++)
             if (ni != aiCurIdx() && strstr(note, names[ni])) cross = 1;
         snprintf(buf, sizeof(buf), "%s", cross ? "正在连接…" : note);
     }

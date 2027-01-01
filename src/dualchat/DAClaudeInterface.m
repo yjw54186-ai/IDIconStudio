@@ -92,7 +92,7 @@ static BOOL daSafeBool(id v) {
 - (void)scrapeNow {
     DAClaudeInterface *me = self;
     if (_inFlight431 &&
-        [[NSDate date] timeIntervalSince1970] - _inFlightSince431 < 3.5) {
+        [[NSDate date] timeIntervalSince1970] - _inFlightSince431 < 6.5 /*435 页面忙时evaluate常超3s,放宽防误判恢复*/) {
         _pending431 = YES;   /* build431 在途不作废,只排尾随 */
         return;
     }
@@ -117,7 +117,7 @@ static BOOL daSafeBool(id v) {
     [self retain]; /* build325 completion捕获保活,回调所有分支release配平 */
     [_outstanding331 addObject:[NSNumber numberWithInteger:round324]]; /* build331 无回调超时claim */
     [self performSelector:@selector(scrapeTimeout324:)
-        withObject:[NSNumber numberWithInteger:round324] afterDelay:3.0];
+        withObject:[NSNumber numberWithInteger:round324] afterDelay:6.0]; /*435 3->6s*/
     [_webView evaluateJavaScript:
         @"window.__daBridge&&window.__daBridge.scrapeJSON322?window.__daBridge.scrapeJSON322():'NO_BRIDGE323'"
         completionHandler:^(id r, NSError *e) {

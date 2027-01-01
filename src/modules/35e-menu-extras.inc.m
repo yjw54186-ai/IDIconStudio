@@ -20,8 +20,8 @@ static void dbLeftCardRefresh(void);   /* 36b 左卡内容(六AI通用) */
 static void daLeftRefreshCancel(void); /* build199 36b延后刷新取消 */
 static void daCoreCancelDeferred(void); /* build205 36b取消当前VC延迟任务 */
 extern int daHostDrawerCloseWindow(void); /* build205 36b定义 */
-static int g_aiStateGen[6]; static double g_aiStateGenAt253[6]; /* build253 生成忙超时自清 */            /* 36b 维护:每AI生成中 */
-static int g_aiStateLoggedIn[6] = { -1, -1, -1, -1, -1, -1 };
+static int g_aiStateGen[7]; static double g_aiStateGenAt253[7]; /* build253 生成忙超时自清 */            /* 36b 维护:每AI生成中 */
+static int g_aiStateLoggedIn[7] = { -1, -1, -1, -1, -1, -1, -1 };
 /* build282 登录态:旧零初始化=全员未登录(豆包明明已登录面板显未登录);
    初值-1确认中,上次确认态落盘恢复,桥确认后覆盖。36b维护同数组。 */
 const char *daCoreLatestAssistantText(int idx); /* 36b/dualchat C API */
@@ -8065,8 +8065,11 @@ static const MxAssistant kMxAssistants[] = {
     { "chatgpt", "ChatGPT", "https://chatgpt.com/",
       "暂未适配，遇到问题及时反馈 · 需代理", "C",
       0.05, 0.55, 0.48, 1, 1 },
+    { "qianwen", "千问", "https://www.qianwen.com/",
+      "原生界面 · 免代理 · 首次需登录 · 历史保存在千问账号", "千",
+      0.42, 0.30, 0.95, 0, 1 },
 };
-#define MX_AI_N 6
+#define MX_AI_N 7   /* build435 千问第7家追加末位 */
 static int aiNeedsProxyIdx(int idx) {
     return idx >= 0 && idx < MX_AI_N && kMxAssistants[idx].needsProxy;
 }
@@ -10341,7 +10344,7 @@ static const char *aiStateText(int idx) {
     static int liRestored282;
     if (!liRestored282) { liRestored282 = 1;
         id_t ud282 = m0(K("NSUserDefaults"), "standardUserDefaults");
-        for (int i282 = 0; i282 < 6; i282++) {
+        for (int i282 = 0; i282 < 7; i282++) {
             if (g_aiStateLoggedIn[i282] != -1 || !ud282 ||
                 !respondsTo(ud282, "integerForKey:")) continue;
             char k282[40];
@@ -10357,9 +10360,9 @@ static const char *aiStateText(int idx) {
                  g_aiStateLoggedIn[4], g_aiStateLoggedIn[5]);
     }
     int cur = idx == aiCurIdx();
-    if (idx >= 0 && idx < 6 && g_aiStateGen[idx])
+    if (idx >= 0 && idx < 7 && g_aiStateGen[idx])
         return cur ? "● 当前 · 正在回复/发送" : "○ 后台回复中";
-    int li = (idx >= 0 && idx < 6) ? g_aiStateLoggedIn[idx] : -1;
+    int li = (idx >= 0 && idx < 7) ? g_aiStateLoggedIn[idx] : -1;
     if (li == 1) return cur ? "● 当前 · 已登录" : "○ 已登录";
     if (li == 0) return cur ? "● 当前 · 未登录" : "○ 未登录";
     return cur ? "● 当前 · 登录态确认中" : "○ 登录态确认中";
@@ -10447,7 +10450,7 @@ static void aiRender(void) {
         y += 76;
     }
     mxLabel(&g_aiPanel, 16, y + 4, cw - 32, 44,
-            "豆包/DeepSeek/Kimi 免代理；Muse/Gemini/ChatGPT 需代理"
+            "豆包/DeepSeek/Kimi/千问 免代理；Muse/Gemini/ChatGPT 需代理"
             "（同 Muse 检测）。下载统一进下载管理。",
             11.5, 0.06, ceMuted(), 2);
     mxFinish(&g_aiPanel, y + 56);

@@ -1460,7 +1460,7 @@ _loginVisible = YES;
 - (int)aiIdx335 {
     /* 顺序与宿主 kMxAssistants/DAProviderRegistry 一致 */
     NSArray *order = [NSArray arrayWithObjects:@"muse", @"doubao",
-        @"deepseek", @"kimi", @"gemini", @"chatgpt", nil];
+        @"deepseek", @"kimi", @"gemini", @"chatgpt", @"qianwen", nil];
     NSUInteger i = [order indexOfObject:_provider.providerId ?: @""];
     return i == NSNotFound ? 0 : (int)i;
 }

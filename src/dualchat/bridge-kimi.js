@@ -593,13 +593,16 @@
        一份。框内已有单份原文时非 chars 策略直接认账不重填;已是重复
        份先修复回单份;chars 清不掉框就停手不追加。 */
     var cur0 = normT(composerText(el)), want0 = normT(text);
+    /* build435 Kimi真机:你好发成5遍。编辑器状态与DOM不一致,
+       每级填字升级(paste/chars/native/refill)都在状态里追加一份,
+       DOM去重检查却次次过。框内已有单份/重复份时任何策略都不再
+       填字,只认账/修复DOM,发送靠点钮/Enter,不靠重填逼状态。 */
     if (want0 && cur0.length > want0.length && cur0.length % want0.length === 0 &&
         cur0.split(want0).join('') === '') {
       nativeSet(el, text); fireInput(el, text);
-      if (strategy !== 'chars') return 'dedup-repair';
-      cur0 = normT(composerText(el));
+      return 'dedup-repair';
     }
-    if (strategy !== 'chars' && cur0 === want0 && want0) return 'already';
+    if (cur0 === want0 && want0) return 'already';
     if (strategy === 'chars') {
       selectAllIn(el);
       var cleared = false;
@@ -1204,7 +1207,7 @@
           if (isGenerating()) return false;
           var cc = composer();
           if (!cc || norm(composerText(cc)) !== norm(text)) return false;
-          setComposerValue(cc, text, 'chars');
+          /* build435 不逐字重填(Kimi状态追加根源),只再点发送 */
           if (norm(composerText(cc)) === norm(text)) fillMatched431 = true;
           var b = sendButton(); sendLog('attempt-refill', describeBtn(b));
           /* 单次点击:pointer序列已含click,再b.click()会点到
@@ -1298,7 +1301,11 @@
           sendLog('mic-suspect', 'stage=' + stage + ' corner=' + describeBtn(corner) +
                   ' unchanged=' + (btnFingerprint(corner) === preCornerFp));
           var cc = composer();
-          var strat = cc ? setComposerValue(cc, text, fillStages[stage]) : 'none';
+          /* build435 框内已是原文不升级填字(防状态追加成多遍),
+             只等钮/走attempts点钮Enter */
+          var strat = (cc && norm(composerText(cc)) === norm(text))
+            ? 'skip-idempotent435'
+            : (cc ? setComposerValue(cc, text, fillStages[stage]) : 'none');
           if (cc && norm(composerText(cc)) === norm(text)) fillMatched431 = true;
           sendLog('fill-escalate', 'strategy=' + strat + ' composerLen=' +
                   (cc ? composerText(cc).length : -1));
@@ -2330,6 +2337,7 @@
       }
     }
     diagParts.push('结构用户' + sUser + '·结构助手' + sAi);
+    var preFilter435 = entries.slice(); /* build435 过滤前留底救援 */
     /* hidden desktop copies (Doubao keeps one) would double every turn */
     if (CFG.visibleOnly)
       entries = entries.filter(function (e) { return visible(e.el); });
@@ -2348,6 +2356,24 @@
       if (CFG.name && c === CFG.name) return false; /* avatar name row */
       return true;
     });
+    /* build435 Kimi真机:新会话跳/chat/...后组2(U1/A1)块2,
+       消息却0——visibleOnly/浮层/建议过滤把真轮次全灭,回复
+       刮不回、pending永不确认。过滤后缺角色而过滤前有带正文
+       真条时救援该角色(仍排除纯操作词/站名),组有U/A消息不为0。 */
+    (function () {
+      var have435 = roles(entries);
+      var rescued435 = 0;
+      preFilter435.forEach(function (e) {
+        var c435 = (e.msg.content || '').trim();
+        if (!c435 || c435 === CFG.name || isActionOnly(c435)) return;
+        if (e.msg.role === 'user' && have435.u > 0) return;
+        if (e.msg.role !== 'user' && have435.a > 0) return;
+        if (entries.indexOf(e) >= 0) return;
+        entries.push(e); rescued435++;
+        if (e.msg.role === 'user') have435.u++; else have435.a++;
+      });
+      if (rescued435) diagParts.push('build435过滤救援' + rescued435);
+    })();
     /* build179 整表替换前按视觉序定版:组内 user/ai 先后、结构补入
        位置全按屏幕上下,baseline 坐标与此一致 */
     entries = entries.slice().sort(function (x, y) { return visualCmp(x.el, y.el); });

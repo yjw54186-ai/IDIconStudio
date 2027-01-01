@@ -2000,7 +2000,7 @@ body.no-glass .drawerConfirm .dcCard{background:var(--card);
   #sheet,.drawer,#songSearch,#quickBar,.lpMenu,#mediaView .mvPanel,
   #codeSim .simPanel,.drawerConfirm .dcCard{background:var(--card);
     -webkit-backdrop-filter:none;backdrop-filter:none}}
-/* 抖音入口:AI 切换器六家下方单独一行,与 aiRow 同高同圆角 */
+/* 抖音入口:AI 切换器七家下方单独一行,与 aiRow 同高同圆角 */
 .dySep{height:.5px;background:var(--line);margin:10px 8px}
 .dyRow .dyIc{width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;
   background:#101014;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 16px rgba(0,0,0,.22)}
@@ -2409,6 +2409,7 @@ const AIS=[
  {key:"kimi",name:"Kimi",desc:"月之暗面",img:"../aiicons/ai-kimi.png"},
  {key:"gemini",name:"Gemini",desc:"Google",img:"../aiicons/ai-gemini.png"},
  {key:"chatgpt",name:"ChatGPT",desc:"OpenAI",img:"../aiicons/ai-chatgpt.png"},
+ {key:"qianwen",name:"千问",desc:"阿里巴巴",img:"../aiicons/ai-qianwen.png"},
 ];
 function normApp(a){
   if(!a||typeof a!=="object")return null;
@@ -4342,7 +4343,7 @@ function openSignSheet(app,keep){
    检查 GitHub Release 最新版 -> 下载后用自己的证书签名安装
    (openSignSheet 原生 signInstall 流程)。
    仓库私密时未授权请求会 404,如实提示,不假装无更新。 */
-const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=435;
+const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=436;
 let _updChecking=false,_updInfo=null;
 function updParseBuild(rel){
   /* 旧 workflow 标签/标题写死 build415-日期 前缀,不是真版本号
@@ -5978,7 +5979,7 @@ let quickItems=[
  ["pen","var(--acc-d)","清空编辑","clearEdit"],["trash","color-mix(in srgb,var(--acc) 66%,#000)","清除对话","clearChat"]];
 /* 深度思考 / 联网搜索支持情况（按各家网页版实际能力如实标注） */
 const TOGGLE_SUPPORT={muse:[false,false],doubao:[true,true],deepseek:[true,true],
-  kimi:[true,false],gemini:[false,false],chatgpt:[false,false]};
+  kimi:[true,false],gemini:[false,false],chatgpt:[false,false],qianwen:[true,true]};
 const toggleState={}; /* idx -> {thinking,web}，以 __onNativeToggle 回读为准 */
 const curToggle=()=>toggleState[aiIdx()]||{thinking:false,web:false};
 function setToggle(name,on){
@@ -8217,7 +8218,7 @@ function renderDrawerR(d){
       ${rowHTML("spark","color-mix(in srgb,var(--acc) 82%,#fff)","模型","当前 AI 的网页版模型说明",'data-s="model"')}
       ${rowHTML("doc","var(--acc)","系统提示词",
         curPrompt().on?"已启用 · 发送时自动带上":"本地编辑，按 AI 分开保存",'data-s="prompt"')}
-      ${rowHTML("key","var(--acc-d)","API 额度","六家 AI 登录状态与免费网页版说明",'data-s="quota"')}
+      ${rowHTML("key","var(--acc-d)","API 额度","七家 AI 登录状态与免费网页版说明",'data-s="quota"')}
     </div>
     <button class="btn ghost" id="clearChat" style="width:100%">清空并新建对话</button>`;
   bindDrawerClose(d);
@@ -8290,7 +8291,7 @@ function openAISheet(){
     bridge({action:"chatToggleState",ai:aiIdx()},{quiet:true});
     toast("当前 AI："+curAI().name);});
 }
-/* 账号 sheet：六家 AI 登录状态 + 登录态导出/导入 + 联系作者 */
+/* 账号 sheet：七家 AI 登录状态 + 登录态导出/导入 + 联系作者 */
 function openAccountSheet(refresh=true){
   if(refresh)bridge({action:"accountInfo"},{quiet:true,force:true});
   const s=showSheet(`<h3>账号</h3>
@@ -8301,7 +8302,7 @@ function openAccountSheet(refresh=true){
         accountOf(i)&&Number(accountOf(i).unread)>0?` · ${accountOf(i).unread} 条未读`:""}</span></span>
       <span class="chev">${ic("chev",16)}</span></button>`).join("")}
     <div class="card rows" style="margin-top:12px">
-      ${rowHTML("upload","color-mix(in srgb,var(--acc) 66%,#000)","导出登录态","备份六家 AI 的登录状态",'data-acc="loginExport"')}
+      ${rowHTML("upload","color-mix(in srgb,var(--acc) 66%,#000)","导出登录态","备份七家 AI 的登录状态",'data-acc="loginExport"')}
       ${rowHTML("download","color-mix(in srgb,var(--acc) 82%,#fff)","导入登录态","从备份恢复登录状态",'data-acc="loginImport"')}
     </div>
     <div class="sec-t" style="margin-top:16px">联系作者</div>
@@ -8368,12 +8369,12 @@ function openPromptSheet(){
     savePrompts();closeOverlays();renderDrawerRIfOpen();
     toast("系统提示词已保存"+(on?"并启用":""));};
 }
-/* API 额度页：六家登录状态 + 免费网页版说明 */
+/* API 额度页：七家登录状态 + 免费网页版说明 */
 function openQuotaSheet(refresh=true){
   if(refresh)bridge({action:"accountInfo"},{quiet:true,force:true});
   const s=showSheet(`<h3>API 额度</h3>
     <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0 0 8px">
-      这里的六家 AI 都走各自的免费网页版，不消耗 API 额度，也不需要填 API Key。
+      这里的七家 AI 都走各自的免费网页版，不消耗 API 额度，也不需要填 API Key。
       免费额度与限流规则以各家网页版为准；登录后通常能获得更完整的免费额度。</p>
     ${AIS.map((a,i)=>`<button class="aiRow" data-quotalogin="${i}">
       <img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt="" style="width:40px;height:40px">
@@ -9240,7 +9241,7 @@ window.__setMusePoster=function(u){if(!u||typeof u!=="string")return;
    if(t)t.src=u;if(c)c.src=u;}};
  pre.onload=()=>{if(pre.decode)pre.decode().then(apply,apply);else apply();};
  pre.onerror=apply;pre.src=u;};
-(function(){let last="",lastEl=null,cur=null,from=null,blendStart=0;
+(function(){let last="",lastEl=null,cur=null,from=null,blendStart=0,lastSent435=0,pend435=null;
 function report(){
  if(document.hidden)return;
  const ai=curAI();let el=null;
@@ -9284,12 +9285,18 @@ function report(){
     size:from.size+(target.size-from.size)*e};
   if(t>=1)from=null;}
  cur=out;
- /* rAF逐帧报(去重0.5px),静止不发桥,动画期逐帧跟随。 */
- const key=[Math.round(out.x*2),Math.round(out.y*2),
-   Math.round(out.size*2)].join(",");
- if(key===last)return;last=key;
- bridge({action:"museAvatar",visible:1,x:out.x,y:out.y,size:out.size},
-   {quiet:true});
+ /* build435 头像上报节流:旧版rAF逐帧(17ms)发桥,呼吸/滑动
+    每帧超0.5px去重形同虚设,156次刷屏还抢主线程。现1px
+    去重+50ms节流,尾随补发最后一帧保落位准确。 */
+ const key=[Math.round(out.x),Math.round(out.y),
+   Math.round(out.size)].join(",");
+ if(key===last)return;
+ const send435=()=>{last=key;lastSent435=performance.now();pend435=null;
+  bridge({action:"museAvatar",visible:1,x:out.x,y:out.y,size:out.size},
+   {quiet:true});};
+ const wait435=50-(now-lastSent435);
+ if(wait435>0){if(!pend435)pend435=setTimeout(()=>{pend435=null;report();},wait435);return;}
+ send435();
 }function loop431(){report();requestAnimationFrame(loop431);}
 requestAnimationFrame(loop431);setTimeout(report,600);})();
 </script>
