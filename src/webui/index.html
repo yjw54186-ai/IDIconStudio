@@ -72,7 +72,7 @@ body{
   /* build406 键盘背景全删:body/html 只留主题底色,不铺渐变层;
      环境渐变只在 #app 可见区一整块,键盘区不另铺任何背景,
      动画期界面不被背景层分割。所有界面统一。 */
-  background:var(--bg);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 6%,transparent),transparent 30%,transparent 72%,color-mix(in srgb,var(--acc) 7%,transparent)),radial-gradient(560px 420px at 50% 42%,color-mix(in srgb,var(--acc) 6%,transparent),transparent 75%),var(--bg);
   color:var(--ink);overflow:hidden;overscroll-behavior:none;
   position:fixed;inset:0;width:100%;
   -webkit-user-select:none;user-select:none;font-size:15px;
@@ -446,6 +446,9 @@ html[data-mode="dark"] .bubble{background:linear-gradient(160deg,rgba(255,255,25
  .attCell{transition:transform .3s var(--dawn-squash)}.attCell:active{transform:scale(.96)}.attCell{position:relative;border-radius:14px;overflow:hidden;aspect-ratio:4/3;
   background:color-mix(in srgb,var(--acc) 10%,var(--card));border:none;box-shadow:none;padding:0;cursor:pointer}
 .attCell img,.attCell video{width:100%;height:100%;object-fit:cover;display:block}
+.attCell:has(img){aspect-ratio:auto;background:transparent}
+.attCell img{height:auto;max-height:340px;object-fit:contain}
+.attGrid:has(.attCell:only-child){grid-template-columns:minmax(0,1fr)}
 .attCell .attPlay{position:absolute;inset:0;display:grid;place-items:center;color:#fff;
   background:linear-gradient(180deg,transparent 55%,rgba(0,0,0,.38));font-size:26px}
 .attCell .attName{position:absolute;left:8px;right:8px;bottom:6px;color:#fff;font-size:11px;
@@ -11221,8 +11224,7 @@ function kbStuckCheck(){
   const vvShort=vv&&baseIH>200&&vv.height<baseIH-40;
   /* 真键盘开着(原生报高且 vv 矮)绝不误触发;原生报高但 vv 尚
      全高可能是开启动画未走完,开键盘 1.2s 内先不判 */
-  if(nativeKb>0&&vvShort){clearTimeout(kbStuckTimer);return;}
-  if(nativeKb>0&&vvFull&&Date.now()-kbOpenAt<1200)return;
+  if(nativeKb>0){clearTimeout(kbStuckTimer);return;} /* build460 vv 在 WKWebView 恒报全高(日志 vv=956 键盘开着也全高),不能作已收证据,否则误自愈关 kb-open 露白底又重开循环;原生报高即真开 */
   /* 证据:nativeKb===0 与 kbOpen 矛盾(焦点卡住也算),或 vv 回
      全高,或输入框已失焦且原生未报键盘开 */
   if(editable&&!vvFull&&nativeKb!==0){clearTimeout(kbStuckTimer);return;}
@@ -11235,7 +11237,7 @@ function kbStuckCheck(){
     const vv2=window.visualViewport;
     const vvFull2=vv2&&baseIH>200&&vv2.height>=baseIH-40;
     const vvShort2=vv2&&baseIH>200&&vv2.height<baseIH-40;
-    if(nativeKb>0&&vvShort2)return; /* 真键盘开着,不动 */
+    if(nativeKb>0)return; /* 原生报高即真开,不动 */
     if(ed2&&!vvFull2&&nativeKb!==0)return;
     if(!ed2&&nativeKb>0&&!vvFull2)return;
     wlog("键盘","kb-open 卡住自愈恢复 editable="+(ed2?1:0)+

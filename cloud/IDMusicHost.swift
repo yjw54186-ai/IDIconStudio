@@ -254,6 +254,40 @@ final class IDMusicHost {
         }
         return []
     }
+
+    /// 歌单详情:19 插件实查,详情统一在 catalog@1.getPlaylistDetail
+    /// (映匣无歌单;其余 18 个含波点/汽水/网易/QQ 都是这个方法,
+    /// 入参歌单对象,返回 {songs:[...]} 或分页 {items:[...]})。
+    /// 之前误调 library@1 的同名方法,全部 unsupported。
+    func playlistSongs(sourceID: String, playlist: IDMJSON)
+        async throws -> [IDMJSON] {
+        guard let pid = pluginID(forSource: sourceID),
+              let runtime = try? runtime(for: pid) else {
+            throw IDMError.message("平台未安装:\(sourceID)")
+        }
+        guard runtime.hasMethod(sourceID: sourceID,
+                                capability: "catalog@1",
+                                method: "getPlaylistDetail") else {
+            throw IDMError.message(
+                "\(sourceName(sourceID))插件不支持打开歌单")
+        }
+        let raw = try await call(
+            sourceID: sourceID, capability: "catalog@1",
+            method: "getPlaylistDetail", args: [playlist], timeout: 60)
+        if let songs = Self.extractSongs(raw) { return songs }
+        throw IDMError.message(
+            "\(sourceName(sourceID))歌单返回格式不对,请重试或重新登录")
+    }
+
+    static func extractSongs(_ raw: Any?) -> [IDMJSON]? {
+        if let arr = raw as? [IDMJSON] { return arr }
+        guard let dict = raw as? IDMJSON else { return nil }
+        for key in ["songs", "items", "tracks", "list", "data"] {
+            if let arr = dict[key] as? [IDMJSON] { return arr }
+            if let nested = extractSongs(dict[key]) { return nested }
+        }
+        return nil
+    }
 }
 
 extension IDMusicHost {

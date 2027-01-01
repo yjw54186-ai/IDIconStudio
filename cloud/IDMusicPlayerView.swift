@@ -446,7 +446,6 @@ struct IDMusicPlayerView: View {
     @State private var vinylAngle: Double = 0
     @State private var spinAnchorDate: Date? = nil
     @State private var spinAnchorAngle: Double = 0
-    @State private var spinGeneration = 0
     @State private var scrubFrac: Double? = nil
     @State private var showOptions = false
     @State private var showCoverPicker = false
@@ -592,34 +591,30 @@ struct IDMusicPlayerView: View {
         }
     }
 
-    // 封面旋转:合成层线性 repeatForever,36°/s 一圈 10 秒。
+    // 封面旋转:按时间匀速算角度(30°/s,一圈12秒),不重启动画。
+    // 暂停冻结当前角度,续播从冻结角度接着转;所有旋转元素同速。
     private var shouldSpin: Bool {
         player.isPlaying && page == .player && !reduceMotion
             && coverRotate && coverStyle.rotates
     }
 
+    private func currentAngle(at date: Date) -> Double {
+        guard shouldSpin, let anchor = spinAnchorDate else {
+            return vinylAngle
+        }
+        let elapsed = date.timeIntervalSince(anchor)
+        return (spinAnchorAngle + elapsed * 30)
+            .truncatingRemainder(dividingBy: 360)
+    }
+
     private func updateSpin(force: Bool = false) {
-        guard shouldSpin else {
-            spinGeneration += 1
+        if shouldSpin {
+            guard spinAnchorDate == nil else { return }
+            spinAnchorAngle = vinylAngle
+                .truncatingRemainder(dividingBy: 360)
+            spinAnchorDate = Date()
+        } else {
             stopSpin()
-            return
-        }
-        if spinAnchorDate != nil {
-            guard force else { return }
-            stopSpin()
-        }
-        spinGeneration += 1
-        let generation = spinGeneration
-        spinAnchorAngle = vinylAngle.truncatingRemainder(dividingBy: 360)
-        spinAnchorDate = Date()
-        vinylAngle = spinAnchorAngle
-        DispatchQueue.main.async {
-            guard generation == spinGeneration, shouldSpin,
-                  spinAnchorDate != nil else { return }
-            withAnimation(.linear(duration: 10)
-                .repeatForever(autoreverses: false)) {
-                vinylAngle = spinAnchorAngle + 360
-            }
         }
     }
 
@@ -630,7 +625,7 @@ struct IDMusicPlayerView: View {
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
-            vinylAngle = (spinAnchorAngle + elapsed * 36)
+            vinylAngle = (spinAnchorAngle + elapsed * 30)
                 .truncatingRemainder(dividingBy: 360)
         }
     }
@@ -844,8 +839,19 @@ struct IDMusicPlayerView: View {
                             showCoverPicker = true
                         }
                     } label: {
-                        styledCover(url: coverPic, size: m.cover,
-                                    style: coverStyle, angle: vinylAngle)
+                        TimelineView(.animation(
+                            minimumInterval: 1.0 / 60.0,
+                            paused: !shouldSpin)) { ctx in
+                            styledCover(url: coverPic, size: m.cover,
+                                        style: coverStyle,
+                                        angle: currentAngle(at: ctx.date))
+                                .id(coverPic ?? "")
+                                .transition(.opacity)
+                        }
+                        .animation(reduceMotion
+                                   ? .easeOut(duration: 0.2)
+                                   : .easeInOut(duration: 0.6),
+                                   value: coverPic)
                     }
                     .buttonStyle(DawnPressStyle())
                     .accessibilityLabel("封面样式 \(coverStyle.label),点按更换")
@@ -2055,30 +2061,22 @@ struct IDMusicPlayerView: View {
 
     private func openPlaylist(_ pl: IDMJSON) async {
         message = "打开歌单中…"
-        for method in ["getPlaylistSongs", "getPlaylistDetail", "getSongs"] {
-            if let raw = try? await IDMusicHost.shared.call(
-                sourceID: playlistSource, capability: "library@1",
-                method: method, args: [pl]),
-               let songs = extractSongs(raw), !songs.isEmpty {
-                results = songs.map { var s = $0
-                    if s["source"] == nil { s["source"] = playlistSource }
-                    return s }
-                page = .search
-                message = "歌单 \(results.count) 首,点歌播放"
+        do {
+            let songs = try await IDMusicHost.shared.playlistSongs(
+                sourceID: playlistSource, playlist: pl)
+            if songs.isEmpty {
+                message = "这个歌单是空的"
                 return
             }
+            results = songs.map { var s = $0
+                if s["source"] == nil { s["source"] = playlistSource }
+                return s }
+            page = .search
+            message = "歌单 \(results.count) 首,点歌播放"
+        } catch {
+            // 具体原因直显:不支持/未登录/插件报错,不再笼统提示。
+            message = "歌单打开失败:\(error.localizedDescription)"
         }
-        message = "歌单打开失败:插件不支持或登录失效"
-    }
-
-    private func extractSongs(_ raw: Any?) -> [IDMJSON]? {
-        if let arr = raw as? [IDMJSON] { return arr }
-        if let dict = raw as? IDMJSON {
-            for key in ["items", "songs", "tracks", "list"] {
-                if let arr = dict[key] as? [IDMJSON] { return arr }
-            }
-        }
-        return nil
     }
 
     // 封面 6 样式:颜色派生自 green,黑胶/粒子/圆形播放时转。
@@ -2181,7 +2179,7 @@ struct IDMusicPlayerView: View {
             .frame(width: size, height: size)
             // 110 颗粒子光栅化成单张纹理,旋转不逐颗合成
             .drawingGroup()
-            .rotationEffect(.degrees(angle * 0.5))
+            .rotationEffect(.degrees(angle))
             coverImage(url: url, size: size * 0.42,
                        cornerRadius: size * 0.21, shadow: false)
                 .overlay(Circle().stroke(green.opacity(0.40), lineWidth: 1.5))

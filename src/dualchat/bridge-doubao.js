@@ -2160,17 +2160,26 @@
       if (!lastSendState443 && snap.users.length > baseline &&
           norm(snap.users[snap.users.length - 1]).indexOf(norm(text)) >= 0)
         return 'user-message-appeared';
+      /* build460 助手新条计数增长=服务端真回了本轮:基线在填字
+         前取,上一轮回复已计入基线,新气泡只可能来自本轮。
+         不受定稿锁存/框清空/乐观气泡状态标记挡(真机:上一轮
+         done 后6秒发选项,用户气泡没刮到、助手1->2已回复,
+         旧锁存分支恒return''且baseLatched443捕获不变,轮询
+         到超时误报发送失败)。发送前正在生成时不认,防上一轮
+         迟到气泡冒充本轮。 */
+      if (!before.generating && snap.assistants.length > baseAssistants) {
+        if (baseLatched443) dbNewRound443();
+        return 'assistant-reply-appeared';
+      }
       if (!cleared431) return '';
-      /* build443 锁存窗内:上一轮助手迟到增长不算本轮证据;
-         框已清空后清锁存,生成证据只认新出现的停止钮 */
+      /* build443 锁存窗内:上一轮助手迟到增长(同条变长)不算
+         本轮证据;框已清空后清锁存,生成证据只认新停止钮 */
       if (baseLatched443) {
         if (lastSendState443) return '';
         if (dbDoneLatched443()) dbNewRound443();
         if (!baseStop443 && stopButton()) return 'generation-started';
         return '';
       }
-      if (!before.generating && snap.assistants.length > baseAssistants)
-        return 'assistant-reply-appeared';
       if (!before.generating && snap.assistants.length && baseAssistants &&
           norm(snap.assistants[snap.assistants.length - 1]) !== baseLastAssistant &&
           norm(snap.assistants[snap.assistants.length - 1]).length > baseLastAssistant.length)
@@ -4979,9 +4988,12 @@
   function dbAccountEvidence443() {
     try {
       var els = document.querySelectorAll(
-        '[class*="user-avatar"], [aria-label*="个人中心"], ' +
-        '[aria-label*="退出登录"], [aria-label*="账号"], ' +
-        '[aria-label*="账户"]');
+        '[class*="user-avatar"], [class*="profile-avatar"], ' +
+        '[class*="account-avatar"], [data-testid*="user-avatar"], ' +
+        '[data-testid*="profile"], [data-testid*="account"], ' +
+        '[aria-label*="个人中心"], [aria-label*="退出登录"], ' +
+        '[aria-label*="账号"], [aria-label*="账户"], ' +
+        '[aria-label*="头像"]'); /* build460 账号入口形态补齐 */
       for (var i = 0; i < els.length; i++) {
         if (!visible(els[i])) continue;
         if (els[i].closest &&
@@ -5036,13 +5048,29 @@
       loginBtn = findByText(CFG.loginWords);
     var guest431 = dbGuestLogin431();
     var acct443 = dbAccountEvidence443();
+    /* build460 登录完成粘性:真机已登录后账号入口认不到
+       (acct=0),guest由1变0却恒unknown,宿主一直显「上次
+       已知未登录,确认中」。游客形态(顶栏登录钮/手机号
+       弹窗)出现过、随后消失且可见输入框在场无密码框=
+       登录已完成(关弹窗未登录时顶栏登录钮仍在,guest
+       不会变0),粘性判已登录;游客形态再现即清粘性。
+       从未见游客形态不靠此路,仍只认账号入口强证据。 */
+    if (guest431) {
+      window.__daGuestSeen460 = 1;
+      window.__daLoginSticky460 = 0;
+    } else if (window.__daGuestSeen460 && hasComposer &&
+               !pwd && !onLoginPage) {
+      window.__daLoginSticky460 = 1;
+    }
+    if (pwd || onLoginPage) window.__daLoginSticky460 = 0;
     /* build443 游客误判收紧:豆包游客也有输入框,弱证据「有
        输入框+没找到登录钮」不得判已登录(登录钮可能藏侧栏
        未渲染)。已登录只认账号入口强证据;游客形态/密码/
        登录页=未登录;其余unknown(-1)配合宿主上次已知,
        不反复提示、不拦刮取(needLogin仍只在翻转时post) */
     var state286 = guest431 ? 0
-      : (acct443 && !pwd && !onLoginPage) ? 1
+      : ((acct443 || window.__daLoginSticky460) &&
+         !pwd && !onLoginPage) ? 1
       : ((pwd || (onLoginPage && !hasComposer) ||
           (!hasComposer && !chatEv289 && loginBtn)) ? 0 : -1);
     /* 降噪:diag/needLogin/loggedIn只在登录态翻转时post,
@@ -5053,7 +5081,9 @@
       post('diagnostic', 'build286 登录态判定 ' + CFG.name + ' state=' + state286 +
         ' composer=' + (hasComposer ? 1 : 0) + ' ev289=' + (chatEv289 ? 1 : 0) + ' pwd=' + (pwd ? 1 : 0) +
         ' loginBtn=' + (loginBtn ? 1 : 0) + ' guest431=' + (guest431 ? 1 : 0) +
-        ' acct=' + (acct443 ? 1 : 0) + ' path=' + location.pathname);
+        ' acct=' + (acct443 ? 1 : 0) +
+        ' sticky460=' + (window.__daLoginSticky460 ? 1 : 0) +
+        ' path=' + location.pathname);
     }
     if (state286 === 0) {
       daEnsureLoginPoll347(); /*347 未登录恢复轮询*/
