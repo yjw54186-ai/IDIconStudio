@@ -21,17 +21,17 @@ struct IDPlayerActivityAttributes: ActivityAttributes {
     }
 }
 // 锁屏/灵动岛真控制:LiveActivityIntent 在主 App 进程执行,
-// 发通知由 IDCodaBridge 观察者接 PlayerService(扩展不链 Coda)。
+// 发通知由 IDMusicBridge 观察者接 PlayerService(扩展不链 Coda)。
 enum IDPlayerIntentAction {
     static let notification = Notification.Name("id.player.intent")
     static func post(_ action: String) {
-        // 冷启动时观察者可能未装:先按类名直达 IDCodaBridge 对应方法,
+        // 冷启动时观察者可能未装:先按类名直达 IDMusicBridge 对应方法,
         // 再发通知同步状态(观察者重复执行同动作会双跳,故直达成功
         // 只发 sync 通知,不发动作通知)。
         let selectors = ["toggle": "toggle", "next": "next", "prev": "prev",
                          "favorite": "toggleFavorite", "airplay": "presentFromURL"]
         if let name = selectors[action],
-           let cls = NSClassFromString("IDCodaBridge") as? NSObject.Type {
+           let cls = NSClassFromString("IDMusicBridge") as? NSObject.Type {
             cls.perform(Selector(name))
             NotificationCenter.default.post(
                 name: notification, object: nil, userInfo: ["action": "sync"])

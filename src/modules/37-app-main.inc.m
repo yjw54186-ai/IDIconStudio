@@ -397,7 +397,7 @@ static void ceOpenPlayerURL(id_t url) {
           return;
       }
       lastPlayerURL431 = now431; }
-    id_t cls = C("IDCodaBridge");
+    id_t cls = C("IDMusicBridge");
     if (cls && respondsTo(cls, "presentFromURL")) {
         crumbLog("openURL player %s", u);
         v0(cls, "presentFromURL");
@@ -436,7 +436,7 @@ static void ceHandleUserActivity(id_t activity) {
     crumbLog("userActivity recv %s", type ? type : "(null)");
     if (type && !strstr(type, "LiveActivity") && !strstr(type, "live-activity") &&
         !strstr(type, "widget")) return;
-    id_t cls = C("IDCodaBridge");
+    id_t cls = C("IDMusicBridge");
     if (cls && respondsTo(cls, "handleLiveActivityTap")) v0(cls, "handleLiveActivityTap");
     else if (cls && respondsTo(cls, "presentFromURL")) v0(cls, "presentFromURL");
 }
@@ -494,7 +494,7 @@ static void sceneConnect(id_t self, SEL_T cmd, id_t scene, id_t session, id_t op
     if (options && respondsTo(options, "userActivities"))
         ceHandleUserActivities(m0(options, "userActivities"));
     /* 冷启动只装播放器生命周期观察者,不因已有 Live Activity 自动弹播放器 */
-    { id_t cls = C("IDCodaBridge");
+    { id_t cls = C("IDMusicBridge");
       if (cls && respondsTo(cls, "prepareLiveActivityJump"))
           v0(cls, "prepareLiveActivityJump"); }
 }

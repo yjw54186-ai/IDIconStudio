@@ -1,7 +1,6 @@
 // IDIconStudio 自有音乐插件宿主(不用 Coda):插件源/安装/能力调用。
 // 协议按 meizi 插件源 index.json 与插件格式 1(plugin.json +
-// module.exports.activate(coda))实现,旧 Coda 链保留并行,开关
-// id.music.useNativeHost 默认关,新链真机验证后再切换。
+// module.exports.activate(coda))实现,插件源内置自动拉取。
 import CryptoKit
 import Foundation
 import JavaScriptCore
@@ -184,7 +183,8 @@ final class IDMusicHost {
             method: method, args: args, timeout: timeout)
     }
 
-    func searchAll(_ keyword: String, limit: Int = 20) async -> [IDMJSON] {
+    func searchAll(_ keyword: String, limit: Int = 20,
+                   offset: Int = 0) async -> [IDMJSON] {
         await bootstrap()
         var rows: [IDMJSON] = []
         await withTaskGroup(of: [IDMJSON].self) { group in
@@ -193,7 +193,7 @@ final class IDMusicHost {
                     guard let raw = try? await self.call(
                         sourceID: sourceID, capability: "search@1",
                         method: "searchSongs",
-                        args: [keyword, limit, 0]),
+                        args: [keyword, limit, offset]),
                         let page = raw as? IDMJSON,
                         let items = page["items"] as? [IDMJSON]
                     else { return [] }
@@ -212,13 +212,19 @@ final class IDMusicHost {
         guard let sourceID = song["source"] as? String else {
             throw IDMError.message("歌曲缺平台")
         }
-        let raw = try await call(
-            sourceID: sourceID, capability: "playback.audio@1",
-            method: "getAudioSource", args: [song, quality], timeout: 30)
-        guard let dict = raw as? IDMJSON, dict["url"] is String else {
-            throw IDMError.message("取流失败")
+        // 音质回退:所选音质取流失败逐档降,都失败才报错。
+        var lastError: Error = IDMError.message("取流失败")
+        for q in [quality, "higher", "standard"] {
+            do {
+                let raw = try await call(
+                    sourceID: sourceID, capability: "playback.audio@1",
+                    method: "getAudioSource", args: [song, q], timeout: 30)
+                if let dict = raw as? IDMJSON, dict["url"] is String {
+                    return dict
+                }
+            } catch { lastError = error }
         }
-        return dict
+        throw lastError
     }
 
     func lyrics(song: IDMJSON) async -> IDMJSON? {
@@ -233,6 +239,26 @@ final class IDMusicHost {
         let raw = try await call(
             sourceID: sourceID, capability: "library@1",
             method: "getUserPlaylists", args: [])
-        return (raw as? [IDMJSON]) ?? []
+        if let arr = raw as? [IDMJSON] { return arr }
+        if let dict = raw as? IDMJSON {
+            for key in ["items", "playlists", "list", "data"] {
+                if let arr = dict[key] as? [IDMJSON] { return arr }
+            }
+        }
+        return []
+    }
+}
+
+extension IDMusicHost {
+    /// 插件更新:已装版本与插件源条目版本不同即有更新。
+    var pluginUpdates: [IDMIndexEntry] {
+        indexes.values.flatMap(\.plugins).filter { entry in
+            guard let m = installed[entry.id] else { return false }
+            return m.version != entry.version
+        }
+    }
+    func hasUpdate(_ entry: IDMIndexEntry) -> Bool {
+        guard let m = installed[entry.id] else { return false }
+        return m.version != entry.version
     }
 }

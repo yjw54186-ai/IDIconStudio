@@ -169,7 +169,9 @@ struct IDPlayerLiveActivity: Widget {
             DynamicIsland {
                 // 展开态(截图二):黑底,副标题歌词行,右波形封面主色
                 DynamicIslandExpandedRegion(.leading) {
-                    cover(context.state, size: 64, radius: 14)
+                    Link(destination: URL(string: "idstudio://player")!) {
+                        cover(context.state, size: 64, radius: 14)
+                    }
                 }
                 DynamicIslandExpandedRegion(.center) {
                     VStack(alignment: .leading, spacing: 3) {

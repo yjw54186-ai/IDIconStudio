@@ -10,30 +10,6 @@ core="$root/NetworkHub/NetworkHubTunnelCore"
 out="$root/NetworkHub/NetworkHubPacketTunnel/HubPacketFlow.xcframework"
 
 
-# build419:DawnUI 播放器内页注入 CodaCore 模块(用 Coda 内部播放/登录 API)。
-# 本脚本在 workflow 克隆 CodaPkg 之后运行。CodaPkg 已克隆却缺注入目标/
-# 补丁目标时必须报错:静默跳过会让 IDCodaBridge 编译报未定义符号,
-# 或前台灵动岛抑制悄悄失效,都比在这里明确失败难查。
-if [[ -d "$root/CodaPkg" ]]; then
-  if [[ ! -f "$root/cloud/IDDawnPlayer.swift" || ! -d "$root/CodaPkg/Sources/Coda/Features" ]]; then
-    echo "ERROR: IDDawnPlayer.swift 或 CodaPkg/Sources/Coda/Features 缺失,无法注入播放器内页" >&2
-    exit 1
-  fi
-  cp "$root/cloud/IDDawnPlayer.swift" "$root/CodaPkg/Sources/Coda/Features/IDDawnPlayer.swift"
-  echo "== IDDawnPlayer.swift 已注入 CodaCore"
-fi
-
-# build421 起:进软件不显示灵动岛播放——给 Coda NowPlaying 打前台抑制补丁
-# (前台不发布 Now Playing,退后台/锁屏才发布;build422 修同步发布/
-# 不写 stopped/回前台先撤岛,点灵动岛只回原页面不自动弹播放器)。
-nowplaying="$root/CodaPkg/Sources/Coda/Core/Player/NowPlayingManager.swift"
-if [[ -d "$root/CodaPkg" ]]; then
-  if [[ ! -f "$nowplaying" || ! -f "$root/cloud/patch-coda-nowplaying.py" ]]; then
-    echo "ERROR: NowPlayingManager.swift 或 patch-coda-nowplaying.py 缺失,前台抑制补丁无法应用" >&2
-    exit 1
-  fi
-  python3 "$root/cloud/patch-coda-nowplaying.py" "$nowplaying"
-fi
 
 export GOTOOLCHAIN=local
 go version

@@ -17,13 +17,10 @@ ObjC unity 逻辑层 + 七个 AI(Muse/豆包/DeepSeek/Kimi/Gemini/ChatGPT/
 | 文件 | 作用 |
 |---|---|
 | `cloud/project.yml` | XcodeGen 工程规格:主 App `ContainerExporter` + `IDPlayerLiveActivity` 扩展两个 target |
-| `cloud/IDCodaBridge.swift` | Coda 播放器宿主桥(入口呈现播放器内页) |
-| `cloud/IDDawnPlayer.swift` | 播放器内页,**不在主 target 内**,由 workflow 注入 CodaCore 模块(见下) |
 | `cloud/IDAvatarBridge.swift` | 自定义头像原生桥（另含旧证书数据启动清理） |
 | `cloud/IDLiveActivityManager.swift` | 灵动岛实时活动管理(主 App 侧) |
 | `cloud/LiveActivity/` | LiveActivity 扩展源码与 Info.plist |
 | `cloud/decode-assets.sh` | 把仓库里 base64 存的二进制资源(`*.b64`)解码还原 |
-| `cloud/patch-coda-nowplaying.py` | 给 Coda NowPlaying 打前台灵动岛抑制补丁 |
 | `cloud/build-xcframework.sh` | **已停用**(见下),保留文件待推送时决定删除 |
 | `.github/workflows/networkhub-ipa.yml` | 云编译 workflow(文件名是历史遗留,workflow 名为 `cloud-ipa`) |
 
@@ -39,9 +36,6 @@ ObjC unity 逻辑层 + 七个 AI(Muse/豆包/DeepSeek/Kimi/Gemini/ChatGPT/
     `com.bsngss.JW1.LiveActivity`,embed 进主 App):WidgetKit / SwiftUI /
     ActivityKit。
 - **Swift 包依赖**:
-  - Coda(Wow-CaiCai/Coda,AGPL-3.0-or-later 播放器):本地路径
-    `../CodaPkg`,由 CI 按固定 commit 克隆并生成裁剪版 `Package.swift`
-    (仅 iOS `CodaCore`,去 Sparkle/macOS);其 LICENSE 与图片资源随包。
 - **资源**:`src/webui`、`src/aiicons`、`src/sysicons` 以 folder
   reference 保留子目录;另有 `builtin-icons.zip`、Assets.xcassets、
   各主题色 App 图标 png、七个 AI 的 `bridge-*.js` 与 `pyrun.js`。
@@ -61,12 +55,8 @@ ObjC unity 逻辑层 + 七个 AI(Muse/豆包/DeepSeek/Kimi/Gemini/ChatGPT/
 
 1. Checkout,打印 Xcode / Swift 版本。
 2. `cloud/decode-assets.sh` 解码 base64 二进制资源。
-3. 克隆 Coda(固定 commit)到 `CodaPkg/`,写入裁剪版 `Package.swift`。
 4. 安装 XcodeGen(钉版 2.49.1 官方 zip,`actions/cache` 缓存)。
 5. 缓存 SwiftPM 依赖(按 `cloud/project.yml` 哈希失效)。
-6. **注入播放器内页**:把 `cloud/IDDawnPlayer.swift` 拷进
-   `CodaPkg/Sources/Coda/Features/`,再用
-   `cloud/patch-coda-nowplaying.py` 给 Coda 的 NowPlayingManager 打
    前台灵动岛抑制补丁(前台不发布 Now Playing,退后台/锁屏才发布)。
 7. `xcodegen generate --spec cloud/project.yml --project cloud` 生成工程。
 8. `xcodebuild -resolvePackageDependencies` 解析 Swift 包。
@@ -80,14 +70,8 @@ ObjC unity 逻辑层 + 七个 AI(Muse/豆包/DeepSeek/Kimi/Gemini/ChatGPT/
     issue;失败时开一条带构建日志尾部的 issue,并上传失败日志
     artifact(保留 7 天)。
 
-### Coda 播放器注入步为什么保留
 
-`IDDawnPlayer.swift` 用的是 Coda 内部的播放/登录 API,必须作为
-CodaCore 模块的一部分编译,所以它不在主 target 的源码列表里,而是
-在 xcodebuild 前由 workflow 拷进克隆下来的 CodaPkg 源码树。主 App 的
-`IDCodaBridge.swift` 引用注入后才存在的 `IDDawnPlayerView`,跳过注入
 步会直接编译失败。这一步原是旧 `build-xcframework.sh` 的前半段,
-网络中心移除后已内联进 workflow 的 "Inject DawnPlayer into CodaCore"
 步骤;NowPlaying 补丁同理,缺失会让前台灵动岛抑制静默失效,故注入步
 对缺文件直接报错退出,不静默跳过。
 
@@ -111,8 +95,6 @@ CodaCore 模块的一部分编译,所以它不在主 target 的源码列表里,�
 实测为准,本文不声称已验证:
 
 - xcodegen 生成工程、Swift 包解析、xcodebuild 编译链接全过程;
-- Coda 注入与 NowPlaying 补丁在当前钉版 commit 上是否仍匹配
-  (Coda 升版时需复核注入路径与补丁锚点);
 - 未签名 IPA 经自签/企业签后的真机安装、灵动岛实时活动、播放器
   与七个 AI 网页桥的实际运行表现。
 

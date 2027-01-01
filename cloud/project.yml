@@ -8,11 +8,6 @@ options:
     iOS: "26.0"
   createIntermediateGroups: true
 
-packages:
-  # Coda(Wow-CaiCai/Coda,AGPL-3.0-or-later)播放器:CI 按固定 commit 克隆到
-  # ../CodaPkg 并生成裁剪版 Package.swift(仅 iOS CodaCore,去 Sparkle/macOS)
-  Coda:
-    path: ../CodaPkg
 
 targets:
   ContainerExporter:
@@ -32,12 +27,9 @@ targets:
           - "*.js"
       - path: ../src/data/ids_store.c
       - path: ../src/core/ce_kit.c
-      # Coda 播放器宿主桥(顶部/Chat 入口 DawnUI gooey 动画呈现 IOSMainWindow)
-      # 注意:IDDawnPlayer.swift 不在本 target,由 workflow 在
-      # xcodebuild 前注入 CodaPkg/Sources/Coda/Features/ 进 CodaCore 模块;
-      # 跳过那一步 IDCodaBridge 会因 IDDawnPlayerView 未定义编译失败。
-      - path: IDCodaBridge.swift
-      # 自有音乐插件宿主(不用 Coda,开关 id.music.useNativeHost 默认关)
+      # 自有音乐播放器桥 + 界面 + 插件宿主
+      - path: IDMusicBridge.swift
+      - path: IDMusicPlayerView.swift
       - path: IDMusicHost.swift
       - path: IDMusicZip.swift
       - path: IDMusicJS.swift
@@ -48,12 +40,6 @@ targets:
       - path: IDAvatarBridge.swift
       - path: IDLiveActivityManager.swift
       - path: LiveActivity/IDPlayerActivityAttributes.swift
-      # Coda 界面图片资源(logo/歌词图标等,CI 克隆后存在)
-      - path: ../CodaPkg/ios/CodaIOS/Assets.xcassets
-        buildPhase: resources
-      # AGPL-3.0 许可证随包(Coda)
-      - path: ../CodaPkg/LICENSE
-        buildPhase: resources
       # 资源:与本地 build.sh 组装清单一致;aiicons/sysicons/webui 须保留子目录(folder reference)
       # 架构变更(用户拍板):主界面 = 全屏 WKWebView 跑 DawnUI 网页界面,
       # src/webui/ 整目录随包(保留 webui/ 子目录,原生壳按 bundle 内 webui/ 路径加载);
@@ -136,8 +122,6 @@ targets:
       - path: ../src/dualchat/pyrun.js
         buildPhase: resources
     dependencies:
-      - package: Coda
-        product: CodaCore
       - target: IDPlayerLiveActivity
         embed: true
       - sdk: WebKit.framework
@@ -161,7 +145,7 @@ targets:
         # 同名声明+包根 loose png 双保险(本地 build.sh 无 actool 也可用)
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "IDStudioIconPurple IDStudioIconTeal IDStudioIconOrange IDStudioIconRose IDStudioIconGraphite IDStudioIconBlack IDStudioIconBlue IDStudioIconLime IDStudioIconWhite"
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
-        CURRENT_PROJECT_VERSION: "453"
+        CURRENT_PROJECT_VERSION: "454"
         TARGETED_DEVICE_FAMILY: "1"
         # 主 App 是 MRC(dualchat 有显式 retain/release),与本地 build.sh -fno-objc-arc 一致
         CLANG_ENABLE_OBJC_ARC: NO
@@ -190,7 +174,7 @@ targets:
         INFOPLIST_FILE: LiveActivity/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "453"
+        CURRENT_PROJECT_VERSION: "454"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         APPLICATION_EXTENSION_API_ONLY: YES

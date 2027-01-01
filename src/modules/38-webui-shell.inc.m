@@ -10065,7 +10065,7 @@ static void wuiMusicNext(int dirn){
     else idx=(g_musIdx+dirn+g_musN)%g_musN;
     wuiMusicPlayIdx(idx,1);
 }
-/* build419 顶部胶囊跟随 Coda 播放状态:tick 读 IDCodaBridge.stateJSON
+/* build419 顶部胶囊跟随 Coda 播放状态:tick 读 IDMusicBridge.stateJSON
    推 __onNativeCoda;无曲/本地包无桥时推 null 清除。 */
 static char g_codaStateCache[2048];
 static void wuiMusicArbitrate446(int codaPlaying){
@@ -10087,7 +10087,7 @@ static void wuiMusicArbitrate446(int codaPlaying){
              musicPlaying,localPlaying);
 }
 static void wuiCodaTick(void){
-    id_t bridge=K("IDCodaBridge");
+    id_t bridge=K("IDMusicBridge");
     const char *json=NULL;
     if(bridge&&ceSafeSel(bridge,"stateJSON")){
         id_t r=m0(bridge,"stateJSON");
@@ -10123,7 +10123,7 @@ static void wuiCodaTick(void){
     snprintf(g_codaStateCache,sizeof(g_codaStateCache),"%s",json);
 }
 static void wuiCodaControl(const char *sel){
-    id_t bridge=K("IDCodaBridge");
+    id_t bridge=K("IDMusicBridge");
     if(bridge&&ceSafeSel(bridge,sel)){ v0(bridge,sel); return; }
     /* 桥缺失不静默:明示播放器未就绪,不假装已切歌/暂停 */
     wuiToast("播放器未就绪，稍后再试");
@@ -10145,7 +10145,7 @@ static void wuiCodaSearchError(const char *msg){
 static void wuiCodaSearch(id_t body){
     const char *qk[2]={"query","q"};
     const char *q=wuiGetStr(body,qk,2);
-    id_t bridge=K("IDCodaBridge");
+    id_t bridge=K("IDMusicBridge");
     if(!q||!q[0]){
         wuiEval("window.__onNativeSongSearch&&window.__onNativeSongSearch([]);");
         return;
@@ -10175,7 +10175,7 @@ static void wuiCodaSearch(id_t body){
 static void wuiCodaPlaySearch(id_t body){
     const char *ik[2]={"index","i"};
     int idx=wuiGetInt(body,ik,2,-1,NULL);
-    id_t bridge=K("IDCodaBridge");
+    id_t bridge=K("IDMusicBridge");
     if(idx>=0&&bridge&&ceSafeSel(bridge,"playSearch:"))
         ((void(*)(id_t,SEL_T,long))objc_msgSend)(bridge,S("playSearch:"),(long)idx);
     else wuiToast("播放器未就绪，稍后再试");
@@ -12141,8 +12141,8 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "codaSearch")) wuiCodaSearch(body);
     else if (!strcmp(action, "codaPlaySearch")) wuiCodaPlaySearch(body);
     else if (!strcmp(action, "codaOpen")) {
-        /* build415 Coda 播放器:云编译版含 Swift 桥 IDCodaBridge;本地包无此类时静默 */
-        id_t codaBridge = K("IDCodaBridge");
+        /* build415 Coda 播放器:云编译版含 Swift 桥 IDMusicBridge;本地包无此类时静默 */
+        id_t codaBridge = K("IDMusicBridge");
         if (codaBridge && ceSafeSel(codaBridge, "presentWithX:y:w:h:")) {
             id_t xv=m1(body,"objectForKey:",ns("x")),yv=m1(body,"objectForKey:",ns("y")),
                  wv=m1(body,"objectForKey:",ns("w")),hv=m1(body,"objectForKey:",ns("h"));
@@ -12161,7 +12161,7 @@ static void wuiHandleAction(const char *action, id_t body) {
     }
     else if (!strcmp(action, "codaOpenCancel")) {
         /* 切界面取消播放器待呈现重试,防在新界面突然弹播放器 */
-        id_t codaBridge = K("IDCodaBridge");
+        id_t codaBridge = K("IDMusicBridge");
         if (codaBridge && ceSafeSel(codaBridge, "cancelPendingPresent"))
             v0(codaBridge, "cancelPendingPresent");
     }
