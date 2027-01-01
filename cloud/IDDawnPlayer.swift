@@ -113,19 +113,132 @@ private struct DawnVolumeView: UIViewRepresentable {
     }
 }
 
-/// AirPlay 路由选择(AVRoutePickerView),嵌进底部圆钮
+/// AirPlay 路由选择(AVRoutePickerView),嵌进底部圆钮。
+/// 前台为不显示灵动岛,NowPlayingManager 会撤下 nowPlayingInfo;
+/// 系统 AirPlay 面板也读同一份信息,所以不临时发布就会显示
+/// “未在播放”+灰色封面占位。打开面板前同步发布当前曲目与
+/// 预取好的封面,关闭后立刻恢复前台抑制,不影响退后台发布。
 private struct DawnAirPlayView: UIViewRepresentable {
     var tint: UIColor
+
+    @MainActor
+    final class Coordinator: NSObject, AVRoutePickerViewDelegate {
+        private var presentingRoutes = false
+        private var artworkTrackID: String?
+        private var artworkImage: UIImage?
+        private var artworkTask: Task<Void, Never>?
+
+        @MainActor
+        func prepareArtwork() {
+            let player = PlayerService.shared
+            guard let track = player.currentTrack else {
+                artworkTask?.cancel()
+                artworkTrackID = nil
+                artworkImage = nil
+                return
+            }
+            let trackKey = String(describing: track.id)
+            guard artworkTrackID != trackKey else { return }
+            artworkTask?.cancel()
+            artworkTrackID = trackKey
+            artworkImage = nil
+            let pic = track.album.picUrl ?? ""
+            guard !pic.isEmpty else { return }
+            artworkTask = Task { @MainActor [weak self] in
+                var urls: [URL] = []
+                for size in [512, 300, 1024] {
+                    if let url = pic.resizedImageURL(size),
+                       !urls.contains(url) {
+                        urls.append(url)
+                    }
+                }
+                if let url = URL(string: pic), !urls.contains(url) {
+                    urls.append(url)
+                }
+                for url in urls {
+                    if Task.isCancelled { return }
+                    if let image = await ImageCache.shared.image(for: url) {
+                        guard let self, !Task.isCancelled,
+                              self.artworkTrackID == trackKey else { return }
+                        self.artworkImage = image
+                        if self.presentingRoutes {
+                            self.publishForRoutePicker()
+                        }
+                        return
+                    }
+                }
+            }
+        }
+
+        @MainActor
+        private func publishForRoutePicker() {
+            let player = PlayerService.shared
+            guard let track = player.currentTrack else { return }
+            prepareArtwork()
+            let duration = player.duration > 0
+                ? player.duration : track.duration
+            var info: [String: Any] = [
+                MPMediaItemPropertyTitle: track.name,
+                MPMediaItemPropertyArtist: track.artistNames,
+                MPMediaItemPropertyAlbumTitle: track.album.name,
+                MPMediaItemPropertyPlaybackDuration: duration,
+                MPNowPlayingInfoPropertyElapsedPlaybackTime: player.progress,
+                MPNowPlayingInfoPropertyPlaybackRate: player.isPlaying ? 1.0 : 0.0,
+            ]
+            if artworkTrackID == String(describing: track.id), let image = artworkImage {
+                info[MPMediaItemPropertyArtwork] =
+                    MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            }
+            let center = MPNowPlayingInfoCenter.default()
+            center.nowPlayingInfo = info
+            center.playbackState = player.isPlaying ? .playing : .paused
+        }
+
+        nonisolated func routePickerViewWillBeginPresentingRoutes(
+            _ routePickerView: AVRoutePickerView) {
+            MainActor.assumeIsolated {
+                presentingRoutes = true
+                publishForRoutePicker()
+            }
+        }
+
+        nonisolated func routePickerViewDidEndPresentingRoutes(
+            _ routePickerView: AVRoutePickerView) {
+            MainActor.assumeIsolated {
+                presentingRoutes = false
+                // 恢复前台不显示灵动岛的抑制;若已退后台则保留,
+                // 交给 NowPlayingManager 的后台发布逻辑接管。
+                if UIApplication.shared.applicationState != .background {
+                    MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+                }
+            }
+        }
+
+        @MainActor
+        func refreshIfPresenting() {
+            prepareArtwork()
+            if presentingRoutes {
+                publishForRoutePicker()
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let v = AVRoutePickerView()
         v.tintColor = tint
         v.activeTintColor = tint
         v.prioritizesVideoDevices = false
+        v.delegate = context.coordinator
+        context.coordinator.prepareArtwork()
         return v
     }
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
         uiView.tintColor = tint
         uiView.activeTintColor = tint
+        uiView.delegate = context.coordinator
+        context.coordinator.refreshIfPresenting()
     }
 }
 
@@ -550,6 +663,8 @@ public struct IDDawnPlayerView: View {
     // 底部歌词圆钮:歌词区显隐,关掉封面自动变大补位
     @AppStorage("id.player.showLyrics.v1")
     private var showLyrics = true
+    // 点歌词展开完整歌词:封面同步缩小让位,再点收回三行
+    @State private var expandedLyrics = false
     private var coverStyle: CoverStyle {
         CoverStyle(rawValue: coverStyleRaw) ?? .lightVinyl
     }
@@ -723,37 +838,33 @@ public struct IDDawnPlayerView: View {
         }
     }
 
-    // 头部栏:返回/收起都在栏内,不悬浮、不挡封面歌词(与主界面等高对齐)
+    // 头部栏:只留右上「收起」胶囊,无返回、无横线把手;
+    // 标题严格居中,不受右侧按钮影响。专辑/播放列表子页
+    // 同样只留收起,点按关闭整个播放器。
     private var header: some View {
-        HStack {
-            Button {
-                if page != .player {
-                    withAnimation(reduceMotion ? .easeOut(duration: 0.15) : DawnMotion.spring) { page = .player }
-                } else { onClose() }
-            } label: {
-                Label("返回", systemImage: "chevron.left")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(green)
-                    .padding(.horizontal, 16).padding(.vertical, 9)
-                    .background(chipBg, in: Capsule())
-            }
-            .dawnHit44()
-            Spacer()
+        ZStack {
             Text(page == .player ? "播放器" : page == .album ? "专辑" : "播放列表")
                 .font(.system(size: 17, weight: .bold))
+                .frame(maxWidth: .infinity, alignment: .center)
                 .dawnContentTransition()
                 .animation(reduceMotion ? .easeOut(duration: 0.2) : DawnMotion.tide, value: page)
-            Spacer()
-            Button { onClose() } label: {
-                Text("收起")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(green)
-                    .padding(.horizontal, 16).padding(.vertical, 9)
-                    .background(chipBg, in: Capsule())
+            HStack {
+                Spacer()
+                Button {
+                    onClose()
+                } label: {
+                    Text("收起")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(ink)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 9)
+                        .background(chipBg, in: Capsule())
+                }
+                .dawnHit44()
+                .accessibilityLabel("收起播放器")
             }
-            .dawnHit44()
+            .padding(.horizontal, 18)
         }
-        .padding(.horizontal, 18)
         .frame(height: 54)
     }
 
@@ -924,13 +1035,13 @@ public struct IDDawnPlayerView: View {
         let s = min(1, max(0.72, h / 810))
         // 非封面区块:标题 56 + 歌词 82(关掉为 0,封面补位) +
         // 细进度 42 + 音量 28 + 控制 80 + 底部圆钮 52 + 上下留白 16
-        let fixed = (56 + (showLyrics ? 82 : 0) + 42 + 28 + 80 + 52 + 16) * s
+        let fixed = (56 + (showLyrics ? (expandedLyrics ? 320 : 82) : 0) + 42 + 28 + 80 + 52 + 16) * s
         var gap = 10 * s
-        var cover = max(132, min(w - 56, h - fixed - 7 * gap))
+        var cover = max(expandedLyrics ? 96 : 132, min(w - 56, h - fixed - 7 * gap))
         let total = fixed + 7 * gap + cover
         if total > h {
             gap = max(3, gap - (total - h) / 7)
-            cover = max(112, cover - max(0, (fixed + 7 * gap + cover) - h))
+            cover = max(expandedLyrics ? 84 : 112, cover - max(0, (fixed + 7 * gap + cover) - h))
         }
         return PlayerMetrics(s: s, cover: cover, gap: gap)
     }
@@ -982,6 +1093,8 @@ public struct IDDawnPlayerView: View {
                                     : DawnMotion.spring, value: showCoverPicker)
             .animation(reduceMotion ? .easeOut(duration: 0.15)
                                     : DawnMotion.tide, value: showLyrics)
+            .animation(reduceMotion ? .easeOut(duration: 0.2)
+                                    : DawnMotion.spring, value: expandedLyrics)
         }
     }
 
@@ -1186,34 +1299,77 @@ public struct IDDawnPlayerView: View {
                     in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
-    // 歌词:三行左对齐与标题同边距,当前行主题色加粗,字体统一
+    // 歌词:默认三行;点按展开完整歌词(封面同步缩小),再点收回。
+    // 展开时整首歌词可滚动,当前行高亮并自动滚到中间。
     private func lyricsView(_ m: PlayerMetrics) -> some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
             let lines = player.lyrics?.lines ?? []
             let idx = player.lyrics?.activeIndex(at: player.progress) ?? 0
-            VStack(alignment: .leading, spacing: 8 * m.s) {
+            Group {
                 if lines.isEmpty {
                     Text(player.lyricsLoadFailed ? "这首歌暂时没有歌词" : "歌词加载中…")
                         .font(.system(size: 16 * m.s)).foregroundStyle(sub)
-                } else {
-                    ForEach(-1...1, id: \.self) { off in
-                        let i = idx + off
-                        if lines.indices.contains(i) {
-                            Text(lines[i].text.isEmpty ? "♪" : lines[i].text)
-                                .font(.system(size: 16 * m.s,
-                                              weight: off == 0 ? .bold : .regular))
-                                .foregroundStyle(off == 0 ? green : sub)
-                                .lineLimit(1).minimumScaleFactor(0.75)
-                                .truncationMode(.tail)
-                        } else {
-                            Text(" ").font(.system(size: 16 * m.s))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if expandedLyrics {
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 14 * m.s) {
+                                ForEach(lines.indices, id: \.self) { i in
+                                    Text(lines[i].text.isEmpty ? "♪" : lines[i].text)
+                                        .font(.system(size: i == idx ? 20 * m.s : 16 * m.s,
+                                                      weight: i == idx ? .bold : .regular))
+                                        .foregroundStyle(i == idx ? green : sub)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .id(i)
+                                        .animation(reduceMotion ? .easeOut(duration: 0.15)
+                                                                : DawnMotion.spring, value: idx)
+                                }
+                            }
+                            .padding(.vertical, 12 * m.s)
+                        }
+                        .onAppear {
+                            proxy.scrollTo(idx, anchor: .center)
+                        }
+                        .onChange(of: idx) { newIdx in
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.15)
+                                                       : DawnMotion.spring) {
+                                proxy.scrollTo(newIdx, anchor: .center)
+                            }
                         }
                     }
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else {
+                    VStack(alignment: .leading, spacing: 8 * m.s) {
+                        ForEach(-1...1, id: \.self) { off in
+                            let i = idx + off
+                            if lines.indices.contains(i) {
+                                Text(lines[i].text.isEmpty ? "♪" : lines[i].text)
+                                    .font(.system(size: 16 * m.s,
+                                                  weight: off == 0 ? .bold : .regular))
+                                    .foregroundStyle(off == 0 ? green : sub)
+                                    .lineLimit(1).minimumScaleFactor(0.75)
+                                    .truncationMode(.tail)
+                            } else {
+                                Text(" ").font(.system(size: 16 * m.s))
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.opacity)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 82 * m.s, alignment: .topLeading)
+            .frame(height: (expandedLyrics ? 320 : 82) * m.s, alignment: .topLeading)
             .padding(.horizontal, 28)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(reduceMotion ? .easeOut(duration: 0.2)
+                                           : DawnMotion.spring) {
+                    expandedLyrics.toggle()
+                }
+            }
+            .accessibilityLabel(expandedLyrics ? "收起完整歌词" : "展开完整歌词")
+            .accessibilityAddTraits(.isButton)
             .shadow(color: coverBGActive ? bg.opacity(0.55) : .clear,
                     radius: 7, y: 1)
         }
@@ -1317,6 +1473,7 @@ public struct IDDawnPlayerView: View {
                 withAnimation(reduceMotion ? .easeOut(duration: 0.15)
                                            : DawnMotion.tide) {
                     showLyrics.toggle()
+                    if !showLyrics { expandedLyrics = false }
                 }
             } label: {
                 Image(systemName: "text.quote")

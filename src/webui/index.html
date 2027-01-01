@@ -327,6 +327,11 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 .grpChips button{background:var(--chip);border-radius:14px;padding:7px 12px;font-size:12.5px;font-weight:600;color:var(--ink)}
 .grpChips button.on{background:var(--acc);color:var(--on-acc)}
 .grpChips button i{font-style:normal;opacity:.65;font-size:10.5px;margin-left:3px}
+/* build441 搜索页选中公司后:公司栏单行横滑,列表区让出来显示应用与图标 */
+.grpChips.compact{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding:10px 2px 4px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.grpChips.compact::-webkit-scrollbar{display:none}
+.grpChips.compact button{flex:none;white-space:nowrap}
+#idList{min-height:0}
 .secLab{font-size:12px;font-weight:700;color:var(--sub);padding:12px 2px 0}
 .histRow{display:flex;flex-wrap:wrap;gap:7px;padding:8px 2px 0;align-items:center}
 .histRow button{background:var(--chip);border-radius:14px;padding:6px 11px;font-size:12.5px}
@@ -474,6 +479,16 @@ html[data-mode="dark"] .bubble{background:linear-gradient(160deg,rgba(255,255,25
 .mdTable th,.mdTable td{padding:6px 9px;text-align:left;white-space:nowrap;
   border-bottom:1px solid color-mix(in srgb,var(--acc) 18%,transparent)}
 .mdTable th{background:color-mix(in srgb,var(--acc) 14%,transparent);font-weight:700}
+/* AI 选项按钮:虚线框整行可点,点按直接发送该选项 */
+.optActs{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.optActs button{width:100%;text-align:left;padding:11px 13px;border-radius:14px;
+  border:1.5px dashed color-mix(in srgb,var(--ink) 32%,transparent);
+  background:color-mix(in srgb,var(--ink) 3%,transparent);color:var(--ink);
+  font-size:14.5px;line-height:1.45;cursor:pointer;
+  transition:transform .25s var(--dawn-squash),background .2s}
+.optActs button:active{transform:scale(.98);
+  background:color-mix(in srgb,var(--acc) 14%,transparent)}
+.optActs button:disabled{opacity:.45;cursor:default}
 .msgActs{display:flex;gap:6px;margin-top:6px}
 .msgActs button{position:relative;display:inline-flex;align-items:center;gap:4px;
   height:28px;min-height:28px;padding:0 10px;border-radius:999px;
@@ -3577,7 +3592,9 @@ function renderIdLib(opts){
       </div>
       ${state.batchOpen?`<textarea id="batchBox" placeholder="粘贴多行 Bundle ID / 应用名，一行一个或空格分隔"></textarea>
         <div class="toolRow"><button id="batchParse">解析并勾选匹配项</button></div>`:""}
-      ${!state.idQuery&&!SEARCH_RESULTS?`
+      ${!state.idQuery&&!SEARCH_RESULTS?(state.searchGroup?`
+        <div class="grpChips compact">${COMPANY.map(g=>
+          `<button data-grp="${esc(g.key)}" class="${state.searchGroup===g.key?"on":""}">${esc(g.name)}<i>${g.apps.length}</i></button>`).join("")}</div>`:`
         <div class="secLab">热门搜索</div>
         <div class="hotwords" style="padding-top:8px">${["微信","抖音","小红书","ChatGPT","酷安","王者荣耀"].map(w=>
           `<button data-hot="${w}">${w}</button>`).join("")}</div>
@@ -3586,7 +3603,7 @@ function renderIdLib(opts){
           <button class="clr" id="histClear">清空历史</button></div>`:""}
         <div class="secLab">按公司找${COMPANY.length?"":"（公司数据加载中）"}</div>
         <div class="grpChips">${COMPANY.map(g=>
-          `<button data-grp="${esc(g.key)}" class="${state.searchGroup===g.key?"on":""}">${esc(g.name)}<i>${g.apps.length}</i></button>`).join("")}</div>`:""}
+          `<button data-grp="${esc(g.key)}" class="${state.searchGroup===g.key?"on":""}">${esc(g.name)}<i>${g.apps.length}</i></button>`).join("")}</div>`):""}
       ${SEARCH_RESULTS?`<p style="font-size:12px;color:var(--sub);padding:10px 2px 2px">商店搜索结果 ${apps.length} 个（${state.region} 区优先）</p>`
         :state.idQuery?`<p style="font-size:12px;color:var(--sub);padding:10px 2px 2px">本地匹配 ${apps.length} 个</p>`
         :state.searchGroup?`<p style="font-size:12px;color:var(--sub);padding:10px 2px 2px">${state.searchGroup==="__sys"?"系统应用":esc((COMPANY.find(g=>g.key===state.searchGroup)||{}).name||"")} ${apps.length} 个</p>`:""}
@@ -3751,6 +3768,8 @@ function renderIdLib(opts){
     const l2=el.querySelector("#idList"),r2=el.querySelector("#idRail");
     if(l2)l2.scrollTop=prevListScroll;
     if(r2&&!keepRail)r2.scrollTop=prevRailScroll;}
+  {const onChip=el.querySelector(".grpChips.compact button.on");
+   if(onChip)onChip.scrollIntoView({block:"nearest",inline:"center"});}
   hydrateIcons(el); /* 同步绑定图标,不等 MutationObserver 防抖闪骨架 */
   syncIdFoot();
   if(focusId&&document.activeElement!==document.getElementById(focusId)){
@@ -4014,7 +4033,7 @@ function renderPending(){
             <span style="opacity:${pendingSel.has(key)?1:0};display:grid">${ic("check",13)}</span></span>
         </button>`;}).join("")}
       </div>
-      <div style="position:sticky;bottom:96px;z-index:5;margin-top:14px;padding:10px;border-radius:22px;background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 10px 30px rgba(0,0,0,.12)">
+      <div style="position:sticky;bottom:calc(76px + var(--sab)*.32);z-index:5;margin-top:14px;padding:10px;border-radius:22px;background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 10px 30px rgba(0,0,0,.12)">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
           <b style="font-size:14px;color:var(--ink);margin-right:auto">已选 ${n} 个</b>
           <button class="miniBtn" id="pendAll">${n===list.length?"取消全选":"全选"}</button>
@@ -7201,7 +7220,93 @@ function renderBubbleText(bubble,text){
   md.innerHTML=mdHTML(text);
   return md;
 }
+/* AI 回复末尾带选项时(提问句 + 2~6 条短选项,纯文本/列表两种
+   形态),把选项行原地换成虚线按钮,点按直接发送,不再只能
+   看着点不了。只保留最新一条 AI 消息的选项,旧的移除防误发。 */
+function optClean(t){return String(t||"").replace(/\*\*/g,"")
+  .replace(/^\s*(?:[-*+•·]|\d+[.)、]|[A-Za-z][.)、]|选项\s*[一二三四五六\d]\s*[:：]?)\s*/,"")
+  .trim();}
+function optIsQ(t){t=String(t||"").trim();
+  return t.length<=160&&(/[?？]$/.test(t)||
+    /(请选择|选一个|选哪|哪种|哪个|要不要|是否|吗[?？]?$|呢[?？]$)/.test(t));}
+function optIsOpt(t){t=optClean(t);
+  return t.length>=2&&t.length<=60&&!/https?:\/\//.test(t)&&
+    !/[?？]$/.test(t)&&!/^#{1,4}\s/.test(t);}
+function optActsHTML(opts){return `<div class="optActs">${opts.map(o=>
+  `<button type="button" data-opt-send="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;}
+function convertOptionActs(bubble){
+  if(!bubble)return;
+  bubble.querySelectorAll(".optActs").forEach(e=>e.remove());
+  const md=bubble.querySelector(".md");if(!md)return;
+  const kids=[...md.children].filter(e=>e.textContent.trim());
+  if(!kids.length)return;
+  const last=kids[kids.length-1];
+  let opts=null,replaceEl=null,keepHTML=null;
+  if(last.tagName==="UL"||last.tagName==="OL"){
+    const items=[...last.querySelectorAll(":scope > li")]
+      .map(li=>optClean(li.innerText||li.textContent));
+    const prev=kids[kids.length-2];
+    if(items.length>=2&&items.length<=6&&items.every(optIsOpt)&&
+       prev&&optIsQ(prev.innerText||prev.textContent)){
+      opts=items;replaceEl=last;}
+  }else if(last.tagName==="P"){
+    const lines=(last.innerText||last.textContent).split("\n")
+      .map(x=>x.trim()).filter(Boolean);
+    /* 同段:提问行在段内,后面全是选项行 */
+    let qi=-1;
+    for(let i=lines.length-3;i>=0;i--)if(optIsQ(lines[i])){qi=i;break;}
+    if(qi>=0){
+      const cand=lines.slice(qi+1).map(optClean);
+      if(cand.length>=2&&cand.length<=6&&cand.every(optIsOpt)){
+        opts=cand;replaceEl=last;
+        keepHTML=lines.slice(0,qi+1).map(x=>esc(x)).join("<br>");}}
+    /* 整段全是选项行,上一段是提问 */
+    if(!opts&&lines.length>=2&&lines.length<=6){
+      const cand=lines.map(optClean),prev=kids[kids.length-2];
+      if(cand.every(optIsOpt)&&prev&&
+         optIsQ(prev.innerText||prev.textContent)){
+        opts=cand;replaceEl=last;}}
+    /* 末尾连续短段落是选项,前面一段是提问 */
+    if(!opts){
+      const tail=[];
+      for(let i=kids.length-1;i>=0&&tail.length<6;i--){
+        const el=kids[i];
+        if(el.tagName!=="P")break;
+        const t=optClean(el.innerText||el.textContent);
+        if(!optIsOpt(t)||(el.innerText||"").includes("\n"))break;
+        tail.unshift(el);}
+      const prev=kids[kids.length-tail.length-1];
+      if(tail.length>=2&&prev&&optIsQ(prev.innerText||prev.textContent)){
+        opts=tail.map(el=>optClean(el.innerText||el.textContent));
+        replaceEl=tail[0];
+        tail.slice(1).forEach(el=>el.remove());}}
+  }
+  if(!opts||!replaceEl)return;
+  /* 只留最新一条的选项 */
+  document.querySelectorAll("#msgs .optActs").forEach(e=>{
+    if(!bubble.contains(e))e.remove();});
+  const wrap=document.createElement("div");
+  wrap.innerHTML=optActsHTML(opts);
+  const acts=wrap.firstChild;
+  if(keepHTML!=null){
+    replaceEl.innerHTML=keepHTML;
+    replaceEl.after(acts);
+  }else replaceEl.replaceWith(acts);
+}
+function sendOption(text,btn){
+  text=String(text||"").trim();if(!text)return;
+  if(chatSession){toast("正在回复，先等这条回完再选");return;}
+  const input=$("#chatInput");if(!input)return;
+  if(TRAY.n>0){ /* 托盘有附件时不连带发出,只填输入框 */
+    input.value=text;input.dispatchEvent(new Event("input",{bubbles:true}));
+    syncSendBtn();toast("已填入输入框，确认后发送");return;}
+  if(btn)btn.closest(".optActs")?.querySelectorAll("button")
+    .forEach(b=>b.disabled=true);
+  input.value=text;
+  sendChat();
+}
 function addCopyAct(bubble,text){
+  convertOptionActs(bubble);
   if(!text||bubble.querySelector(".msgActs"))return;
   const acts=document.createElement("div");acts.className="msgActs";
   const b=document.createElement("button");b.type="button";b.innerHTML=ic("copy",13)+"<span>复制</span>";
@@ -7616,6 +7721,8 @@ function openMediaView(kind,url,name,cover,dims){
 function bindMsgDelegation(box){
   if(!box||box.dataset.bound)return;box.dataset.bound="1";
   box.addEventListener("click",e=>{
+    const ob=e.target.closest("[data-opt-send]");
+    if(ob){sendOption(ob.dataset.optSend,ob);return;}
     const ca=e.target.closest("[data-code-run],[data-code-sim],[data-code-clear],[data-code-close]");
     if(ca){const card=ca.closest(".codeCard");
       const act=ca.hasAttribute("data-code-run")?"run":
@@ -7668,6 +7775,7 @@ function addMsg(who,text,ai,atts,opts){
     +`<div class="bubble"><div class="md">${mdHTML(text)}</div>${attHTML(atts)}</div>`;
   box.appendChild(d);
   if(who==="ai")addCopyAct(d.querySelector(".bubble"),text);
+  else box.querySelectorAll(".optActs").forEach(e=>e.remove());
   if(opts&&opts.silent){/* 历史回填逐条落位不滚动,整批结束统一恢复/回底 */}
   else if(who==="me")followAgain(); /* 自己发送重新贴底跟随 */
   else pinMsgsBottom(); /* 跟随中钉底;上翻阅读中不许动阅读位 */
@@ -8561,7 +8669,7 @@ function openAISheet(){
     <div class="dySep"></div>
     <button class="aiRow dyRow" id="dyOpen">
       <span class="dyIc"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 18.5V6.2c2.8.4 5.2 2 6.4 4.6" stroke="#25F4EE" stroke-width="2.1" stroke-linecap="round" transform="translate(-1.2 .8)"/><path d="M9 18.5V6.2c2.8.4 5.2 2 6.4 4.6" stroke="#FE2C55" stroke-width="2.1" stroke-linecap="round" transform="translate(1.2 -.8)"/><path d="M9 18.5V6.2c2.8.4 5.2 2 6.4 4.6" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/><circle cx="6.6" cy="18.5" r="2.6" fill="#fff"/></svg></span>
-      <span class="am"><b>抖音</b><span>刷视频 · 私信 · 评论 · 转发 · 拍</span></span>
+      <span class="am"><b>抖音</b><span>刷视频 · 网页版</span></span>
       <span class="chev">${ic("chev",16)}</span></button>`,"aiswitch");
   s.querySelector("#dyOpen").onclick=()=>{closeOverlays();
     bridge({action:"douyinOpen"},{preview:"需在 App 内打开抖音"});};
@@ -9443,7 +9551,10 @@ function openPlayer(src){
   if(document.activeElement&&document.activeElement.blur)
     document.activeElement.blur(); /* 键盘开着进播放器,回来不残留 */
   const now=Date.now();if(now-_playerOpenAt<500)return;_playerOpenAt=now;
-  bridge({action:"codaOpen"},{preview:"需在 App 内打开 Coda 播放器"});
+  const entryEl=src==="chatDisc"?$("#chatMusicBtn"):$("#searchPill");
+  const r=entryEl?entryEl.getBoundingClientRect():null;
+  bridge({action:"codaOpen",x:r?r.x:0,y:r?r.y:0,w:r?r.width:0,h:r?r.height:0},
+    {preview:"需在 App 内打开 Coda 播放器"});
   return;
 }
 window.__onNativeMusic=d=>{
@@ -9596,37 +9707,18 @@ function report(){
   if(last!=="off"){last="off";bridge({action:"museAvatar",visible:0},{quiet:true});}return;}
  const target={x:r.left+r.width/2-size/2,
    y:r.top+r.height/2-size/2,size};
- const now=performance.now();
- /* build431 锚点切换(面板行<->左上/Dock)不再瞬跳:从上一
-    上报位置 380ms 缓动滑到新锚点(目标移动中也跟),减弱
-    动态时直接落位。 */
- if(el!==lastEl){
-  if(cur&&!reducedMotion()&&
-     Math.hypot(target.x-cur.x,target.y-cur.y)>4){
-   from={...cur};blendStart=now;}
-  else from=null;
-  lastEl=el;}
- let out=target;
- if(from){
-  const t=Math.min(1,(now-blendStart)/380);
-  const e=t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
-  out={x:from.x+(target.x-from.x)*e,
-    y:from.y+(target.y-from.y)*e,
-    size:from.size+(target.size-from.size)*e};
-  if(t>=1)from=null;}
- cur=out;
- /* build435 头像上报节流:旧版rAF逐帧(17ms)发桥,呼吸/滑动
-    每帧超0.5px去重形同虚设,156次刷屏还抢主线程。现1px
-    去重+50ms节流,尾随补发最后一帧保落位准确。 */
+ /* build441 头像固定圈内:去掉锚点切换380ms缓动滑行,面板
+    滑动/切换时头像曾追着圈飘。直接钉目标位,逐帧跟随。 */
+ lastEl=el;from=null;
+ let out=target;cur=out;
+ /* build441 1px去重逐帧上报:50ms节流让面板滑动时头像
+    滞后飘移;静止时去重不发,不刷屏。 */
  const key=[Math.round(out.x),Math.round(out.y),
    Math.round(out.size)].join(",");
  if(key===last)return;
- const send435=()=>{last=key;lastSent435=performance.now();pend435=null;
-  bridge({action:"museAvatar",visible:1,x:out.x,y:out.y,size:out.size},
-   {quiet:true});};
- const wait435=50-(now-lastSent435);
- if(wait435>0){if(!pend435)pend435=setTimeout(()=>{pend435=null;report();},wait435);return;}
- send435();
+ last=key;
+ bridge({action:"museAvatar",visible:1,x:out.x,y:out.y,size:out.size},
+  {quiet:true});
 }function loop431(){report();requestAnimationFrame(loop431);}
 requestAnimationFrame(loop431);setTimeout(report,600);})();
 </script>

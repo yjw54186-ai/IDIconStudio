@@ -28,8 +28,19 @@ public final class IDCodaBridge: NSObject {
     // 丢弃(手动入口只在前台;idstudio://player 冷启动/热打开时
     // 状态为 inactive 不受影响)。
 
+    /// 入口原位(网页上报:顶部长胶囊/Chat 唱片圆钮),转场从此位
+    /// 展开、收起缩回此位;未上报时用默认顶部胶囊位。
+    nonisolated(unsafe) static var originRect: CGRect?
     @objc public static func present() {
         Task { @MainActor in presentMain(attempt: 0) }
+    }
+    @objc public static func present(x: Double, y: Double, w: Double, h: Double) {
+        Task { @MainActor in
+            if w >= 24, h >= 24, w <= 600, h <= 120, x >= 0, y >= 0 {
+                originRect = CGRect(x: x, y: y, width: w, height: h)
+            } else { originRect = nil }
+            presentMain(attempt: 0)
+        }
     }
     /// 灵动岛/锁屏 widgetURL 入口:冷启动/回前台转场可能超过
     /// 手动点开的 2 秒重试窗,单独给 10 秒,确保落到播放页。
@@ -278,8 +289,19 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
 
         /// 顶部播放胶囊位(与网页层胶囊同位:头像右侧、状态栏下方)。
         private func capsuleRect(in bounds: CGRect) -> CGRect {
-            CGRect(x: bounds.width * 0.14, y: 64,
-                   width: bounds.width * 0.72, height: 54)
+            if let r = IDCodaBridge.originRect,
+               r.maxX <= bounds.width + 2, r.maxY <= bounds.height {
+                return r
+            }
+            return CGRect(x: bounds.width * 0.14, y: 64,
+                          width: bounds.width * 0.72, height: 54)
+        }
+        /// 小入口(Chat 唱片圆钮)先拉成长胶囊再展开/缩短回原位,
+        /// 不直接在长胶囊位消失。
+        private func longCapsule(for target: CGRect, in bounds: CGRect) -> CGRect {
+            let w = bounds.width * 0.72, h: CGFloat = 54
+            return CGRect(x: (bounds.width - w) / 2,
+                          y: target.midY - h / 2, width: w, height: h)
         }
 
         private func animateCornerRadius(_ view: UIView, from: CGFloat,
@@ -342,12 +364,30 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                     if context.transitionWasCancelled { to.view.removeFromSuperview() }
                     context.completeTransition(!context.transitionWasCancelled)
                 }
-                UIView.animate(withDuration: duration, delay: 0,
-                               usingSpringWithDamping: 0.88, initialSpringVelocity: 0.4,
-                               options: [.curveEaseOut]) {
-                    clip.frame = bounds
-                    snapshot.frame = bounds
-                } completion: { _ in finish() }
+                if capsule.width < 100 {
+                    let long = longCapsule(for: capsule, in: bounds)
+                    UIView.animateKeyframes(withDuration: duration, delay: 0,
+                                            options: [.calculationModeCubic]) {
+                        UIView.addKeyframe(withRelativeStartTime: 0,
+                                           relativeDuration: 0.38) {
+                            clip.frame = long
+                            snapshot.frame = CGRect(x: -long.minX, y: -long.minY,
+                                                    width: bounds.width, height: bounds.height)
+                        }
+                        UIView.addKeyframe(withRelativeStartTime: 0.38,
+                                           relativeDuration: 0.62) {
+                            clip.frame = bounds
+                            snapshot.frame = bounds
+                        }
+                    } completion: { _ in finish() }
+                } else {
+                    UIView.animate(withDuration: duration, delay: 0,
+                                   usingSpringWithDamping: 0.88, initialSpringVelocity: 0.4,
+                                   options: [.curveEaseOut]) {
+                        clip.frame = bounds
+                        snapshot.frame = bounds
+                    } completion: { _ in finish() }
+                }
                 // 看门狗:回前台转场中动画可能被系统吞掉、completion
                 // 永不回调,to.view 一直 alpha=0 只剩空白裁切窗=白屏。
                 DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.35) {
@@ -388,21 +428,42 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                 clip.addSubview(snapshot)
                 container.addSubview(clip)
                 from.view.alpha = 0
-                animateCornerRadius(clip, from: 0, to: 27, duration: duration)
-                UIView.animate(withDuration: duration, delay: 0,
-                               usingSpringWithDamping: 0.90, initialSpringVelocity: 0.3,
-                               options: [.curveEaseInOut]) {
-                    clip.frame = capsule
-                    // 快照反向偏移保持内容静止,只让裁切窗缩回胶囊。
-                    snapshot.frame = CGRect(x: -capsule.minX, y: -capsule.minY,
-                                            width: bounds.width, height: bounds.height)
-                } completion: { _ in
+                animateCornerRadius(clip, from: 0,
+                                    to: min(27, capsule.height / 2), duration: duration)
+                let dismissDone: (Bool) -> Void = { _ in
                     clip.removeFromSuperview()
                     from.view.alpha = 1
                     // 取消收起时把垫底的 to.view 撤出容器,否则它会
                     // 留在播放器下面挡触摸/重复出现在层级里。
                     if context.transitionWasCancelled { to.view.removeFromSuperview() }
                     context.completeTransition(!context.transitionWasCancelled)
+                }
+                if capsule.width < 100 {
+                    // 先缩成长胶囊,再缩短回 Chat 唱片原位。
+                    let long = longCapsule(for: capsule, in: bounds)
+                    UIView.animateKeyframes(withDuration: duration, delay: 0,
+                                            options: [.calculationModeCubic]) {
+                        UIView.addKeyframe(withRelativeStartTime: 0,
+                                           relativeDuration: 0.58) {
+                            clip.frame = long
+                            snapshot.frame = CGRect(x: -long.minX, y: -long.minY,
+                                                    width: bounds.width, height: bounds.height)
+                        }
+                        UIView.addKeyframe(withRelativeStartTime: 0.58,
+                                           relativeDuration: 0.42) {
+                            clip.frame = capsule
+                            snapshot.frame = CGRect(x: -capsule.minX, y: -capsule.minY,
+                                                    width: bounds.width, height: bounds.height)
+                        }
+                    } completion: dismissDone
+                } else {
+                    UIView.animate(withDuration: duration, delay: 0,
+                                   usingSpringWithDamping: 0.90, initialSpringVelocity: 0.3,
+                                   options: [.curveEaseInOut]) {
+                        clip.frame = capsule
+                        snapshot.frame = CGRect(x: -capsule.minX, y: -capsule.minY,
+                                                width: bounds.width, height: bounds.height)
+                    } completion: dismissDone
                 }
                 // 最后 25% 才淡出,把胶囊位交接给真实顶部胶囊,不全程重影。
                 UIView.animate(withDuration: duration * 0.25,

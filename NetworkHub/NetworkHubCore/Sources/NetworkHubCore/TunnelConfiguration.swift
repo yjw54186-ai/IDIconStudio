@@ -49,7 +49,7 @@ public enum HubTunnelConfiguration {
         // 头像/生成图(googleusercontent.com)全落 FINAL,智能分流
         // FINAL=DIRECT 时登录与图片直连即断。只加确需域名,不整
         // 个 google.com 一刀切代理。
-        "accounts.google.com", "myaccount.google.com", "www.google.com",
+        "accounts.google.com", "myaccount.google.com", "www.google.com", "google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "ggpht.com",
         "clients6.google.com", "ogs.google.com", "play.google.com",
         "googleusercontent.com"
     ]
@@ -111,7 +111,7 @@ public enum HubTunnelConfiguration {
             }
         }
         let throughProxy = mode != .direct
-        let bootstrap = resolver("bootstrap", protocol: .https, provider: .cloudflare, detour: nil)
+        let bootstrap = resolver("bootstrap", protocol: .https, provider: .ali, detour: nil)
         let directDNS = resolver("direct-dns", protocol: dns, provider: directResolver, detour: nil)
         let resolverName = throughProxy ? "proxy-dns" : "direct-dns"
         var servers = [bootstrap, directDNS]
@@ -183,7 +183,7 @@ public enum HubTunnelConfiguration {
         _ tag: String, protocol proto: HubTunnelDNS, provider: HubTunnelDNSProvider, detour: String?
     ) -> [String: Any] {
         let host = provider.hostname(for: proto)
-        let directAddress = tag == "bootstrap" || (provider == .cloudflare && detour == nil) ? "1.1.1.1" : nil
+        let directAddress = tag == "bootstrap" ? "223.5.5.5" : (provider == .cloudflare && detour == nil ? "1.1.1.1" : nil)
         var result: [String: Any] = [
             "type": proto.rawValue, "tag": tag, "server": directAddress ?? host,
             "server_port": proto == .https ? 443 : 853, "tls": ["server_name": host]

@@ -627,8 +627,25 @@ struct NetworkHubTunnelView: View {
                 if mode != .direct {
                     dnsPicker(hubText("代理 DNS", "Proxy DNS"), selection: $proxyDNS)
                     Toggle(hubText("自动优选与故障切换", "Automatic selection and failover"), isOn: $automatic)
-                    Button(automatic ? hubText("选择候选节点", "Choose candidate nodes") : hubText("选择节点", "Choose a node")) {
-                        choosingNodes = true
+                    // 节点区直接点选,不再进二级页。
+                    ForEach(model.nodes) { node in
+                        let chosen = automatic ? candidateIDs.contains(node.id) : nodeID == node.id
+                        Button {
+                            if automatic {
+                                if chosen { candidateIDs.remove(node.id) }
+                                else if candidateIDs.count < 8 { candidateIDs.insert(node.id) }
+                            } else { nodeID = node.id }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(node.displayName)
+                                    Text(node.schemeDisplay + " · " + node.host)
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if chosen { Image(systemName: "checkmark") }
+                            }
+                        }.privacySensitive()
                     }
                     if automatic {
                         Text(hubText("已选", "Selected") + " \(candidateIDs.count) / 8")
@@ -793,7 +810,9 @@ struct NetworkHubTunnelView: View {
         if automatic, candidateIDs.count >= 2 {
             candidates = model.nodes.filter { candidateIDs.contains($0.id) }
         } else if let selected {
-            candidates = [selected] + model.nodes.filter { $0.id != selected.id }.prefix(7)
+            let rest = model.nodes.filter { $0.id != selected.id }
+            let stride = max(1, rest.count / 7)
+            candidates = [selected] + stride(from: 0, to: rest.count, by: stride).prefix(7).map { rest[$0] }
         } else {
             candidates = []
         }
