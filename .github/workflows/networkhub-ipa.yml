@@ -31,7 +31,7 @@ jobs:
           bash cloud/build-xcframework.sh
           xcodegen generate --spec cloud/project.yml --project cloud
           xcodebuild -resolvePackageDependencies -project cloud/IDIconStudio.xcodeproj -scheme ContainerExporter
-      - name: Build
+      - name: Build (device only)
         run: |
           set -o pipefail; mkdir -p build
           xcodebuild -project cloud/IDIconStudio.xcodeproj -scheme ContainerExporter -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build/xcodebuild.log
