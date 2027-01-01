@@ -157,7 +157,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
     var current: IDMJSON? {
         queue.indices.contains(index) ? queue[index] : nil
     }
-    static func songKey(_ song: IDMJSON) -> String {
+    nonisolated static func songKey(_ song: IDMJSON) -> String {
         let id = song["id"].map { "\($0)" } ?? ""
         if !id.isEmpty {
             return "\(song["source"] as? String ?? ""):\(id)"
@@ -165,7 +165,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
         return "\(song["source"] as? String ?? ""):"
             + "\(song["title"] as? String ?? "")|\(artistText(song))"
     }
-    static func metadataDuration(_ song: IDMJSON) -> Double {
+    nonisolated static func metadataDuration(_ song: IDMJSON) -> Double {
         if let ms = (song["durationMs"] as? NSNumber)?.doubleValue,
            ms > 0 { return ms / 1000 }
         if let s = (song["duration"] as? NSNumber)?.doubleValue, s > 0 {
@@ -181,7 +181,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
             ?? (current?["cover"] as? String)
             ?? (current?["picUrl"] as? String) ?? ""
     }
-    static func favoriteKey(_ song: IDMJSON) -> String { songKey(song) }
+    nonisolated static func favoriteKey(_ song: IDMJSON) -> String { songKey(song) }
     /// 收藏整单:存歌曲字典(JSON 安全过滤),收藏页可列可播;读时去重。
     var favoriteSongs: [IDMJSON] {
         guard let data = UserDefaults.standard.data(
@@ -980,7 +980,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
         stateChanged?()
     }
 
-    static func normalizedURL(_ raw: String) -> URL? {
+    nonisolated static func normalizedURL(_ raw: String) -> URL? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.hasPrefix("//") { s = "https:" + s }
         if let url = URL(string: s), url.scheme != nil { return url }
@@ -988,7 +988,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
             withAllowedCharacters: .urlFragmentAllowed) ?? s
         return URL(string: encoded)
     }
-    static func originReferer(_ raw: String) -> String? {
+    nonisolated static func originReferer(_ raw: String) -> String? {
         guard let url = normalizedURL(raw), let host = url.host else {
             return nil
         }
@@ -1073,7 +1073,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
 
     /// LRC 解析:offset 偏移、多时间戳、逐字 <mm:ss.xx> 标签、
     /// 纯文本歌词(按时长均分)、空行间奏、翻译行同时间戳合并。
-    static func parseLRC(_ lrc: String, translation: String = "",
+    nonisolated static func parseLRC(_ lrc: String, translation: String = "",
                          duration: Double = 0)
         -> [(time: Double, text: String)] {
         func parse(_ raw: String) -> [(Double, String)] {
@@ -1249,7 +1249,7 @@ public final class IDMusicHostBridge: NSObject {
 }
 
 extension IDMusicPlayer {
-    static func artistText(_ song: IDMJSON) -> String {
+    nonisolated static func artistText(_ song: IDMJSON) -> String {
         if let s = song["artists"] as? String { return s }
         if let arr = song["artists"] as? [IDMJSON] {
             return arr.compactMap { $0["name"] as? String }
@@ -1262,7 +1262,7 @@ extension IDMusicPlayer {
         }
         return ""
     }
-    static func albumText(_ song: IDMJSON) -> String {
+    nonisolated static func albumText(_ song: IDMJSON) -> String {
         if let s = song["album"] as? String { return s }
         if let name = (song["album"] as? IDMJSON)?["name"] as? String {
             return name

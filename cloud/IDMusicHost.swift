@@ -52,7 +52,7 @@ enum IDMError: LocalizedError {
 @MainActor
 final class IDMusicHost {
     static let shared = IDMusicHost()
-    static let builtinSources = [
+    nonisolated static let builtinSources = [
         "https://raw.githubusercontent.com/meizijiu-18/coda-plugins/main/index.json",
         "https://gh-proxy.org/raw.githubusercontent.com/meizijiu-18/coda-plugins/main/index-ghproxy.json",
     ]
@@ -124,7 +124,7 @@ final class IDMusicHost {
         NSLog("[IDMusicHost] bootstrap installed=%d indexes=%d",
               installed.count, indexes.count)
     }
-    static func isValidPluginID(_ id: String) -> Bool {
+    nonisolated static func isValidPluginID(_ id: String) -> Bool {
         !id.isEmpty && id.count <= 80 && !id.contains("..")
             && id.allSatisfy {
                 $0.isLetter || $0.isNumber || "._-".contains($0)
@@ -143,7 +143,7 @@ final class IDMusicHost {
         return Array(byID.values)
     }
     /// 版本比较:数字段逐段比,非数字段按字符串;返回 -1/0/1。
-    static func compareVersion(_ a: String, _ b: String) -> Int {
+    nonisolated static func compareVersion(_ a: String, _ b: String) -> Int {
         let pa = a.split(separator: ".").map(String.init)
         let pb = b.split(separator: ".").map(String.init)
         for i in 0..<max(pa.count, pb.count) {
@@ -278,7 +278,7 @@ final class IDMusicHost {
         for src in manifest.sources { authKindCache[src.id] = nil }
         NSLog("[IDMusicHost] installed %@ %@", manifest.id, manifest.version)
     }
-    static func isSafeRelativePath(_ path: String) -> Bool {
+    nonisolated static func isSafeRelativePath(_ path: String) -> Bool {
         guard !path.isEmpty, !path.hasPrefix("/"),
               !path.contains("\\"), !path.contains("\0") else {
             return false
@@ -370,7 +370,7 @@ final class IDMusicHost {
     }
 
     /// 错误分类:超时/未登录/不支持/网络/其他,中文提示分开。
-    static func classify(_ error: Error, sourceName: String) -> String {
+    nonisolated static func classify(_ error: Error, sourceName: String) -> String {
         let raw = error.localizedDescription
         let low = raw.lowercased()
         if low.contains("timeout") || raw.contains("超时") {
@@ -392,7 +392,7 @@ final class IDMusicHost {
         return "\(sourceName):\(raw)"
     }
     /// 歌曲字段兼容归一:name/picUrl/dt/ar/al 等别名补齐标准字段。
-    static func normalizeSong(_ song: IDMJSON, sourceID: String)
+    nonisolated static func normalizeSong(_ song: IDMJSON, sourceID: String)
         -> IDMJSON {
         var s = song
         if s["source"] == nil { s["source"] = sourceID }
@@ -416,7 +416,7 @@ final class IDMusicHost {
         if s["album"] == nil, let al = s["al"] { s["album"] = al }
         return s
     }
-    static func dedupeSongs(_ rows: [IDMJSON]) -> [IDMJSON] {
+    nonisolated static func dedupeSongs(_ rows: [IDMJSON]) -> [IDMJSON] {
         var seen = Set<String>()
         return rows.filter { song in
             let key = IDMusicPlayer.songKey(song)
@@ -516,7 +516,7 @@ final class IDMusicHost {
         throw IDMError.message(
             "\(sourceName(sourceID))歌单返回格式不对,请重试或重新登录")
     }
-    static func extractPlaylists(_ raw: Any?) -> [IDMJSON]? {
+    nonisolated static func extractPlaylists(_ raw: Any?) -> [IDMJSON]? {
         if let arr = raw as? [IDMJSON] { return arr }
         guard let dict = raw as? IDMJSON else { return nil }
         for key in ["items", "playlists", "list", "data", "result"] {
@@ -573,7 +573,7 @@ final class IDMusicHost {
         return all
     }
 
-    static func extractSongs(_ raw: Any?) -> [IDMJSON]? {
+    nonisolated static func extractSongs(_ raw: Any?) -> [IDMJSON]? {
         if let arr = raw as? [IDMJSON] { return arr }
         guard let dict = raw as? IDMJSON else { return nil }
         for key in ["songs", "items", "tracks", "list", "data"] {
