@@ -484,7 +484,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
             "lyric": activeLyric, "favorite": isFavorite,
             "coverData": coverDataBase64,
         ]
-        guard let data = try? JSONSerialization.data(withJSONObject: obj)
+        guard let data = IDMJSONSafe.data(wrapping: obj)
         else { return "" }
         return String(data: data, encoding: .utf8) ?? ""
     }
@@ -525,7 +525,7 @@ public final class IDMusicHostBridge: NSObject {
                  "dur": ((($0["durationMs"] as? NSNumber)?.doubleValue ?? 0) / 1000),
                  "source": $0["source"] as? String ?? ""]
             }
-            let data = try? JSONSerialization.data(withJSONObject: slim)
+            let data = IDMJSONSafe.data(wrapping: slim)
             completion(data.flatMap { String(data: $0, encoding: .utf8) }
                        ?? "[]")
         }

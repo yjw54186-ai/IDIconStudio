@@ -505,7 +505,7 @@ final class IDMPluginRuntime {
         }
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         if let json = opts["json"] {
-            req.httpBody = try JSONSerialization.data(withJSONObject: json)
+            req.httpBody = IDMJSONSafe.bodyData(json)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         } else if let form = opts["form"] as? IDMJSON {
             let body = form.map { pair -> String in
@@ -583,6 +583,71 @@ final class IDMPluginRuntime {
     }
 }
 
+// MARK: - JSON 安全序列化
+// 插件 JS 值可为裸字符串/数字/布尔、NaN、Date 等,
+// NSJSONSerialization 对非法顶层/嵌套值抛 NSException,
+// try? 拦不住会直接闪退(build456 实机)。序列化前一律清洗。
+enum IDMJSONSafe {
+    static func sanitize(_ value: Any) -> Any {
+        // Bool 与 NSNumber 桥接互通,先按 CF 类型保住布尔。
+        if CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() {
+            return (value as? Bool) ?? false
+        }
+        switch value {
+        case is NSNull, is String:
+            return value
+        case let n as NSNumber:
+            return n.doubleValue.isFinite ? n : NSNull()
+        case let d as Date:
+            return NSNumber(value: d.timeIntervalSince1970 * 1000)
+        case let u as URL:
+            return u.absoluteString
+        case let data as Data:
+            return data.base64EncodedString()
+        case let arr as [Any]:
+            return arr.map { sanitize($0) }
+        case let dict as [String: Any]:
+            return dict.mapValues { sanitize($0) }
+        case let dict as NSDictionary:
+            var out: [String: Any] = [:]
+            for (k, v) in dict { out["\(k)"] = sanitize(v) }
+            return out
+        case let arr as NSArray:
+            return arr.map { sanitize($0) }
+        default:
+            return "\(value)"
+        }
+    }
+    /// 任意值转 JSON Data:字典/数组直写,裸值包一层标记字典。
+    static func data(wrapping value: Any) -> Data? {
+        let clean = sanitize(value)
+        let top: Any = (clean is [String: Any] || clean is [Any])
+            ? clean
+            : ["__idmFragment": true, "value": clean]
+        guard JSONSerialization.isValidJSONObject(top) else { return nil }
+        return try? JSONSerialization.data(withJSONObject: top)
+    }
+    /// data(wrapping:) 的逆操作,旧版直存的字典/数组原样返回。
+    static func unwrap(_ obj: Any?) -> Any? {
+        if let dict = obj as? [String: Any], dict.count == 2,
+           (dict["__idmFragment"] as? Bool) == true {
+            return dict["value"]
+        }
+        return obj
+    }
+    /// HTTP json 体:裸值用 fragmentsAllowed 写合法 JSON 片段。
+    static func bodyData(_ value: Any) -> Data? {
+        let clean = sanitize(value)
+        if clean is [String: Any] || clean is [Any] {
+            guard JSONSerialization.isValidJSONObject(clean)
+            else { return nil }
+            return try? JSONSerialization.data(withJSONObject: clean)
+        }
+        return try? JSONSerialization.data(
+            withJSONObject: clean, options: [.fragmentsAllowed])
+    }
+}
+
 // MARK: - 存储 / Cookie
 final class IDMPluginStorage {
     private let defaults: UserDefaults
@@ -593,12 +658,13 @@ final class IDMPluginStorage {
     }
     func get(_ key: String) -> Any? {
         guard let data = defaults.data(forKey: prefix + key) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data)
+        let obj = try? JSONSerialization.jsonObject(
+            with: data, options: [.allowFragments])
+        return IDMJSONSafe.unwrap(obj)
     }
     func set(_ key: String, _ value: Any?) {
-        guard let value,
-              let data = try? JSONSerialization.data(
-                withJSONObject: value) else {
+        guard let value, !(value is NSNull),
+              let data = IDMJSONSafe.data(wrapping: value) else {
             defaults.removeObject(forKey: prefix + key); return
         }
         defaults.set(data, forKey: prefix + key)
@@ -621,7 +687,7 @@ final class IDMPluginCookies {
                as? [IDMJSON]) ?? []
     }
     private func save() {
-        if let data = try? JSONSerialization.data(withJSONObject: jar) {
+        if let data = IDMJSONSafe.data(wrapping: jar) {
             UserDefaults.standard.set(data, forKey: key)
         }
     }
