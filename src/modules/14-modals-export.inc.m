@@ -256,7 +256,7 @@ static void showAboutPanel(void) {
 
     static const char *blocks[] = {
         "#这个 App 能做什么",
-        "查 Bundle ID、整理 ID 清单，交给 AI 按 ID 生成图标，再导入匹配绑定，导出能直接重签的图标包。中间页直接聊 Muse 等七个 AI，Network Hub 线路里管理隧道。数据只存在本机。",
+        "查 Bundle ID、整理 ID 清单，交给 AI 按 ID 生成图标，再导入匹配绑定，导出能直接重签的图标包。中间页直接聊 Muse 等七个 AI。数据只存在本机。",
         "- 查询走 Apple 公开接口，只查得到仍在架的应用；已下架的会列进「未查到」。",
         "#1.0 更新",
         "- 查询页新排版：推荐/搜索/我的库三段、区服菜单、公司系与推荐类目圆环、图标整卡，全页与底部 dock 同宽对齐。",
@@ -270,10 +270,9 @@ static void showAboutPanel(void) {
         "- Chat：中间页，七个 AI 原生气泡聊天，未读角标、附件下载导入、发送 ID 库整库一条不落。",
         "- 维护：失效扫描查在架/改名/换 ID，备份还原、数据清理、图标包体检。",
         "- 我的：数据概览、登录态导入导出、收藏投稿、更换背景、液态玻璃、联系作者。下载管理在 Chat 左滑通用功能。", /* ai.db77 */
-        "#AI 聊天与分流",
+        "#AI 聊天与更新",
         "- 聊天：Muse 优先、豆包第二，DeepSeek/Kimi/Gemini/ChatGPT/千问同页切换；生成中可继续发，进容器整合不串话。",
-        "- 线路：Network Hub 线路Muse/ChatGPT/Gemini 走线路，豆包/DeepSeek/Kimi/千问直连；企业/p12 证书签名。",
-        "- 隧道上游支持 VMess/VLESS/Trojan/SS/SOCKS5/HTTP 节点（TCP/TLS/WS）；REALITY/Vision/gRPC/Hysteria2 等明确提示不支持，不假装已连。",
+        "- 在线更新：「我的」里检查新版并下载 IPA，下载后用自己的签名工具签名安装。",
         "#怎么用",
         "1  查ID 页查到应用，勾选点「添加到 ID 库」",
         "2  Chat 页点「发送 ID 库」，整库清单发给 AI 出图",

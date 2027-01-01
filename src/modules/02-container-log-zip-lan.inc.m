@@ -270,36 +270,95 @@ static void ceLogWriteEx(char level, int noBatch, const char *fmt, va_list_t ap0
     char msg[900];
     vsnprintf(msg, sizeof(msg), fmt, ap0);
     ceLogRedact(msg);
-    /* build321 diag刷屏节流:同内容(去数值尾)1s内重复只计数不入环,
-       防豆包diag/补偿刷屏顶掉Muse段;Muse诊断行永不节流。 */
+    /* build321 diag刷屏节流:同内容(前100字)2s内重复只计数不入环,
+       防豆包diag/补偿刷屏顶掉Muse段;Muse诊断行永不节流。
+       旧版只记上一条,两条不同diag交替(A/B/A/B)即可绕过节流全进
+       1024环;改16槽表(key+时刻+dup计数),过期再来时在行尾附合并
+       次数,被节流掉的条数不再静默丢失。表用独立自旋锁护(多线程
+       调用),锁内只做表操作不做文件IO。 */
     { int isClaude321 = !strstr(msg, "doubao") && (strstr(msg, "Muse") ||
           strstr(msg, "build320门") || strstr(msg, "桥post") ||
           strstr(msg, "Muse提交") || strstr(msg, "build322 Muse")); /* build322 过滤只收Claude行,doubao收链不误入 */
       if (!isClaude321 && level == 'T') {
-          static char lastDiag321[128]; static unsigned lastDiagAt321; static int diagDup321;
+          static volatile int diagThrottleLock;
+          static struct { char key[128]; unsigned at; int dup; } diagSlots[16];
           char key321[128]; snprintf(key321, sizeof(key321), "%.100s", msg);
           unsigned nowS321 = nowLocal();
-          if (strcmp(key321, lastDiag321) == 0 && nowS321 - lastDiagAt321 < 2) {
-              diagDup321++; return;
+          int throttled321 = 0, merged321 = 0;
+          while (!__sync_bool_compare_and_swap(&diagThrottleLock, 0, 1)) usleep(200);
+          { int hit = -1, empty = -1, oldest = -1, oldestNoDup = -1;
+            for (int i = 0; i < 16; i++) {
+                if (!diagSlots[i].key[0]) { if (empty < 0) empty = i; continue; }
+                if (strcmp(key321, diagSlots[i].key) == 0) { hit = i; break; }
+                if (oldest < 0 || diagSlots[i].at < diagSlots[oldest].at) oldest = i;
+                if (!diagSlots[i].dup &&
+                    (oldestNoDup < 0 || diagSlots[i].at < diagSlots[oldestNoDup].at))
+                    oldestNoDup = i;
+            }
+            if (hit >= 0) {
+                if (nowS321 >= diagSlots[hit].at &&
+                    nowS321 - diagSlots[hit].at < 2) {
+                    diagSlots[hit].dup++; throttled321 = 1;
+                } else {
+                    merged321 = diagSlots[hit].dup;
+                    diagSlots[hit].dup = 0; diagSlots[hit].at = nowS321;
+                }
+            } else {
+                /* 满表淘汰最旧槽(优先淘汰无待报dup的,少丢合并计数) */
+                int idx = empty >= 0 ? empty
+                        : (oldestNoDup >= 0 ? oldestNoDup : oldest);
+                snprintf(diagSlots[idx].key, sizeof(diagSlots[idx].key),
+                         "%s", key321);
+                diagSlots[idx].at = nowS321; diagSlots[idx].dup = 0;
+            } }
+          __sync_lock_release(&diagThrottleLock);
+          if (throttled321) return;
+          if (merged321 > 0) {
+              size_t ml = strlen(msg);
+              if (ml < sizeof(msg))
+                  snprintf(msg + ml, sizeof(msg) - ml,
+                           " (2s内合并重复 %d 条)", merged321);
           }
-          snprintf(lastDiag321, sizeof(lastDiag321), "%s", key321);
-          lastDiagAt321 = nowS321; (void)diagDup321;
       }
-      /* build321 Muse诊断单独持久落盘,不被其他家刷掉 */
+      /* build321 Muse诊断单独持久落盘,不被其他家刷掉。旧版每行
+         fopen/fclose 在热路径;改静态 FILE* 常开+计数,每64行查一次
+         大小轮转(超512KB改名 .1 重开),写后 fflush 保崩溃证据。
+         独立锁只护 FILE*(与节流表锁分开,文件IO不堵节流判定)。 */
       if (isClaude321 && g_root[0]) {
-          char cp321[MAX_PATH];
-          snprintf(cp321, sizeof(cp321), "%s/Documents/exports/claude-diag.txt", g_root);
-          FILE *cf321 = fopen(cp321, "a+");
-          if (cf321) {
-              /* 只追加不轮转会无限增长:超512KB改名 .1 后重开 */
-              if (fseek(cf321, 0, SEEK_END) == 0 && ftell(cf321) > 512L * 1024) {
+          static volatile int claudeDiagLock;
+          static FILE *claudeDiagFp;
+          static char claudeDiagPath[MAX_PATH];
+          static int claudeDiagLines;
+          while (!__sync_bool_compare_and_swap(&claudeDiagLock, 0, 1)) usleep(200);
+          if (!claudeDiagFp) {
+              snprintf(claudeDiagPath, sizeof(claudeDiagPath),
+                       "%s/Documents/exports/claude-diag.txt", g_root);
+              claudeDiagFp = fopen(claudeDiagPath, "a");
+              claudeDiagLines = 0;
+              /* 上个会话遗留的超大文件开局先轮转,不等64行 */
+              if (claudeDiagFp && fseek(claudeDiagFp, 0, SEEK_END) == 0 &&
+                  ftell(claudeDiagFp) > 512L * 1024) {
                   char old321[MAX_PATH];
-                  snprintf(old321, sizeof(old321), "%s.1", cp321);
-                  fclose(cf321); unlink(old321); rename(cp321, old321);
-                  cf321 = fopen(cp321, "a");
+                  snprintf(old321, sizeof(old321), "%s.1", claudeDiagPath);
+                  fclose(claudeDiagFp); unlink(old321);
+                  rename(claudeDiagPath, old321);
+                  claudeDiagFp = fopen(claudeDiagPath, "a");
               }
-              if (cf321) { fprintf(cf321, "%s\n", msg); fclose(cf321); }
           }
+          if (claudeDiagFp) {
+              fprintf(claudeDiagFp, "%s\n", msg);
+              fflush(claudeDiagFp);
+              if ((++claudeDiagLines & 63) == 0 &&
+                  fseek(claudeDiagFp, 0, SEEK_END) == 0 &&
+                  ftell(claudeDiagFp) > 512L * 1024) {
+                  char old321[MAX_PATH];
+                  snprintf(old321, sizeof(old321), "%s.1", claudeDiagPath);
+                  fclose(claudeDiagFp); unlink(old321);
+                  rename(claudeDiagPath, old321);
+                  claudeDiagFp = fopen(claudeDiagPath, "a");
+              }
+          }
+          __sync_lock_release(&claudeDiagLock);
       } }
     unsigned now = nowLocal();
     unsigned dd = 0, dt = 0; dosStamp(now, &dd, &dt);

@@ -72,6 +72,11 @@ static void showNotice(const char *title, const char *sub, int kind); /* 0失败
 static void pendSelReset(void);
 static void closeDelConfirm(void);
 static void showDelConfirm(void);
+/* 最近一次入库终态(38 pendingCommit 回 __onNativePendingCommit 用):
+   added=新入库 distinct 数,fail=真失败(kind2)数,dup=已存在(kind1)数,
+   rolledBack=已回滚回未确认的失败行数,valid=本次真跑完入库流程。 */
+static int g_commitLastValid, g_commitLastAdded, g_commitLastFail;
+static int g_commitLastDup, g_commitLastSel, g_commitLastRolledBack;
 static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
     (void)self; (void)cmd; (void)sender;
     dismissKeyboard();
@@ -88,6 +93,8 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
         showNotice("没有可添加的应用", "请先在搜索页签输入 App 名字或 Bundle ID 查询，查到结果并勾选后，再添加到 ID 库。", 2);
         return;
     }
+    g_commitLastValid = 0; g_commitLastAdded = 0; g_commitLastFail = 0;
+    g_commitLastDup = 0; g_commitLastSel = 0; g_commitLastRolledBack = 0;
     int selDroppedTotal = 0;
     if (g_pendN == 0) { g_remainLen = 0; g_remainN = 0; g_remainBuf[0] = 0; failClear(); }
     /* 只把勾选的候选写进去：模糊搜索会给一串结果，用户挑哪些才入库 */
@@ -195,10 +202,40 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
 
     int failN = g_failN;
     int total = dbEntryCount(path); if (total < 0) total = 0;   /* 仅文案钳制 */
-    /* 入库的移走，没选中的留在未确认里继续挑，不关闭 */
+    /* 入库的移走，没选中的留在未确认里继续挑，不关闭。
+       真失败行(kind2:写盘/解析/溢出)回滚回未确认尾部可重勾重试,
+       不再只进失败清单就从未确认消失(旧文案称未确认可见实则已删);
+       已存在(kind1)不回滚,回滚只会每次入库再报一遍重复。 */
     memcpy(g_batch, g_remainBuf, g_remainLen + 1);
     g_pendingCount = g_remainN;
     g_pendingLen = g_remainLen;
+    {
+        int rolled = 0, dupKind = 0, failKind = 0;
+        for (int i = 0; i < g_failN && i < PEND_MAX; i++) {
+            if (g_failKind[i] == 1) { dupKind++; continue; }
+            failKind++;
+            const char *r = g_failRow[i];
+            if (!r[0] || g_pendingCount >= PEND_MAX) continue;
+            size_t rl = strlen(r);
+            if (g_pendingLen + rl + 2 >= sizeof(g_batch)) continue;
+            memcpy(g_batch + g_pendingLen, r, rl);
+            g_pendingLen += rl;
+            if (g_batch[g_pendingLen - 1] != '\n')
+                g_batch[g_pendingLen++] = '\n';
+            g_batch[g_pendingLen] = 0;
+            g_pendingCount++;
+            rolled++;
+        }
+        g_commitLastValid = 1;
+        g_commitLastAdded = added;
+        g_commitLastFail = failKind;
+        g_commitLastDup = dupKind;
+        g_commitLastSel = selN;
+        g_commitLastRolledBack = rolled;
+        if (rolled > 0)
+            crumbLog("入库失败行回滚回未确认 rolled=%d fail=%d dup=%d pend.commit",
+                     rolled, failKind, dupKind);
+    }
     g_remainLen = 0; g_remainN = 0; g_remainBuf[0] = 0;
     pendPersist();   /* 入库后剩余未确认同步落盘(空则清存档) */
     pendSelReset();

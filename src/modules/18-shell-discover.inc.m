@@ -959,12 +959,8 @@ static int storeLocalPackIdx(const char *name) {
     return -1;
 }
 /* ---------- 共用底层（发现页已删，以下被保留页调用，勿删） ----------
-   g_vpnField/List/Status/Gen/Busy：线路管理(19/35e)状态；
-   discCloseModal：VPN 状态清理+旧弹窗关闭（20 onDiscAction VPN 分发在用）；
-   discSaveToAlbum：聊天抠图保存(35e)；discSharePaths：投稿/日志/VPN导出/
+   discSaveToAlbum：聊天抠图保存(35e)；discSharePaths：投稿/日志/
    失效扫描/聊天菜单共用系统分享。 */
-static id_t g_vpnField, g_vpnList, g_vpnStatus;
-static volatile int g_vpnGen, g_vpnBusy;
 static id_t g_discMask, g_discCard;
 /* 保存到相册完成回调（成功/失败都给明确提示，不静默） */
 static void onDiscSaved(id_t self, SEL_T cmd, id_t image, id_t error, void *ctx) {

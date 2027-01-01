@@ -580,11 +580,14 @@ static int mapSet(const char *bid, const char *src) {
     if (!storeReady()) { appLog("P2绑定失败:仓储不可用"); return 0; }
     int exists = 0, srcN = 0;
     for (int i = 0; i < g_mapN; i++) {
-        if (strEqNoCase(g_mapPath[i], src)) srcN++;
+        /* 同图旧绑+同 ID 旧图都会被本次替换腾位(DB 主键 pack+bid
+           本就一 ID 一图,内存旧版只清同图,同 ID 换图留双条目) */
+        if (strEqNoCase(g_mapPath[i], src) ||
+            strEqNoCase(g_mapBid[i], bid)) srcN++;
         if (strEqNoCase(g_mapBid[i], bid) && strEqNoCase(g_mapPath[i], src))
             exists = 1;
     }
-    /* 满额但同图换绑会先腾位,不误拒 */
+    /* 满额但同图/同ID换绑会先腾位,不误拒 */
     if (!exists && g_mapN - srcN >= MAX_MAP) return 0;
     /* 手动重新绑定解除该 ID 排除(清空/取消后点卡重绑即恢复显示);
        先解除落盘,绑定事务失败再加回排除回滚,不留半状态 */
@@ -610,9 +613,11 @@ static int mapSet(const char *bid, const char *src) {
         appLog("P2绑定失败:DB 写入失败已回滚 %s", ids_store_last_error(g_store));
         return 0;
     }
-    /* DB 成功后同步内存:清掉该 src 的旧绑定(跨 ID 一并解绑)再追加 */
+    /* DB 成功后同步内存:清掉该 src 旧绑定(跨 ID 一并解绑)与该
+       bid 旧图(一 ID 一图防双绑,同 DB 主键口径)再追加 */
     for (int i = 0; i < g_mapN; ) {
-        if (strEqNoCase(g_mapPath[i], src)) {
+        if (strEqNoCase(g_mapPath[i], src) ||
+            strEqNoCase(g_mapBid[i], bid)) {
             g_mapN--;
             if (i < g_mapN) {
                 snprintf(g_mapBid[i], sizeof(g_mapBid[0]), "%s", g_mapBid[g_mapN]);
@@ -1152,9 +1157,15 @@ static int bindIconTo(const char *bid, const char *srcPath) {
     /* 成功前先记旧条目(同 bid 旧图/同图旧 ID),mapSet 后清理 */
     char (*oldPaths)[MAX_PATH] =
         (char (*)[MAX_PATH])calloc((size_t)(g_mapN > 0 ? g_mapN : 1), sizeof(char[MAX_PATH]));
+    char (*oldBids)[160] =
+        (char (*)[160])calloc((size_t)(g_mapN > 0 ? g_mapN : 1), sizeof(char[160]));
     int oldN = 0;
-    if (!oldPaths && g_mapN > 0)
-        appLog("手动绑定:旧条目清单分配失败,旧条目未清理 bid=%s", bid);
+    if ((!oldPaths || !oldBids) && g_mapN > 0) {
+        /* 旧条目清单拿不到就无法保证防双绑:不绑不假成功,旧映射不动 */
+        appLog("手动绑定:旧条目清单分配失败,取消绑定 bid=%s", bid);
+        unlink(dst); free(oldPaths); free(oldBids);
+        return -1;
+    }
     if (oldPaths) {
         for (int i = 0; i < g_mapN; i++) {
             char t2[20];
@@ -1162,20 +1173,34 @@ static int bindIconTo(const char *bid, const char *srcPath) {
             int sameIcon = strEqNoCase(g_mapPath[i], srcPath) ||
                 (manualBindToken(g_mapPath[i], t2, sizeof(t2)) &&
                  strcmp(t2, tok) == 0);
-            if ((sameBid || sameIcon) && !strEqNoCase(g_mapPath[i], dst))
+            if ((sameBid || sameIcon) && !strEqNoCase(g_mapPath[i], dst)) {
+                snprintf(oldBids[oldN], sizeof(oldBids[0]), "%s", g_mapBid[i]);
                 snprintf(oldPaths[oldN++], sizeof(oldPaths[0]), "%s", g_mapPath[i]);
+            }
         }
     }
     if (!mapSet(bid, dst)) {
         unlink(dst);   /* 新副本删掉,旧映射与旧文件原样保留 */
-        free(oldPaths);
+        free(oldPaths); free(oldBids);
         appLog("手动绑定失败:映射写入失败 bid=%s", bid);
         return -1;
     }
+    int cleanFail = 0;
     for (int i = 0; i < oldN; i++) {
-        if (!mapRemoveIconExact(oldPaths[i]))
+        /* mapSet 已清同 bid/同 src 内存+DB 条目;这里清的是同内容
+           哈希旧副本等残留。清理失败不再只记日志报成功:重试一次,
+           仍失败走回滚并返回 -2(调用方回 ok:false/partial)。 */
+        int stillThere = 0;
+        for (int k = 0; k < g_mapN; k++)
+            if (strEqNoCase(g_mapPath[k], oldPaths[i]) &&
+                !strEqNoCase(g_mapPath[k], dst)) stillThere = 1;
+        if (stillThere && !mapRemoveIconExact(oldPaths[i]) &&
+            !mapRemoveIconExact(oldPaths[i])) {
+            cleanFail++;
             appLog("手动绑定:旧条目清理失败 path=%s", oldPaths[i]);
-        else if (isManualBindPath(oldPaths[i])) {
+            continue;
+        }
+        if (isManualBindPath(oldPaths[i])) {
             /* 旧自有副本无其他映射引用才删文件 */
             int stillUsed = 0;
             for (int k = 0; k < g_mapN; k++)
@@ -1183,7 +1208,20 @@ static int bindIconTo(const char *bid, const char *srcPath) {
             if (!stillUsed) unlink(oldPaths[i]);
         }
     }
-    free(oldPaths);
+    if (cleanFail > 0) {
+        /* 回滚:撤新绑定,按快照恢复旧条目(尽力;恢复也失败日志明示,
+           返回值仍是失败,绝不假报绑定成功/留双绑装没事) */
+        int rbOk = mapRemoveIconExact(dst);
+        for (int i = 0; i < oldN; i++)
+            if (oldBids[i][0] && !mapSet(oldBids[i], oldPaths[i]))
+                rbOk = 0;
+        if (rbOk) unlink(dst);
+        appLog("手动绑定:清理失败已回滚 cleanFail=%d rollbackOk=%d bid=%s",
+               cleanFail, rbOk, bid);
+        free(oldPaths); free(oldBids);
+        return -2;
+    }
+    free(oldPaths); free(oldBids);
     return 1;
 }
 

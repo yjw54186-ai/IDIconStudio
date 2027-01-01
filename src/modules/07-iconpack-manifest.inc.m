@@ -33,6 +33,7 @@ static int  g_packDisabled[MAX_PACK];            /* 1=内置素材被手动停�
 static int  g_packIconN[MAX_PACK];
 static int  g_writePackIdx = -1;                 /* 包级「写入/重写 ID」确认弹窗对应的包下标 */
 static int  g_packN;
+static int g_packOverflowN;   /* 超 MAX_PACK 未登记的包数(packsScan 现算,38 回 truncated 字段) */
 static char g_cleanDir[MAX_PATH];                /* 无 ID 副本根目录 Documents/图标包_无ID */
 static int  g_curPack = -1;      /* 当前选中的包 */
 static int  g_scopeAll = 0;      /* 0 = 只用当前包，1 = 用全部包 */
@@ -227,6 +228,7 @@ static int packNameKnown(const char *nm) {
 
 static void packsScan(void) {
     g_packN = 0;
+    g_packOverflowN = 0;
     iconsDirPath();
     cleanDirPath();
     /* pack.loose-migrate 旧未分组根目录散图迁移成独立分组:保留原始包,
@@ -297,7 +299,8 @@ static void packsScan(void) {
             char fullB[MAX_PATH];
             snprintf(fullB, sizeof(fullB), "%s/%s", g_cleanDir, nm);
             const char *b = dirExists(fullB) ? fullB : NULL;
-            packRegisterCnt(nm, fullA, b, b ? -1 : cnt);
+            if (packRegisterCnt(nm, fullA, b, b ? -1 : cnt) < 0)
+                g_packOverflowN++;   /* 超 32 包未登记,明示不静默丢 */
         }
     }
     /* B 目录里 A 没收录的无 ID 副本，也补进来（rawPath 为空） */
@@ -312,9 +315,11 @@ static void packsScan(void) {
             if (!dirExists(fullB)) continue;
             int bcnt = countImagesIn(fullB);
             if (bcnt == 0) continue;
-            packRegisterCnt(nm, NULL, fullB, bcnt);
+            if (packRegisterCnt(nm, NULL, fullB, bcnt) < 0)
+                g_packOverflowN++;
         }
     }
+    if (loose && g_packN >= MAX_PACK) g_packOverflowN++;
     if (loose && g_packN < MAX_PACK) {
         snprintf(g_packName[g_packN], sizeof(g_packName[0]), "未分组");
         snprintf(g_packPath[g_packN], sizeof(g_packPath[0]), "%s", g_iconDir);

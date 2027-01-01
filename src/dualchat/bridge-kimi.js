@@ -46,7 +46,8 @@
       'textarea[placeholder*="Kimi"]', '.chat-input-editor[contenteditable="true"]', 'textarea', '[contenteditable="true"]'],
     sendSelectors: ['[class*="send-button"]', '[class*="sendButton"]', 'button[aria-label*="发送"]',
       '[role="button"][aria-label*="发送"]', 'button[type="submit"]'],
-    stopSelectors: ['[class*="stop-button"]', 'button[aria-label*="停止"]'],
+    stopSelectors: ['[class*="stop-button"]', '[class*="stop-btn"]', '[class*="stopBtn"]',
+      'button[aria-label*="停止"]', 'button[aria-label*="Stop"]'],
     newSelectors: ['[class*="new-chat"]'],
     attachSelectors: ['[class*="upload"]', 'button[aria-label*="上传"]', '[class*="attach"]'],
     regenSelectors: ['[class*="regenerate"]'],
@@ -319,7 +320,16 @@
       if (node.nodeType === 3) { out.push(cleanCiteText(node.nodeValue)); return; }
       if (node.nodeType !== 1) return;
       var tag = node.tagName.toLowerCase();
-      if (tag === 'script' || tag === 'style' || tag === 'button' || tag === 'svg') return;
+      if (tag === 'script' || tag === 'style' || tag === 'svg') return;
+      if (tag === 'button') {
+        /* 选项题回复若渲染成可点按钮(A. …/B. …),整钮跳过会把
+           选项行刮丢;只保留选项形态按钮文本,操作行钮(朗读/
+           复制/重新生成/赞踩)仍跳过 */
+        var btnT431 = txt(node).replace(/\s+/g, ' ').trim();
+        if (/^(?:[A-H][.、)）:：]|[(（][A-H][)）])\s*\S/.test(btnT431))
+          out.push('\n' + btnT431 + '\n');
+        return;
+      }
       /* hidden mirror/animation copies (Kimi user bubble x5, build177):
          aria-hidden / hidden / inline display:none never body text */
       if (node !== root && node.getAttribute) {
@@ -434,12 +444,53 @@
       }
       if (/^h[1-6]$/.test(tag)) { out.push('\n' + '#'.repeat(+tag[1]) + ' '); kids(node, inLi); out.push('\n'); return; }
       if (tag === 'ol' || tag === 'ul') {
+        /* 选项列表常是 <ol type="A">:旧版一律改写成 1.2.3.,
+           A/B/C 选项字母丢失,用户答「选A」与正文对不上。
+           按 type/list-style 还原字母/罗马标记,start 亦尊重 */
+        var olType431 = '';
+        if (tag === 'ol' && node.getAttribute) {
+          olType431 = (node.getAttribute('type') || '').trim();
+          if (!olType431) {
+            var olStyle431 = node.getAttribute('style') || '';
+            if (/upper-alpha/i.test(olStyle431)) olType431 = 'A';
+            else if (/lower-alpha/i.test(olStyle431)) olType431 = 'a';
+            else if (/upper-roman/i.test(olStyle431)) olType431 = 'I';
+            else if (/lower-roman/i.test(olStyle431)) olType431 = 'i';
+          }
+        }
         var idx = 0;
+        if (tag === 'ol' && node.getAttribute) {
+          var olStart431 = parseInt(node.getAttribute('start'), 10);
+          if (!isNaN(olStart431)) idx = olStart431 - 1;
+        }
+        var olMark431 = function (n431) {
+          if (olType431 === 'A' || olType431 === 'a') {
+            var s431 = '', m431 = n431;
+            if (m431 < 1) m431 = 1;
+            while (m431 > 0) {
+              m431--;
+              s431 = String.fromCharCode(65 + (m431 % 26)) + s431;
+              m431 = Math.floor(m431 / 26);
+            }
+            return (olType431 === 'a' ? s431.toLowerCase() : s431) + '. ';
+          }
+          if (olType431 === 'I' || olType431 === 'i') {
+            var rn431 = [[1000,'M'],[900,'CM'],[500,'D'],[400,'CD'],
+              [100,'C'],[90,'XC'],[50,'L'],[40,'XL'],[10,'X'],[9,'IX'],
+              [5,'V'],[4,'IV'],[1,'I']], rs431 = '', rv431 = n431;
+            for (var ri431 = 0; ri431 < rn431.length; ri431++)
+              while (rv431 >= rn431[ri431][0]) {
+                rs431 += rn431[ri431][1]; rv431 -= rn431[ri431][0];
+              }
+            return (olType431 === 'i' ? rs431.toLowerCase() : rs431) + '. ';
+          }
+          return n431 + '. ';
+        };
         for (var ci = 0; ci < node.childNodes.length; ci++) {
           var ch = node.childNodes[ci];
           if (ch.nodeType === 1 && ch.tagName.toLowerCase() === 'li') {
             idx++;
-            out.push('\n' + (tag === 'ol' ? idx + '. ' : '- '));
+            out.push('\n' + (tag === 'ol' ? olMark431(idx) : '- '));
             kids(ch, true);
           } else walk(ch, inLi);
         }
@@ -865,12 +916,25 @@
      等上传/发送钮可用再走原doSend/点发送钮。发送路径永不click
      file input本身,永不弹文件选择器。 */
   function decodeFiles300(list) {
+    /* 大附件内存:旧版 atob 整串二进制字符串 + Uint8Array + File
+       三份拷贝,24MB 文件峰值近百 MB。改分片解码(每片 256K
+       b64 字符,须 4 的倍数)直填预分配字节数组,不产生整串
+       二进制副本;解码完立即清 f.b64 释放引用(重试由原生
+       保留托盘重新下发,不靠 JS 留档)。 */
     var out = [];
     (list || []).forEach(function (f) {
       try {
-        var bin = atob(f.b64 || '');
-        var bytes = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        var b64 = String(f.b64 || '');
+        var pad = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
+        var total = Math.max(0, Math.floor(b64.length * 3 / 4) - pad);
+        var bytes = new Uint8Array(total);
+        var off = 0, CH = 262144;
+        for (var p = 0; p < b64.length; p += CH) {
+          var bin = atob(b64.slice(p, p + CH));
+          for (var i = 0; i < bin.length && off < total; i++)
+            bytes[off++] = bin.charCodeAt(i);
+        }
+        f.b64 = '';
         out.push(new File([bytes], f.name || 'attachment',
           { type: f.mime || 'application/octet-stream' }));
       } catch (e) { sendLog('files300-decode-fail', String(e && e.message)); }
@@ -891,32 +955,52 @@
      upload/file类卡)出现且无上传中/进度,才算上传落位。 */
   function kimiTray431(files, base431) {
     var scope = kimiComposerScope431();
-    if (!scope) return { seen: false, uploading: false };
+    if (!scope) return { seen: false, uploading: false, chipN: 0,
+      imgN: 0, fileSeen: false };
+    /* 草稿文字不算托盘证据:用户正文含文件名/「处理中」时旧版
+       seen/uploading 恒真,附件没落位就发或上传确认永等。文件名
+       只在剔除输入框文本后的输入区里找,上传中只认托盘卡本身 */
     var scopeText = txt(scope);
+    var comp431 = composer();
+    var draft431 = comp431 ? composerText(comp431) : '';
+    if (draft431) scopeText = scopeText.split(draft431).join(' ');
     var imgN = scope.querySelectorAll ? scope.querySelectorAll('img').length : 0;
-    var chip = scope.querySelector &&
-      scope.querySelector('[class*="upload-preview"], [class*="file-preview"], ' +
-        '[class*="attachment"], [class*="file-card"], [class*="upload-item"], ' +
-        '[class*="file-item"]');
-    var chipSeen431 = !!chip && !!((chip.querySelector &&
-        chip.querySelector('img')) ||
-      (txt(chip) && !/^(上传文件|添加文件|附件)$/.test(txt(chip).trim())));
-    var seen = chipSeen431 || imgN > (base431 ? base431.imgN : 0);
-    if (!seen) {
-      for (var i = 0; i < files.length; i++) {
-        var nm = files[i].name || '';
-        var stem = nm.replace(/\.[^.]+$/, '');
-        if ((nm && scopeText.indexOf(nm) >= 0) ||
-            (stem.length >= 3 && scopeText.indexOf(stem) >= 0)) {
-          seen = true; break;
-        }
+    var chips431 = scope.querySelectorAll ? scope.querySelectorAll(
+      '[class*="upload-preview"], [class*="file-preview"], ' +
+      '[class*="attachment"], [class*="file-card"], [class*="upload-item"], ' +
+      '[class*="file-item"]') : [];
+    var chipN431 = 0, uploading = false;
+    for (var ci431 = 0; ci431 < chips431.length; ci431++) {
+      var chip = chips431[ci431];
+      var chipText431 = txt(chip);
+      var chipSeen431 = !!((chip.querySelector &&
+          chip.querySelector('img')) ||
+        (chipText431 && !/^(上传文件|添加文件|附件|\+\s*附件)$/
+          .test(chipText431.trim())));
+      if (!chipSeen431) continue;
+      chipN431++;
+      if (/上传中|处理中|解析中|正在上传/.test(chipText431) ||
+          (chip.querySelector && chip.querySelector(
+            'progress, [class*="progress"], [class*="spinner"], ' +
+            '[class*="loading"]'))) uploading = true;
+    }
+    var fileSeen431 = false;
+    for (var i = 0; i < files.length; i++) {
+      var nm = files[i].name || '';
+      var stem = nm.replace(/\.[^.]+$/, '');
+      if ((nm && scopeText.indexOf(nm) >= 0) ||
+          (stem.length >= 3 && scopeText.indexOf(stem) >= 0)) {
+        fileSeen431 = true; break;
       }
     }
-    var uploading = /上传中|处理中|解析中|正在上传/.test(scopeText) ||
-      !!(scope.querySelector &&
-         scope.querySelector('progress, [class*="progress"], ' +
-           '[class*="spinner"], [class*="loading"]'));
-    return { seen: seen, uploading: uploading };
+    /* 与注入前基线比增量:常驻附件按钮/旧托盘卡不冒充本次上传 */
+    var seen = base431
+      ? (chipN431 > (base431.chipN || 0) ||
+         imgN > (base431.imgN || 0) ||
+         (fileSeen431 && !base431.fileSeen))
+      : (chipN431 > 0 || imgN > 0 || fileSeen431);
+    return { seen: seen, uploading: uploading, chipN: chipN431,
+      imgN: imgN, fileSeen: fileSeen431 };
   }
   function injectFiles300(files) {
     /* build431 Kimi附件入口打分:输入区内/accept匹配优先,
@@ -938,17 +1022,21 @@
         if (scope431 && n === scope431) { inScope = true; break; }
         n = n.parentElement;
       }
+      if (inp.disabled) score -= 1000;
       if (inScope) score += 500;
       if (inp.multiple) score += 50;
-      if (files[0]) {
-        var type = String(files[0].type || '').toLowerCase();
-        var ext = '.' + String(files[0].name || '').split('.').pop().toLowerCase();
-        if (acc && (acc.indexOf(type) >= 0 ||
+      else if (files.length > 1) score -= 400; /* 单选入口只收首个,其余静默丢 */
+      /* 混合附件逐个验 accept:只验首个会把 PDF 注进图片入口 */
+      files.forEach(function (f431) {
+        var type = String(f431.type || '').toLowerCase();
+        var ext = '.' + String(f431.name || '').split('.').pop().toLowerCase();
+        if (!acc) return;
+        if (acc.indexOf(type) >= 0 ||
             acc.indexOf(type.split('/')[0] + '/*') >= 0 ||
-            acc.indexOf('*/*') >= 0 || acc.indexOf(ext) >= 0))
+            acc.indexOf('*/*') >= 0 || acc.indexOf(ext) >= 0)
           score += 300;
-        else if (acc) score -= 200;
-      }
+        else score -= 200;
+      });
       if (score > bestScore431) { bestScore431 = score; input = inp; }
     }
     if (input && bestScore431 > -500) {
@@ -976,71 +1064,130 @@
     }
     return '';
   }
+  /* 在途发送登记:daSendOnce 只有3s窗,多级尝试/附件上传常跑
+     >3s,宿主同 turnId 重试会并发第二份填字点击造成重复发送;
+     且短窗内 dup 回 ok=true 是未验真先报成功。在途同键只登记
+     不回执,首份终态回执为准;终态清除后同轮重试照常。 */
+  function kimiFlight443(key) {
+    var m = window.__daKimiFlight443 ||
+      (window.__daKimiFlight443 = {});
+    if (m[key]) return false;
+    m[key] = Date.now(); return true;
+  }
+  function kimiFlightDone443(key) {
+    try { if (window.__daKimiFlight443)
+      delete window.__daKimiFlight443[key]; } catch (e) {}
+  }
   function sendWithFiles300(args) {
     var text = args.text || '';
+    var turnId443 = (args && args.turnId) || '';
+    /* 游客/未登录明示失败:游客页也有尽管问输入框,旧版照常
+       注入附件点发送,网页弹登录后仍可能误报成功。登录判定
+       沿用 build431 收紧口径,不回退 */
+    if (kimiGuestLogin431()) {
+      sendLog('send-files-login-required', 'guest');
+      post('sendResult', { turnId: turnId443, ok: false,
+        method: 'login-required',
+        detail: '未登录/游客状态，附件和消息没发送，请先登录 Kimi 后重试' });
+      post('error', '未登录/游客状态，消息没发送，请先登录 Kimi');
+      checkLogin();
+      return;
+    }
+    var epoch443 = window.__daSendEpoch443 || 0;
+    var filesStopped443 = false;
+    var daFilesStop443 = function () {
+      if (filesStopped443) return; filesStopped443 = true;
+      kimiFlightDone443(sendKey347);
+      daSendRelease347(sendKey347);
+      post('sendResult', { turnId: turnId443, ok: false,
+        method: 'stopped443', detail: '已停止，附件未发送' });
+    };
     var sig347 = daAttachSig347(args.files); /*347*/
     var sendKey347 = '347|' +
-      String(text).replace(/\s+/g, ' ').trim() + '|' + sig347; /*347*/
+      String(text).replace(/\s+/g, ' ').trim() + '|' + sig347 +
+      '|' + turnId443; /*347 幂等键带turnId:同文连发不同轮不互吞,同轮重试才去重*/
+    if (!kimiFlight443(sendKey347)) {
+      sendLog('send-files-inflight443', 'skip-no-result');
+      return; /* 首份在途,等其终态回执,不先报成功 */
+    }
     if (!daSendOnce347(sendKey347)) {
+      kimiFlightDone443(sendKey347);
       sendLog('send-files-dup347', 'skip');
-      post('sendResult', { ok: true, method: 'already-sent',
+      post('sendResult', { turnId: turnId443, ok: true, method: 'already-sent',
         detail: 'build347 同文本/附件短窗内已发送，未二次转发' });
       return;
     }
     var files = decodeFiles300(args.files || []);
     if (!files.length) {
-      if (text) { doSend(text, false, sig347, true); return; } /*347*/
+      if (text) { doSend(text, false, sig347, true, turnId443); return; } /*347*/
+      kimiFlightDone443(sendKey347);
       daSendRelease347(sendKey347);
-      post('sendResult', { ok: false, method: 'files300',
+      post('sendResult', { turnId: turnId443, ok: false, method: 'files300',
         detail: '附件数据没传到网页层，没发送' });
       return;
     }
-    var scope0 = kimiComposerScope431();
-    var base431 = { imgN: scope0 && scope0.querySelectorAll
-      ? scope0.querySelectorAll('img').length : 0 };
+    var base431 = kimiTray431(files, null); /* 注入前托盘基线 */
     var baseSnap431 = messageSnapshot();
     var baseUsers431 = baseSnap431.users.length;
     var baseGen431 = baseSnap431.generating;
     var baseUserEntries431 = lastEntries.filter(function (e) {
       return e.msg && e.msg.role === 'user'; }).length;
+    var baseStop443 = !!stopButton(); /* 残留停止钮不算生成证据 */
     sendLog('files300-start', 'n=' + files.length + ' textLen=' + text.length);
     var how = injectFiles300(files);
     if (!how) {
       sendLog('files300-failed', 'no-input-no-composer');
+      kimiFlightDone443(sendKey347);
       daSendRelease347(sendKey347);
-      post('sendResult', { ok: false, method: 'files300',
+      post('sendResult', { turnId: turnId443, ok: false, method: 'files300',
         detail: '网页附件入口没找到，附件没发出去（未弹文件选择）' });
       post('error', '网页附件入口没找到，附件没发出去');
       return;
     }
     sendLog('files300-injected', how);
+    var maxAtt443 = 0;
     function verifyFiles431(left, method431) {
       var ev431 = '';
       try {
         scrapeMessages(true);
-        var snap431 = messageSnapshot();
         var userEntries431 = lastEntries.filter(function (e) {
           return e.msg && e.msg.role === 'user'; });
         var lastUser431 = userEntries431[userEntries431.length - 1];
-        if (!baseGen431 && isGenerating()) ev431 = 'generation-started';
-        else if (userEntries431.length > baseUserEntries431 &&
-                 lastUser431 &&
-                 ((lastUser431.msg.attachments || []).length ||
-                  (lastUser431.msg.content || '').trim()))
-          ev431 = 'user-turn-appeared';
-        else if (snap431.users.length > baseUsers431)
-          ev431 = 'user-message-appeared';
+        var attN443 = (userEntries431.length > baseUserEntries431 &&
+          lastUser431)
+          ? (lastUser431.msg.attachments || []).length : 0;
+        if (attN443 > maxAtt443) maxAtt443 = attN443;
+        /* build443 只认刮回证据:新用户轮带附件上屏(附件-only
+           正文可空),或新停止钮+托盘已清。旧版生成态优先且
+           用户条数增长即算,残留停止/旧轮重计数会假成功;
+           部分上屏继续等,超时明示x/y不报成功 */
+        var trayGone443 = !kimiTray431(files, base431).seen;
+        if (attN443 >= files.length)
+          ev431 = 'user-turn-attachments';
+        else if (!baseGen431 && !baseStop443 && stopButton() &&
+                 trayGone443 && attN443 >= 1)
+          ev431 = 'generation-started+tray-cleared';
+        else if (!baseGen431 && !baseStop443 && stopButton() &&
+                 trayGone443 &&
+                 userEntries431.length > baseUserEntries431)
+          ev431 = 'user-turn+generation+tray-cleared';
       } catch (e431) {}
       if (ev431) {
+        kimiFlightDone443(sendKey347);
+        kimiNewRound443(); /* 附件发送成功=新一轮清锁存 */
         sendLog('files300-verified', method431 + ' ' + ev431);
-        post('sendResult', { ok: true, method: 'files300',
+        post('sendResult', { turnId: turnId443, ok: true, method: 'files300',
           detail: '附件已发送（' + ev431 + '）' });
         return;
       }
       if (left <= 0) {
+        kimiFlightDone443(sendKey347);
         daSendRelease347(sendKey347);
-        post('sendResult', { ok: false, method: 'files300',
-          detail: '附件点了发送但网页没出现新一轮/生成态，没确认发出' });
+        post('sendResult', { turnId: turnId443, ok: false, method: 'files300',
+          detail: maxAtt443 > 0
+            ? '附件只确认上屏 ' + maxAtt443 + '/' + files.length +
+              ' 个，未确认全部发出，请展开网页版确认（未重复发送）'
+            : '附件点了发送但网页没出现新一轮/生成态，没确认发出' });
         post('error', '附件没确认发出，请重试');
         return;
       }
@@ -1051,6 +1198,19 @@
        稳定2拍才发;15s没确认报失败,不单独发文字丢附件。 */
     var polls = 0, stable431 = 0;
     var go = function () {
+      if (epoch443 !== (window.__daSendEpoch443 || 0)) {
+        daFilesStop443(); return; /* 点停止后上传确认循环不再点发送 */
+      }
+      if (kimiLoginModal431()) {
+        kimiFlightDone443(sendKey347);
+        daSendRelease347(sendKey347);
+        post('sendResult', { turnId: turnId443, ok: false,
+          method: 'login-required',
+          detail: '网页弹出登录（手机号验证码），附件和消息没发送，请先登录后重试' });
+        post('error', '网页弹出登录，消息没发送，请先登录 Kimi');
+        checkLogin();
+        return;
+      }
       polls++;
       var tray431 = kimiTray431(files, base431);
       var b = null;
@@ -1060,19 +1220,21 @@
       else stable431 = 0;
       if (stable431 < 2) {
         if (polls < 25) { setTimeout(go, 600); return; }
+        kimiFlightDone443(sendKey347);
         daSendRelease347(sendKey347);
         sendLog('files431-upload-unconfirmed',
           'seen=' + tray431.seen + ' uploading=' + tray431.uploading);
-        post('sendResult', { ok: false, method: 'files300',
+        post('sendResult', { turnId: turnId443, ok: false, method: 'files300',
           detail: '附件上传没确认完成（托盘预览没出现或仍在上传），没发送' });
         post('error', '附件上传没确认完成，没发送');
         return;
       }
       sendLog('files431-upload-confirmed', 'polls=' + polls);
-      if (text) { doSend(text, false, sig347, true); return; } /*347*/
+      if (text) { doSend(text, false, sig347, true, turnId443); return; } /*347*/
       if (isGenerating()) {
+        kimiFlightDone443(sendKey347);
         daSendRelease347(sendKey347);
-        post('sendResult', { ok: false, method: 'files300',
+        post('sendResult', { turnId: turnId443, ok: false, method: 'files300',
           detail: '网页正在生成，附件没发送（避免误点停止）' });
         return;
       }
@@ -1099,41 +1261,74 @@
     };
     setTimeout(go, 600);
   }
-  function doSend(text, isRetry, sig347, gated347) { /*347*/ try{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}catch(e){} /*349 发送优先关左菜单*/
+  function doSend(text, isRetry, sig347, gated347, turnId443) {
+    turnId443 = turnId443 || '';
+    var epoch443 = window.__daSendEpoch443 || 0; /*347*/ try{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}catch(e){} /*349 发送优先关左菜单*/
     var c = composer();
     if (!c) {
+      kimiFlightDone443('347|' +
+        String(text || '').replace(/\s+/g, ' ').trim() + '|' +
+        (sig347 || '') + '|' + turnId443);
       sendLog('no-composer', 'input not found');
-      post('sendResult', { ok: false, method: 'none', detail: '网页版输入框没找到（未登录或页面改版）' });
+      post('sendResult', { turnId: turnId443, ok: false, method: 'none', detail: '网页版输入框没找到（未登录或页面改版）' });
       post('error', '网页版输入框没找到（未登录或页面改版）');
       checkLogin(); return;
     }
-    if (!gated347 && !daSendOnce347('347|' +
-        String(text || '').replace(/\s+/g, ' ').trim() + '|' +
-        (sig347 || ''))) { /*347 发送验证不二次转发*/
+    var norm = function (t) { return (t || '').replace(/\s+/g, ' ').trim(); };
+    var flightKey443 = '347|' + norm(text) + '|' + (sig347 || '') +
+      '|' + turnId443;
+    /* 在途检查必须在 daSendOnce 之前:否则在途重试先被3s窗
+       回 ok=true,未验真先报成功。gated=附件路径已登记在途,
+       所有权移交本函数终态清除。 */
+    if (!gated347 && !kimiFlight443(flightKey443)) {
+      sendLog('send-inflight443', 'skip-no-result');
+      return;
+    }
+    if (!gated347 && !daSendOnce347(flightKey443)) { /*347 发送验证不二次转发;键带turnId同文连发不互吞*/
+      kimiFlightDone443(flightKey443);
       sendLog('send-dup347', 'skip');
-      post('sendResult', { ok: true, method: 'already-sent',
+      post('sendResult', { turnId: turnId443, ok: true, method: 'already-sent',
         detail: 'build347 同文本/附件短窗内已发送，未二次转发' });
       return;
     }
-    var norm = function (t) { return (t || '').replace(/\s+/g, ' ').trim(); };
     var before = messageSnapshot();
     var beforeUsers = before.users;
-    if (isRetry && norm(composerText(c)) !== norm(text)) {
-      /* anti-duplicate: retry only if the page does not already show it */
+    if (isRetry && (norm(composerText(c)) !== norm(text) ||
+        norm(text).length >= 12)) {
+      /* anti-duplicate: retry only if the page does not already show it.
+         长文本(选项题等)即使草稿还留在框里,网页已有同文用户轮
+         也认已发送,不重发防重复;短文本(继续等)保留旧口径,
+         防把上一轮同文误认成本轮已发 */
       for (var i = 0; i < beforeUsers.length; i++) {
         var bu = norm(beforeUsers[i]), bw = norm(text);
         if (bu === bw || (bw && bu.length > bw.length && bu.split(bw).join('') === '')) {
+          kimiFlightDone443(flightKey443);
           sendLog('retry-already-sent', 'user message already on page, skip resend');
-          post('sendResult', { ok: true, method: 'already-sent', detail: '网页上已有该条，未重复发送' });
+          post('sendResult', { turnId: turnId443, ok: true, method: 'already-sent', detail: '网页上已有该条，未重复发送' });
           scrapeMessages(true); return;
         }
       }
+    }
+    /* 游客/未登录明示失败,不填字不点发送:旧版游客照常多级
+       点击,网页弹登录/清草稿后靠助手计数波动误报成功,
+       原生乐观气泡永等回复。判定沿用 build431 收紧口径 */
+    if (kimiGuestLogin431()) {
+      kimiFlightDone443(flightKey443);
+      daSendRelease347('347|' + norm(text) + '|' + (sig347 || '') +
+        '|' + turnId443);
+      sendLog('send-login-required', 'guest');
+      post('sendResult', { turnId: turnId443, ok: false,
+        method: 'login-required',
+        detail: '未登录/游客状态，消息没发送，请先登录 Kimi 后重试' });
+      post('error', '未登录/游客状态，消息没发送，请先登录 Kimi');
+      checkLogin();
+      return;
     }
     sendLog('start', 'retry=' + !!isRetry + ' len=' + text.length + ' composer=' + composerSel());
     var preCorner = geometricSendButton(c, true);
     preCornerFp = btnFingerprint(preCorner);
     sendLog('corner-before', describeBtn(preCorner) + ' fp=' + preCornerFp.slice(0, 60));
-    var sendKey431 = '347|' + norm(text) + '|' + (sig347 || '');
+    var sendKey431 = '347|' + norm(text) + '|' + (sig347 || '') + '|' + turnId443;
     var fillStrategy = 'already';
     if (norm(composerText(c)) !== norm(text)) fillStrategy = setComposerValue(c, text);
     var fillMatched431 = norm(composerText(c)) === norm(text);
@@ -1142,6 +1337,13 @@
     var baseline = beforeUsers.length;
     var baseAssistants = before.assistants.length;
     var baseLastAssistant = baseAssistants ? norm(before.assistants[baseAssistants - 1]) : '';
+    /* 停止钮漏检时上一轮仍在思考:生成/助手证据不能拿上一轮
+       的流式增长冒充本轮已发送(框清空+助手变长假成功) */
+    var baseStop443 = !!stopButton(); /* 残留停止钮不算本轮生成证据 */
+    var baseLatched443 = kimiDoneLatched443();
+    /* 定稿锁存窗内残留停止/思考不是上一轮仍在生成 */
+    var beforeGen431 = !baseLatched443 &&
+      (!!before.generating || kimiThinkingActive431());
     /* Multi-signal verify (any one wins): composer cleared is NOT reliable
        on contenteditable composers that remount or keep placeholder text
        (Muse sent fine yet was marked failed, 1.1.10). Also accept the user
@@ -1169,28 +1371,46 @@
           norm(snap.users[snap.users.length - 1]).indexOf(norm(text)) >= 0)
         return 'user-message-appeared';
       if (!cleared431) return '';
-      if (!before.generating && snap.generating) return 'generation-started';
-      if (!before.generating && snap.assistants.length > baseAssistants)
+      /* build443 锁存窗内紧发下一条:框已清空后清锁存恢复真实
+         判定;生成证据只认新停止钮,上一轮助手增长不假成功 */
+      if (kimiDoneLatched443()) {
+        kimiNewRound443(); snap = messageSnapshot();
+      }
+      if (!beforeGen431 && !baseStop443 &&
+          (stopButton() || kimiThinkingActive431()))
+        return 'generation-started';
+      if (baseLatched443) return '';
+      /* 只认助手轮数增长(快照已按轮去嵌套),不认末条变长:
+         上一轮流式/猜你想问追加都会让末条变长,旧版据此在
+         本轮根本没发出去时误报成功,原生永等不到回复 */
+      if (!beforeGen431 && snap.assistants.length > baseAssistants &&
+          norm(snap.assistants[snap.assistants.length - 1]) !== baseLastAssistant)
         return 'assistant-reply-appeared';
-      if (!before.generating && snap.assistants.length && baseAssistants &&
-          norm(snap.assistants[snap.assistants.length - 1]) !== baseLastAssistant &&
-          norm(snap.assistants[snap.assistants.length - 1]).length > baseLastAssistant.length)
-        return 'assistant-reply-growing';
       return '';
+    }
+    /* 框里已无原文(已发送清框/网页清草稿)时任何一级都不再点:
+       同位钮可能已变停止钮,空框 Enter/表单也发不出东西,
+       只会取消生成或重复提交。定案交给 verified 轮询 */
+    function composerHasText431() {
+      if (!norm(text)) return true;
+      var cc431 = composer();
+      return !!cc431 && norm(composerText(cc431)) === norm(text);
     }
     var attempts = [
       { name: 'pointer-click', run: function () {
-          if (isGenerating()) return false; /* build431 生成中同位是停止钮 */
+          if (isGenerating() || !composerHasText431()) return false; /* build431 生成中同位是停止钮 */
           var b = sendButton(); sendLog('attempt-pointer', describeBtn(b));
           if (!b) return false; pointerClick(b); return true; } },
       { name: 'native-click', run: function () {
-          if (isGenerating()) return false;
+          if (isGenerating() || !composerHasText431()) return false;
           var b = sendButton(); sendLog('attempt-click', describeBtn(b));
           if (!b) return false; b.click(); return true; } },
       { name: 'enter-key', run: function () {
+          if (!composerHasText431()) return false;
           var cc = composer(); sendLog('attempt-enter', cc ? cc.tagName : 'none');
           if (!cc) return false; enterKey(cc); return true; } },
       { name: 'form-submit', run: function () {
+          if (!composerHasText431()) return false;
           var cc = composer();
           var form = cc && cc.closest ? cc.closest('form') : null;
           sendLog('attempt-form', form ? 'form found' : 'no form');
@@ -1198,7 +1418,7 @@
           if (form.requestSubmit) form.requestSubmit(); else form.submit();
           return true; } },
       { name: 'pointer-click-2', run: function () {
-          if (isGenerating()) return false;
+          if (isGenerating() || !composerHasText431()) return false;
           var b = sendButton(); sendLog('attempt-pointer2', describeBtn(b));
           if (!b) return false; pointerClick(b); return true; } },
       { name: 'refill-chars-click', run: function () {
@@ -1237,10 +1457,14 @@
           }
           return false; } }
     ];
+    var finished443 = false;
     function finish(ok, method, detail) {
+      if (finished443) return; finished443 = true; /* 回执只发一次,停止/迟到验证不双报 */
+      kimiFlightDone443(flightKey443);
+      if (ok) kimiNewRound443(); /* build443 发送成功=新一轮清锁存 */
       if (!ok) daSendRelease347(sendKey431);
       sendLog(ok ? 'verified' : 'failed', 'method=' + method + ' ' + detail);
-      post('sendResult', { ok: ok, method: method, detail: detail });
+      post('sendResult', { turnId: turnId443, ok: ok, method: method, detail: detail });
       setTimeout(function () { scrapeMessages(true); }, 500);
     }
     /* Attempts exhausted is not yet failure: slow sites clear the composer
@@ -1251,17 +1475,43 @@
       var v = verified();
       sendLog('poll-verify', 'left=' + left + ' result=' + (v || 'not-yet'));
       if (v) { finish(true, 'poll', v); return; }
+      if (kimiLoginModal431()) {
+        finish(false, 'login-required',
+          '网页弹出登录（手机号验证码），消息没发送，请先登录后重试');
+        checkLogin(); return;
+      }
+      if (epoch443 !== (window.__daSendEpoch443 || 0)) {
+        finish(false, 'stopped443', '已停止，发送未完成'); return;
+      }
       scrapeMessages(true);
-      if (left <= 0) { finish(false, 'all', '多级发送均未生效（按钮/Enter/表单都试过，轮询无回复）'); return; }
+      if (left <= 0) {
+        finish(false, 'all', fillMatched431
+          ? '多级发送均未生效（按钮/Enter/表单都试过，网页没出现新一轮）'
+          : '文字没能填进网页输入框，消息没发送');
+        return;
+      }
       setTimeout(function () { pollVerify(left - 1); }, 700);
     }
     function runAttempt(idx, genWaits431) {
+      if (epoch443 !== (window.__daSendEpoch443 || 0)) {
+        finish(false, 'stopped443', '已停止，发送未完成'); return;
+      }
       if (idx >= attempts.length) { pollVerify(11); return; }
       var v = verified();
       if (v && idx > 0) { finish(true, attempts[idx - 1].name, v); return; }
+      if (kimiLoginModal431()) {
+        finish(false, 'login-required',
+          '网页弹出登录（手机号验证码），消息没发送，请先登录后重试');
+        checkLogin(); return;
+      }
+      /* 已点过一级且框里已无原文:后续级别点空框/停止钮无益
+         且有取消生成风险,直接轮询定案(气泡迟到仍能认账) */
+      if (idx > 0 && norm(text) && !composerHasText431() &&
+          !isGenerating()) { pollVerify(11); return; }
       /* build431 多级重试生成中会点停止取消生成:每级前查
-         生成态,生成中只等不点,等满约32s走轮询定案。 */
-      if (isGenerating()) {
+         生成态,生成中只等不点,等满约32s走轮询定案。思考中
+         指示在场而停止钮漏检时同样只等,不点同位停止钮 */
+      if (isGenerating() || kimiThinkingActive431()) {
         if ((genWaits431 || 0) < 40) {
           sendLog('gen-wait431', 'idx=' + idx + ' waits=' + (genWaits431 || 0));
           setTimeout(function () {
@@ -1288,6 +1538,11 @@
        with pointer stages skipping a suspect mic via sendButton(). */
     var fillStages = ['paste', 'chars', 'native'], loggedFound = false;
     (function waitStage(stage, waited) {
+      if (kimiLoginModal431()) {
+        finish(false, 'login-required',
+          '网页弹出登录（手机号验证码），消息没发送，请先登录后重试');
+        checkLogin(); return;
+      }
       var b = sendButton();
       if (b && !loggedFound) { loggedFound = true; sendLog('button-found', describeBtn(b)); }
       if (b && btnEnabled(b)) {
@@ -1317,24 +1572,160 @@
       setTimeout(function () { waitStage(stage, waited + 150); }, 150);
     })(0, 0);
   }
-  function stopButton() {
-    /* build431 停止钮同排除历史:标题「停止生成」的会话不算生成中 */
-    var cands = qAllUnion(CFG.stopSelectors || []);
-    for (var i = 0; i < cands.length; i++) {
-      var b = cands[i];
-      if (visible(b) && !kimiInHistory431(b) && b.tagName !== 'A') return b;
+  /* 强登录证据:手机号+验证码弹窗在场。游客判定(build431)
+     的弱证据(登录钮+无头像)只在发送前拦;发送途中只认强
+     证据停手,防已登录页残留登录字样误杀在途发送 */
+  function kimiLoginModal431() {
+    try {
+      var tels = document.querySelectorAll(
+        'input[type="tel"], input[placeholder*="手机号"]');
+      for (var j = 0; j < tels.length; j++) {
+        if (!visible(tels[j])) continue;
+        var box = tels[j].closest &&
+          tels[j].closest('[role="dialog"], [class*="modal"], [class*="login"]');
+        var scopeText = box ? txt(box) : txt(tels[j].parentElement);
+        if (/验证码|短信登录|获取验证码/.test(scopeText || '')) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  /* build443 定稿锁存(DeepSeek同病推广,按Kimi信号适配):
+     gen原为瞬时!!stopButton(),定稿后残留停止钮会把已done
+     轮次拉回gen=1弹恢复提示。Kimi另有思考中指示作发送守卫
+     第二证据:定稿帧须停止钮与思考中都熄灭才置锁存(思考
+     停顿期停止钮抖动消失不误锁存),锁存窗内残留思考标签
+     也不再拦发送。逃逸只认真新一轮(用户条数增加/桥发送
+     成功/重新生成或编辑重发已点)或末条实质增长>64字。 */
+  var kimiDone443 = { at: 0, cid: '', userN: 0, maxLen: 0 };
+  var kimiPrevGen443 = false, kimiPrevCid443 = '', kimiMaxLen443 = 0;
+  function kimiDoneLatched443() {
+    if (!kimiDone443.at) return false;
+    if (kimiDone443.cid !== location.pathname ||
+        Date.now() - kimiDone443.at > 12000) {
+      kimiDone443.at = 0; return false;
     }
+    return true;
+  }
+  function kimiNewRound443() {
+    kimiDone443.at = 0; kimiMaxLen443 = 0;
+  }
+  function kimiGen443(messages) {
+    var cid443 = location.pathname;
+    if (kimiPrevCid443 && kimiPrevCid443 !== cid443) {
+      kimiNewRound443(); kimiPrevGen443 = false;
+    }
+    kimiPrevCid443 = cid443;
+    var userN443 = 0, i443;
+    for (i443 = 0; i443 < messages.length; i443++)
+      if (messages[i443].role === 'user') userN443++;
+    /* 末条助手而非末条消息:助手后挂猜你想问/追问条时旧版
+       last 是 user,定稿锁存永不置,残留停止钮把 done 拉回生成中 */
+    var last443 = null;
+    for (i443 = messages.length - 1; i443 >= 0; i443--)
+      if (messages[i443].role !== 'user') { last443 = messages[i443]; break; }
+    var lastLen443 = last443
+      ? (last443.content || '').length +
+        (last443.thinking || '').length : 0;
+    if (kimiDoneLatched443() &&
+        (userN443 > kimiDone443.userN ||
+         lastLen443 > kimiDone443.maxLen + 64))
+      kimiNewRound443();
+    var gen443 = isGenerating();
+    if (gen443 && lastLen443 > kimiMaxLen443)
+      kimiMaxLen443 = lastLen443;
+    if (kimiPrevGen443 && !gen443 && last443) {
+      if (kimiThinkingActive431()) {
+        /* 思考仍在进行:不定稿不锁存,prevGen保持待定稿帧 */
+        return gen443;
+      }
+      kimiDone443 = { at: Date.now(), cid: cid443, userN: userN443,
+        maxLen: Math.max(kimiMaxLen443, lastLen443) };
+      kimiMaxLen443 = 0;
+    }
+    kimiPrevGen443 = gen443;
+    return gen443;
+  }
+  /* 思考中指示:停止钮漏检(类名/标签改版)时生成态的第二
+     证据。只认思考类容器内短文本的进行时措辞,思考已完成
+     与正文引用不算,防误判生成中卡死发送 */
+  function kimiThinkingActive431() {
+    if (kimiDoneLatched443()) return false; /* 定稿后残留思考标签不拦 */
+    try {
+      var els = qAllUnion(CFG.thinkingSelectors || []);
+      for (var i = 0; i < els.length; i++) {
+        if (!visible(els[i]) || kimiInHistory431(els[i])) continue;
+        var t = txt(els[i]).replace(/\s+/g, '');
+        if (t.length > 80) continue;
+        if (/^(思考中|正在思考|深度思考中|生成中|正在生成|回答中|Thinking|Generating)/i
+              .test(t)) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  function stopButton() {
+    /* build431 停止钮同排除历史:标题「停止生成」的会话不算生成中。
+       另防两类误判卡死生成态:①操作行「停止朗读」等媒体停止
+       (aria 含停止被宽选择器命中)不是生成停止;②消息区里
+       远离输入区的 stop 类元素不算,真停止钮在输入区同排/
+       紧邻上方(图标钮或停止生成药丸)。精确「停止生成/
+       Stop generating」标签位置不限。英文标签旧版全漏,
+       生成判定恒假、发送尝试会点同位停止钮 */
+    /* 输入区矩形500ms缓存:isGenerating高频调用,不每回全扫输入框 */
+    var crCache431 = window.__daComposerRect431;
+    var cr = null;
+    if (crCache431 && Date.now() - crCache431.at < 500) cr = crCache431.rect;
+    else {
+      var c431 = composer();
+      cr = c431 && c431.getBoundingClientRect
+        ? c431.getBoundingClientRect() : null;
+      window.__daComposerRect431 = { at: Date.now(), rect: cr };
+    }
+    function stopOk431(b) {
+      if (!visible(b) || kimiInHistory431(b) || b.tagName === 'A')
+        return false;
+      var lab = ((b.getAttribute && (b.getAttribute('aria-label') || '')) || '').trim();
+      var ttl431 = ((b.getAttribute && (b.getAttribute('title') || '')) || '').trim();
+      var bt = txt(b).trim();
+      if (/朗读|播放|语音|录音|read\s*aloud|voice|audio|record/i
+            .test(lab + ' ' + ttl431 + ' ' + bt)) return false;
+      if (lab === '停止生成' || bt === '停止生成' || ttl431 === '停止生成' ||
+          /^stop\s+generating$/i.test(lab) ||
+          /^stop\s+generating$/i.test(ttl431) ||
+          /^stop\s+generating$/i.test(bt)) return true;
+      if (!cr) return true;
+      var r = b.getBoundingClientRect();
+      if (r.top < cr.top - 160 || r.top > cr.bottom + 90) return false;
+      if (r.left < cr.left + cr.width * 0.3) return false;
+      return true;
+    }
+    var cands = qAllUnion(CFG.stopSelectors || []);
+    for (var i = 0; i < cands.length; i++)
+      if (stopOk431(cands[i])) return cands[i];
     var els = document.querySelectorAll('button, [role="button"]');
     for (var j = 0; j < els.length; j++) {
       var e = els[j];
       if (!visible(e) || kimiInHistory431(e)) continue;
-      var lab = ((e.getAttribute && (e.getAttribute('aria-label') || '')) || '').trim();
-      if (lab === '停止生成' || lab === '停止' ||
-          txt(e).trim() === '停止生成') return e;
+      var lab2 = ((e.getAttribute && (e.getAttribute('aria-label') || '')) || '').trim();
+      var ttl2 = ((e.getAttribute && (e.getAttribute('title') || '')) || '').trim();
+      /* 精确停止生成标签不依赖 stop 类名:Kimi 图标钮类名改版
+         时旧版第二轮只认裸「停止」,停止生成 aria/title 全漏 */
+      if ((lab2 === '停止' || ttl2 === '停止' ||
+           lab2 === '停止生成' || ttl2 === '停止生成' ||
+           txt(e).trim() === '停止生成' ||
+           /^stop(\s+generating)?$/i.test(lab2) ||
+           /^stop(\s+generating)?$/i.test(ttl2)) && stopOk431(e))
+        return e;
     }
     return null;
   }
-  function isGenerating() { return !!stopButton(); }
+  function isGenerating() {
+    if (kimiDoneLatched443()) return false; /* build443 定稿锁存 */
+    /* Kimi 思考阶段停止钮可能抖动/改版漏检,但「思考中」行是
+       Kimi 自己的生成信号:只认停止钮时思考期 payload 生成态
+       恒假,宿主提前定稿、长思考无心跳。思考行转「思考已完成」
+       后此证据自动熄灭,不卡定稿。 */
+    return !!stopButton() || kimiThinkingActive431();
+  }
 
   /* Cloud-PC takeover (Doubao): a large cloud screen/canvas/iframe means
      the page is a remote desktop -- canvas/cross-origin iframe cannot be
@@ -1700,7 +2091,18 @@
         .filter(function (t) { return t; });
       if (parts.length) {
         var joined = parts.join('\n\n');
-        if (joined.length >= whole.length * 0.6) return joined;
+        if (joined.length >= whole.length * 0.6) {
+          /* 选项行若在 markdown 块外(segment 兄弟节点),60%
+             覆盖率会把 A/B/C 整段丢掉只剩题干。整轮含>=2
+             选项行而拼接缺任一时回退整轮,不丢选项 */
+          var optRe431 = /(?:^|\n)\s*(?:[A-H][.、)）:：]|[(（][A-H][)）])\s*\S[^\n]*/g;
+          var wholeOpts431 = whole.match(optRe431) || [];
+          if (wholeOpts431.length >= 2 &&
+              wholeOpts431.some(function (o431) {
+                return joined.indexOf(o431.trim()) < 0;
+              })) return whole;
+          return joined;
+        }
       }
     }
     return whole;
@@ -1915,6 +2317,11 @@
     }
     return atts;
   }
+  function kimiAbs443(u) {
+    u = String(u || '');
+    if (!u || /^(https?:|data:|blob:)/i.test(u)) return u;
+    try { return new URL(u, location.href).href; } catch (e) { return u; }
+  }
   function attachmentsOf(el, role, strict340) {
     var out = [], seenA = {};
     function push(a) {
@@ -1925,23 +2332,78 @@
     for (var v = 0; v < vids.length && out.length < 10; v++) {
       var vd = vids[v];
       if (inMenuOverlay(vd) || !mediaOwns340(vd, el, role, strict340)) continue;
-      var vsrc = vd.currentSrc || vd.src || vd.getAttribute('data-src') || '';
+      var vsrc = vd.currentSrc || vd.src || vd.getAttribute('data-src') ||
+        vd.getAttribute('data-url') || '';
       if (!vsrc && vd.querySelector) {
         var sEl = vd.querySelector('source');
         if (sEl) vsrc = sEl.src || sEl.getAttribute('src') || '';
       }
-      var blob = /^(blob|data):/i.test(vsrc);
+      vsrc = kimiAbs443(vsrc);
+      var blob = !vsrc || /^(blob|data):/i.test(vsrc);
+      /* Kimi 视频预览封面常是同卡 img 而非 poster 属性:无 poster
+         时取同卡首图作 cover,原生预览不空白 */
+      var vcover431 = vd.poster || vd.getAttribute('poster') || '';
+      if (!vcover431 && vd.parentElement && vd.parentElement.querySelector) {
+        var covImg431 = vd.parentElement.querySelector('img[src]');
+        if (covImg431) vcover431 = covImg431.currentSrc || covImg431.src || '';
+      }
       push({ kind: 'video', name: (vd.getAttribute && vd.getAttribute('title')) || '视频',
-             url: blob ? '' : vsrc, cover: vd.poster || vd.getAttribute('poster') || '', blob: blob });
+             url: blob ? '' : vsrc, cover: kimiAbs443(vcover431), blob: blob });
     }
-    var imgs = el.querySelectorAll('img[src], img[data-src]');
+    /* Kimi 点击加载型视频卡:卡内只有封面 img+时长,无 video
+       元素,旧版整卡漏刮(封面图至多变普通图片附件)。认
+       video 类卡且无 video 后代,封面作 cover、blob 待 playMsg
+       在网页内真播取流。 */
+    var vc431 = el.querySelectorAll(
+      '[class*="video-card"], [class*="video-item"], [class*="video-preview"]');
+    for (var vcI431 = 0; vcI431 < vc431.length && out.length < 10; vcI431++) {
+      var vcard431 = vc431[vcI431];
+      if (inMenuOverlay(vcard431) ||
+          !mediaOwns340(vcard431, el, role, strict340)) continue;
+      if (vcard431.querySelector && vcard431.querySelector('video')) continue;
+      var vimg431 = vcard431.querySelector ?
+        vcard431.querySelector('img[src], img[data-src]') : null;
+      var vcover2 = vimg431 ? (vimg431.currentSrc || vimg431.src ||
+        vimg431.getAttribute('data-src') || '') : '';
+      var vlink431 = vcard431.getAttribute &&
+        (vcard431.getAttribute('data-url') ||
+         vcard431.getAttribute('data-href') || '');
+      if (!vlink431 && vcard431.querySelector) {
+        var va431 = vcard431.querySelector('a[href]');
+        if (va431 && /\.(mp4|mov|webm|m3u8)(\?|#|$)/i.test(va431.href || ''))
+          vlink431 = va431.href;
+      }
+      push({ kind: 'video', name: '视频',
+        url: kimiAbs443(vlink431), cover: kimiAbs443(vcover2),
+        blob: !vlink431 });
+    }
+    var imgs = el.querySelectorAll('img[src], img[data-src], img[data-original], img[srcset]');
     for (var i = 0; i < imgs.length && out.length < 10; i++) {
       var im = imgs[i];
       if (inMenuOverlay(im) || !mediaOwns340(im, el, role, strict340)) continue;
-      var src = im.currentSrc || im.src || im.getAttribute('data-src') || '';
+      /* 真图优先 data-original/data-src/srcset 最大图:src 常是
+         占位/缩略图,旧版预览下载拿到糊图或占位图 */
+      var src = im.getAttribute('data-original') ||
+        im.getAttribute('data-src') || '';
+      if (!src && im.getAttribute('srcset')) {
+        var ss431 = im.getAttribute('srcset').split(',')
+          .map(function (x431) { return x431.trim().split(/\s+/)[0]; })
+          .filter(function (x431) { return x431; });
+        if (ss431.length) src = ss431[ss431.length - 1];
+      }
+      if (!src) src = im.currentSrc || im.src || '';
+      src = kimiAbs443(src);
       if (!src || src.length > 8192) continue;
       var cls = (im.className && im.className.baseVal !== undefined) ? im.className.baseVal : (im.className || '');
       if (/avatar|emoji/i.test(cls) || /\/avatar/i.test(src)) continue;
+      /* Kimi 助手头像行 img 本体类名常无 avatar,祖先才有:
+         只查本体时每条回复多挂一张 Kimi 头像图附件 */
+      if (im.closest && im.closest(
+          '[class*="avatar"], [class*="logo"]')) continue;
+      /* 视频卡封面已作 video cover,不再重复挂图片附件 */
+      if (im.closest && im.closest(
+          '[class*="video-card"], [class*="video-item"], ' +
+          '[class*="video-preview"]')) continue;
       var rect = im.getBoundingClientRect ? im.getBoundingClientRect() : { width: 0, height: 0 };
       if (rect.width && rect.width < 32 && rect.height < 32) continue;
       if (/^(data|blob):/i.test(src)) {
@@ -1958,18 +2420,36 @@
       }
       push({ kind: 'image', name: im.getAttribute('alt') || '图片', url: src, cover: '' });
     }
-    var files = el.querySelectorAll('a[download], a[href], [class*="file-card"], [data-testid*="file"], [class*="attachment"], [data-url], [data-href]');
+    var files = el.querySelectorAll('a[download], a[href], [class*="file-card"], [class*="file-item"], [class*="upload-item"], [class*="file-preview"], [class*="document-card"], [data-testid*="file"], [class*="attachment"], [data-url], [data-href]');
     for (var j = 0; j < files.length && out.length < 10; j++) {
       var fe = files[j];
       if (inMenuOverlay(fe) || !mediaOwns340(fe, el, role, strict340)) continue;
       var href = fe.href || fe.getAttribute('data-url') || fe.getAttribute('data-href') || '';
+      /* Kimi 文件卡本体是 div,下载链在卡内 a/按钮 data-url 上:
+         只查本体 href 时卡刮到了也无链,原生点下载无反应 */
+      if (!href && fe.querySelector) {
+        var innerA431 = fe.querySelector(
+          'a[download], a[href], [data-url], [data-href]');
+        if (innerA431) href = innerA431.href ||
+          innerA431.getAttribute('data-url') ||
+          innerA431.getAttribute('data-href') || '';
+      }
+      href = kimiAbs443(href);
       var dl = fe.getAttribute && fe.getAttribute('download');
+      var feCls431 = String(fe.className || '');
       var isFile = dl !== null && dl !== undefined ||
-        /\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|txt|md|csv|mp3|wav|m4a|mp4|mov|png|jpe?g|gif|webp)(\?|#|$)/i.test(href) ||
-        /file-card|attachment/i.test(fe.className || '');
+        /\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|ppt|txt|md|csv|mp3|wav|m4a|mp4|mov|png|jpe?g|gif|webp)(\?|#|$)/i.test(href) ||
+        /file-card|file-item|upload-item|file-preview|document-card|attachment/i.test(feCls431) ||
+        ((fe.getAttribute && /file/i.test(fe.getAttribute('data-testid') || '')) &&
+         /\.[a-z0-9]{2,5}\b/i.test(txt(fe)));
       if (!isFile) continue;
-      var t = dl || txt(fe).split('\n')[0];
-      if (t) push({ kind: 'file', name: t.slice(0, 60), url: href, cover: '' });
+      /* 卡文本常是「文件名 大小 下载」拼行:抽带扩展名的文件
+         名作 name,宿主下载落盘名才对 */
+      var feText431 = txt(fe).replace(/\s+/g, ' ');
+      var nameM431 = feText431.match(
+        /[^\s/\\]+\.(?:pdf|docx?|xlsx?|pptx?|zip|rar|7z|txt|md|csv|mp3|wav|m4a|mp4|mov|png|jpe?g|gif|webp)\b/i);
+      var t = dl || (nameM431 ? nameM431[0] : txt(fe).split('\n')[0]);
+      if (t) push({ kind: 'file', name: t.slice(0, 80), url: href, cover: '' });
     }
     return out;
   }
@@ -2235,15 +2715,39 @@
     }
     return false;
   }
+  /* 快照按轮去嵌套:Kimi 一轮同时命中整轮容器+segment+
+     markdown 三层,旧版一轮计三条且顺序按选择器分组而非
+     视觉序,计数/末条全失真,发送验真靠它误报。祖先与后代
+     文本量级相符=同轮副本只留祖先;祖先远大于后代=整表
+     包装只留后代真轮。 */
+  function kimiSnapshotPrune431(els) {
+    var lens = els.map(function (el) { return txt(el).length; });
+    return els.filter(function (el, i) {
+      for (var j = 0; j < els.length; j++) {
+        if (j === i || !els[j].contains || !el.contains) continue;
+        if (els[j].contains(el) &&
+            lens[j] <= lens[i] * 1.35 + 40) return false;
+        if (el.contains(els[j]) &&
+            lens[i] > lens[j] * 1.35 + 40) return false;
+      }
+      return true;
+    });
+  }
   function messageSnapshot() {
     var users = [], assistants = [];
-    var uf = qAllUnion(CFG.userSelectors || []);
-    uf.forEach(function (el) {
-      if (!inMenuOverlay(el) && !kimiIsSuggestion431(el))
-        users.push(txt(el)); });
-    var af = qAllUnion(CFG.aiSelectors || []);
-    af.forEach(function (el) {
-      if (!inMenuOverlay(el)) assistants.push(txt(el)); });
+    var uf = kimiSnapshotPrune431(qAllUnion(CFG.userSelectors || [])
+      .filter(function (el) {
+        return !inMenuOverlay(el) && !kimiIsSuggestion431(el);
+      }));
+    visualSort(uf).forEach(function (el) { users.push(txt(el)); });
+    var af = kimiSnapshotPrune431(qAllUnion(CFG.aiSelectors || [])
+      .filter(function (el) {
+        if (inMenuOverlay(el) || kimiIsSuggestion431(el)) return false;
+        /* 猜你想问建议段不是助手回复,不进计数/末条 */
+        if (/^猜你想问/.test(txt(el).replace(/\s+/g, ''))) return false;
+        return true;
+      }));
+    visualSort(af).forEach(function (el) { assistants.push(txt(el)); });
     if (!users.length || !assistants.length) {
       var needUsers = !users.length, needAssistants = !assistants.length;
       textBlockEntries().forEach(function (x) {
@@ -2552,7 +3056,7 @@
       e.msg.messageId = (e.msg.role === 'user' ? 'u_' : 'a_') + i;
       return e.msg;
     });
-    var gen = isGenerating();
+    var gen = kimiGen443(messages); /* build443 定稿锁存/逃逸 */
     var payload = { list: messages, conversationId: location.pathname, generating: gen,
                     cloud: checkCloud() };
     var h = hash(JSON.stringify(payload));
@@ -2573,8 +3077,20 @@
     /* build422 验证码单独分类:无输入框时页面出现验证码/人机验证,
        原生与网页层明示去登录层手动完成,不再笼统卡三点 */
     if (!hit && /验证码|人机验证|captcha|verify you are human|are you a robot/i.test(text)) {
-      hit = true;
-      window.__daBlockHint422 = '网页版出现验证码，请展开网页版手动完成';
+      /* 正文讨论验证码+输入框迟渲染不是拦截:只认弹窗/登录容器
+         内的验证码,或无输入框的短拦截页 */
+      var capBox431 = document.querySelectorAll(
+        '[role="dialog"], [class*="modal"], [class*="login"], ' +
+        '[class*="captcha"], [class*="verify"]');
+      var capInBox431 = false;
+      for (var cbi431 = 0; cbi431 < capBox431.length; cbi431++)
+        if (visible(capBox431[cbi431]) &&
+            /验证码|人机验证|captcha|verify you are human|are you a robot/i
+              .test(txt(capBox431[cbi431]))) { capInBox431 = true; break; }
+      if (capInBox431 || (!composer() && text.length < 600)) {
+        hit = true;
+        window.__daBlockHint422 = '网页版出现验证码，请展开网页版手动完成';
+      }
     }
     if (!hit) return false;
     /* only when actually stuck on a login page, not a usable chat (Gemini anon) */
@@ -2613,6 +3129,14 @@
         var t = (el.textContent || '').replace(/\s+/g, '');
         if (t !== '登录' && t !== '登录/注册' && t !== '立即登录') continue;
         if (!visible(el) || kimiInHistory431(el)) continue;
+        /* 正文/草稿/建议里的「登录」不是游客登录钮:用户发
+           「登录」时输入框与气泡都在底部区,旧版据此误判游客
+           拦发送并连刮取一起停。只认消息区外的登录入口。 */
+        if (el.closest && el.closest(
+            '[class*="chat-content-item"], [class*="segment-content"], ' +
+            '[class*="user-content"], .markdown, [contenteditable="true"], ' +
+            'textarea')) continue;
+        if (kimiIsSuggestion431(el)) continue;
         if ((t === '登录' || t === '登录/注册' || t === '立即登录') &&
             el.children.length <= 2) {
           var r = el.getBoundingClientRect();
@@ -2623,12 +3147,37 @@
         }
       }
       if (!loginBtn) return false;
-      var avatars = document.querySelectorAll(
-        '[class*="avatar"] img, img[class*="avatar"], [class*="user-avatar"], [aria-label*="个人中心"], [aria-label*="退出登录"]');
-      for (var k = 0; k < avatars.length; k++)
-        if (visible(avatars[k])) return false; /* 已登录头像在场 */
+      if (kimiAccountEvidence443()) return false; /* 账号入口在场 */
       return true;
     } catch (e) { return false; }
+  }
+  /* build443 Kimi已登录强证据:只认账号语义入口(user-avatar/
+     个人中心/退出登录/账号aria),不认泛avatar图——助手头像
+     行恒在,旧版游客页也会被它掩盖成已登录;消息区内不算 */
+  function kimiAccountEvidence443() {
+    try {
+      var els = document.querySelectorAll(
+        '[class*="user-avatar"], [aria-label*="个人中心"], ' +
+        '[aria-label*="退出登录"], [aria-label*="账号"], ' +
+        '[aria-label*="账户"]');
+      for (var i = 0; i < els.length; i++) {
+        if (!visible(els[i])) continue;
+        if (els[i].closest &&
+            els[i].closest('[class*="chat-content-item"], ' +
+              '.history-chat-item, a[href*="/chat/"]'))
+          continue;
+        var r = els[i].getBoundingClientRect();
+        if (r.width <= 120 && r.height <= 120) return els[i];
+      }
+      var btns = document.querySelectorAll('button, [role="button"], a');
+      for (var j = 0; j < btns.length; j++) {
+        var t = (btns[j].textContent || '').replace(/\s+/g, '');
+        if ((t === '退出登录' || t === '个人中心') &&
+            visible(btns[j]) && !kimiInHistory431(btns[j]))
+          return btns[j];
+      }
+    } catch (e) {}
+    return null;
   }
   function checkLogin() {
     if (checkLoginBlocked()) return true;
@@ -2663,9 +3212,14 @@
       } catch (e289c) {}
     }
     var guest431 = kimiGuestLogin431();
+    var acct443 = kimiAccountEvidence443();
+    /* build443 游客误判收紧:Kimi游客也有尽管问输入框,弱证据
+       「有输入框+没找到登录钮」不得判已登录(登录钮可能藏侧
+       栏未渲染)。已登录只认账号入口强证据;游客形态/密码/
+       登录页=未登录;其余unknown(-1)配合宿主上次已知 */
     var state286 = guest431 ? 0
-      : ((hasComposer || chatEv289) && !pwd) ? 1
-      : ((!hasComposer && !chatEv289 && (pwd || onLoginPage || loginBtn)) ? 0 : -1);
+      : (acct443 && !pwd && !onLoginPage) ? 1
+      : ((pwd || (onLoginPage && !hasComposer)) ? 0 : -1);
     /* 降噪:diag/needLogin/loggedIn只在登录态翻转时post,
        不再loggedIn每3秒/needLogin每8秒重发刷原生日志 */
     var flipped286 = window.__daLoginState286 !== state286;
@@ -2673,7 +3227,8 @@
       window.__daLoginState286 = state286;
       post('diagnostic', 'build286 登录态判定 ' + CFG.name + ' state=' + state286 +
         ' composer=' + (hasComposer ? 1 : 0) + ' ev289=' + (chatEv289 ? 1 : 0) + ' pwd=' + (pwd ? 1 : 0) +
-        ' loginBtn=' + (loginBtn ? 1 : 0) + ' guest431=' + (guest431 ? 1 : 0) + ' path=' + location.pathname);
+        ' loginBtn=' + (loginBtn ? 1 : 0) + ' guest431=' + (guest431 ? 1 : 0) +
+        ' acct=' + (acct443 ? 1 : 0) + ' path=' + location.pathname);
     }
     if (state286 === 0) {
       daEnsureLoginPoll347(); /*347 未登录恢复轮询*/
@@ -2681,6 +3236,7 @@
       return true;
     }
     if (state286 === 1) { daStopLoginPoll347(); if (flipped286) post('loggedIn', {}); } /*347 登录后清理轮询*/
+    if (state286 === -1) daEnsureLoginPoll347(); /* unknown继续轮询等强证据 */
     return false;
   }
 
@@ -2708,6 +3264,7 @@
        到原生;生成停顿>250ms时又立刻刮到,所以快慢全看相位。
        六桥统一豆包口径:50ms尾随节流,已排队不重置,到点刮最新
        DOM;生成中只刮消息,不刮会话/侧栏/登录/cloud全扫。 */
+    window.__daLastMut443 = Date.now(); /* 页面仍有变异=生成有进展 */
     if (timer) return; /*347 schedule合并节流:50ms尾随不重置防饿死*/
     if (window.__daSched347 && Date.now() - window.__daSched347 < 50) return; /*347 重注入双闭包合并*/
     window.__daSched347 = Date.now(); /*347*/
@@ -2741,6 +3298,44 @@
     observer = new MutationObserver(schedule);
     window.__daObserver347 = observer; /*347*/
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    /* 生成心跳:长生图/长思考无 DOM 变异时 MutationObserver
+       不触发,原生只见旧 generating 标志。生成中每 4 秒补刮
+       一轮(哈希去重不刷屏)+报进展心跳,长回复看门狗按
+       「距上次进展」判活,不按总时长硬杀。 */
+    if (!window.__daGenBeat443) {
+      window.__daGenBeat443 = setInterval(function () {
+        try {
+          if (isGenerating()) {
+            var now443 = Date.now();
+            if (!window.__daGenSince443) {
+              window.__daGenSince443 = now443;
+              window.__daGenHashAt443 = now443;
+              window.__daGenHash443 = '';
+            }
+            scrapeMessages(false);
+            var h443 = hash(lastEntries.map(function (e443) {
+              return (e443.msg.role || '') + ':' +
+                (e443.msg.content || '') + ':' +
+                (e443.msg.thinking || '');
+            }).join('\n'));
+            if (h443 !== window.__daGenHash443) {
+              window.__daGenHash443 = h443;
+              window.__daGenHashAt443 = now443;
+            }
+            /* 心跳只证明停止钮还在,不证明有进展:内容与页面
+               变异都停滞超120s还无条件续命,停止钮残留/生成
+               真卡死时原生永不收尾。停滞超限停发心跳(仍刮取,
+               真回复迟到照样上屏),让原生看门狗能定案 */
+            if (now443 - (window.__daGenHashAt443 || now443) < 120000 ||
+                now443 - (window.__daLastMut443 || 0) < 120000)
+              post('genProgress443', { generating: true, at: now443 });
+          } else {
+            window.__daGenSince443 = 0;
+            window.__daGenHash443 = '';
+          }
+        } catch (e443) {}
+      }, 4000);
+    }
     /* build286 登录态5秒复查:登录完成/输入框迟到时页面可能无变异,
        只靠MutationObserver永远等不到下一次判定 */
     daEnsureLoginPoll347(); /*347 登录轮询单例,登录后清理*/
@@ -4350,9 +4945,30 @@
           /* blob/MSE video: play inside the page, native shows web layer */
           var entry = lastEntries[args.index];
           var vid = entry ? blockAncestor(entry.el).querySelector('video') : null;
+          if (!vid && entry && entry.el) {
+            /* 视频卡与正文分属兄弟容器时向上爬找;旧版兜底
+               allV[消息下标] 把第N条消息当第N个视频,串播别条 */
+            var anc431 = entry.el;
+            for (var up431 = 0; up431 < 6 && anc431 && !vid; up431++) {
+              anc431 = anc431.parentElement;
+              if (anc431 && anc431.querySelector)
+                vid = anc431.querySelector('video');
+            }
+          }
           if (!vid) {
             var allV = document.querySelectorAll('video');
-            vid = allV[args.index] || null;
+            if (allV.length === 1) vid = allV[0];
+            else if (entry && entry.el && allV.length) {
+              var eTop431 = entry.el.getBoundingClientRect ?
+                entry.el.getBoundingClientRect().top : 0;
+              var bestD431 = 1e18;
+              for (var vi431 = 0; vi431 < allV.length; vi431++) {
+                var vTop431 = allV[vi431].getBoundingClientRect ?
+                  allV[vi431].getBoundingClientRect().top : 0;
+                var d431 = Math.abs(vTop431 - eTop431);
+                if (d431 < bestD431) { bestD431 = d431; vid = allV[vi431]; }
+              }
+            }
           }
           if (vid) {
             if (vid.scrollIntoView) vid.scrollIntoView({ block: 'center' });
@@ -4390,9 +5006,10 @@
           if (b) b.click(); else location.href = CFG.newURL || CFG.home;
           setTimeout(function () { scrapeMessages(true); scrapeConversations(true); }, 1000);
         }
-        else if (name === 'send') { doSend(args.text || '', !!args.retry); }
+        else if (name === 'send') { doSend(args.text || '', !!args.retry, '', false, args.turnId || ''); }
         else if (name === 'sendWithFiles') { sendWithFiles300(args); }
         else if (name === 'stop') {
+          window.__daSendEpoch443 = (window.__daSendEpoch443 || 0) + 1; /* 取消在途发送尝试/附件等待 */
           var sb2 = stopButton();
           if (sb2) sb2.click(); else post('error', '网页版没找到停止按钮（可能已生成完）');
           setTimeout(function () { scrapeMessages(true); }, 600);
@@ -4405,7 +5022,7 @@
           var doRegen = function () {
             var rb = elR ? findBtn(CFG.regenSelectors, CFG.regenWords, elR) : null;
             if (!rb) rb = findBtn(CFG.regenSelectors, CFG.regenWords);
-            if (rb) { clickEl(rb); post('diag', 'regen clicked'); }
+            if (rb) { kimiNewRound443(); clickEl(rb); post('diag', 'regen clicked'); }
             else post('error', '网页版没找到重新生成按钮（该条可能不支持）');
             setTimeout(function () { scrapeMessages(true); }, 800);
           };
@@ -4556,7 +5173,7 @@
                 setComposerValue(ta, args.text || '');
                 setTimeout(function () {
                   var ok = findByText(['发送', '确定', '保存', 'Send', 'Save']);
-                  if (ok) ok.click();
+                  if (ok) { kimiNewRound443(); ok.click(); } /* 编辑重发清锁存 */
                   daLater346('final900', function () { scrapeMessages(true); }, 900);
                 }, 250);
               }

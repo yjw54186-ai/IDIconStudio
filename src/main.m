@@ -22,7 +22,7 @@
 #include "modules/16-visual-motion.inc.m"
 #include "modules/17-splash-root.inc.m"
 #include "modules/18-shell-discover.inc.m"
-#include "modules/19-networkhub.inc.m"   /* 2.7 Network Hub 占位,真隧道云编译 */
+/* 网络中心已移除:不再编译 19-networkhub 模块。 */
 #include "modules/20-discover-mine.inc.m"
 #include "modules/20b-seed-data.inc.m"   /* P4:编译期种子数组 */
 #include "modules/20c-company-artists.inc.m"   /* 公司系开发商 artistId(官方接口生成) */

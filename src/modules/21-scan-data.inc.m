@@ -246,6 +246,11 @@ typedef struct {
     char line[1100];   /* 长名+长bid+开发商整行不丢 */
     char nm[200];
 } PendAddSlot;
+/* 逐条终态(38 addPending 回 accepted/rejected 列表用):
+   0已加入 1已入库 2已在未确认(含同批重复) 3容量/长行/空bid拒绝。
+   只在主线程提交段写,调用方在 pendAddBatch512 返回后按下标读。 */
+static int g_pendAddVerdict[PEND_MAX];
+static int g_pendAddVerdictN;
 typedef struct {
     PendAddSlot *slots; int n; const char *region;
     int *pendHash;        /* bid+区服哈希 -> pend下标+1,只读 */
@@ -298,8 +303,11 @@ static void *pendAddWorker(void *arg) {
 /* 一次落批:added/dupLib/dupPend/full 累加计数;返回本批新增数 */
 static int pendAddBatch512(ScanItem **items, int n, const char *region,
                            int *added, int *dupLib, int *dupPend, int *full) {
+    g_pendAddVerdictN = 0;
     if (!items || n <= 0 || !region) return 0;
     if (n > PEND_MAX) n = PEND_MAX;
+    for (int i = 0; i < n; i++) g_pendAddVerdict[i] = 3;
+    g_pendAddVerdictN = n;
     loadDbEntries(); pendLoad();   /* 全批只读一次,不逐条重读 pend512 */
     PendAddSlot *slots = (PendAddSlot *)calloc((size_t)n, sizeof(PendAddSlot));
     int *pendHash = (int *)calloc(PEND_HASH_N, sizeof(int));
@@ -330,15 +338,18 @@ static int pendAddBatch512(ScanItem **items, int n, const char *region,
     /* 同批判重哈希:借 pendHash 继续登记新条(下标指向直append的槽位) */
     for (int i = 0; i < n; i++) {
         PendAddSlot *sl = &slots[i];
-        if (sl->verdict == 1) { if (dupLib) (*dupLib)++; continue; }
-        if (sl->verdict == 2) { if (dupPend) (*dupPend)++; continue; }
-        if (sl->verdict != 0) { if (full) (*full)++; continue; }   /* 长行/空bid明示计数不静默丢 */
+        if (sl->verdict == 1) { g_pendAddVerdict[i] = 1; if (dupLib) (*dupLib)++; continue; }
+        if (sl->verdict == 2) { g_pendAddVerdict[i] = 2; if (dupPend) (*dupPend)++; continue; }
+        if (sl->verdict != 0) { g_pendAddVerdict[i] = 3; if (full) (*full)++; continue; }   /* 长行/空bid明示计数不静默丢 */
         if (pendHashHas(pendHash, sl->it->bid, region)) {
+            g_pendAddVerdict[i] = 2;
             if (dupPend) (*dupPend)++; continue;   /* 同批后到重复 */
         }
         if (g_pendN >= PEND_MAX || cur + (size_t)sl->lineLen >= sizeof(g_batch)) {
+            g_pendAddVerdict[i] = 3;
             if (full) (*full)++; continue;
         }
+        g_pendAddVerdict[i] = 0;
         memcpy(g_batch + cur, sl->line, (size_t)sl->lineLen);
         cur += (size_t)sl->lineLen; g_batch[cur] = 0;
         int gi = g_pendN;   /* 直append未确认数组,不再pendLoad重解析整批 */
