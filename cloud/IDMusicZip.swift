@@ -32,6 +32,8 @@ enum IDMZipReader {
             let extraLen = u16(offset + 30)
             let commentLen = u16(offset + 32)
             let localOffset = u32(offset + 42)
+            guard offset + 46 + nameLen + extraLen + commentLen
+                    <= bytes.count else { break }
             let name = String(bytes: bytes[(offset + 46)..<(offset + 46 + nameLen)],
                               encoding: .utf8) ?? ""
             // 本地头:数据偏移 = 头 + 名 + extra。
@@ -41,7 +43,10 @@ enum IDMZipReader {
             }
             let dataStart = localOffset + 30
                 + u16(localOffset + 26) + u16(localOffset + 28)
-            guard dataStart + compSize <= bytes.count else { break }
+            let rawSize = u32(offset + 24)
+            guard compSize >= 0, rawSize <= 64_000_000,
+                  dataStart >= 0,
+                  dataStart + compSize <= bytes.count else { break }
             let comp = Data(bytes[dataStart..<(dataStart + compSize)])
             if !name.hasSuffix("/") {
                 switch method {
@@ -61,6 +66,7 @@ enum IDMZipReader {
     static func inflate(_ data: Data) -> Data? {
         var capacity = max(data.count * 4, 65536)
         for _ in 0..<6 {
+            guard capacity <= 64_000_000 else { return nil }
             var dst = Data(count: capacity)
             let written = dst.withUnsafeMutableBytes { dstPtr -> Int in
                 data.withUnsafeBytes { srcPtr -> Int in

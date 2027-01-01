@@ -159,6 +159,46 @@ static BOOL daImgSame233(NSSet *a, NSSet *b) {
     return NO;
 }
 
+static NSString *daStripOpt460(NSString *s) {
+    NSString *t = [DAMessageMerger normalize:s ?: @""];
+    if ([t length] >= 3) {
+        unichar c0 = [t characterAtIndex:0], c1 = [t characterAtIndex:1];
+        if (((c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z')) &&
+            (c1 == '.' || c1 == ')' || c1 == ':' || c1 == 0x3001))
+            t = [DAMessageMerger normalize:[t substringFromIndex:2]];
+    }
+    return t;
+}
+static BOOL daWeakAnchor460(DAMessage *local, DAMessage *cand) {
+    NSArray *generic = [NSArray arrayWithObjects:@"图片",@"附件",@"文件",
+        @"视频",@"文档",@"音频",@"image",@"file",@"video",nil];
+    for (NSUInteger a = 0; a < [local.attachments count]; a++) {
+        NSString *nm = [[local.attachments objectAtIndex:a]
+            objectForKey:@"name"];
+        if (![nm isKindOfClass:[NSString class]] || [nm length] < 4)
+            continue;
+        NSString *base = [[nm lastPathComponent]
+            stringByDeletingPathExtension];
+        if ([generic containsObject:nm] || [generic containsObject:base])
+            continue;
+        if ([cand.content rangeOfString:nm].location != NSNotFound)
+            return YES;
+        for (NSUInteger b = 0; b < [cand.attachments count]; b++) {
+            NSString *cn = [[cand.attachments objectAtIndex:b]
+                objectForKey:@"name"];
+            if ([cn isKindOfClass:[NSString class]] &&
+                [cn isEqualToString:nm]) return YES;
+        }
+    }
+    NSString *lt = daStripOpt460(local.content);
+    NSString *ct = daStripOpt460(cand.content);
+    if ([lt length] >= 3 && [lt isEqualToString:ct]) return YES;
+    if ([lt length] >= 4 && [ct length] > [lt length] &&
+        [ct rangeOfString:lt].location != NSNotFound) return YES;
+    if ([ct length] >= 4 && [lt length] > [ct length] &&
+        [lt rangeOfString:ct].location != NSNotFound) return YES;
+    return NO;
+}
 @implementation DAMessageMerger
 + (NSString *)normalize:(NSString *)s {
     if (!s) return @"";
@@ -402,7 +442,12 @@ static BOOL daImgSame233(NSSet *a, NSSet *b) {
         for (NSUInteger j = 0; j < [userTexts count]; j++) {
             NSInteger pos = [[userPos objectAtIndex:j] integerValue];
             if (pos < floorPos) continue;
-            if ([[userTexts objectAtIndex:j] isEqualToString:pt]) {
+            DAMessage *cand460 = [scraped objectAtIndex:(NSUInteger)pos];
+            /* 空文附件条不认任意空文 user,只认附件名弱锚点;
+               选项标题带/不带字母前缀互认(baseline+游标门内) */
+            if (([pt length] &&
+                 [[userTexts objectAtIndex:j] isEqualToString:pt]) ||
+                daWeakAnchor460(p, cand460)) {
                 cursor = pos + 1; matched = YES; break;
             }
         }

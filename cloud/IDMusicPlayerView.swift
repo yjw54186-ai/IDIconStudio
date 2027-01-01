@@ -69,11 +69,17 @@ private struct DawnLiquidGlassModifier: ViewModifier {
     var cornerRadius: CGFloat
     var tint: Color = .clear
     @AppStorage("ce.theme.glass") private var glassEnabled = true
+    // 液态玻璃强度跟随:原生落盘的强度值(0..1)调 tint 浓度,
+    // 未落盘时用系统 regular 原生强度,不固定档位。
+    @AppStorage("ce.theme.glassTint") private var glassTint = -1.0
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if glassEnabled, #available(iOS 26.0, *) {
-            content.glassEffect(.regular.tint(tint).interactive(),
+            content.glassEffect(
+                .regular.tint(glassTint >= 0
+                              ? tint.opacity(0.25 + 0.75 * glassTint)
+                              : tint).interactive(),
                              in: RoundedRectangle(cornerRadius: cornerRadius,
                                                   style: .continuous))
         } else {
@@ -162,10 +168,14 @@ public final class IDDawnTheme: ObservableObject {
         let ud = UserDefaults.standard
         var hex = ud.string(forKey: "ce.theme.webColor") ?? ""
         if !(hex.hasPrefix("#") && hex.count == 7) {
-            let idx = ud.object(forKey: "ce.theme.color") == nil
-                ? 0 : ud.integer(forKey: "ce.theme.color")
-            hex = Self.palette.indices.contains(idx) ? Self.palette[idx]
-                                                     : Self.palette[0]
+            // 全新安装默认白色主题,与主界面一致(不再落色板第一色绿)。
+            if ud.object(forKey: "ce.theme.color") == nil {
+                hex = "#ffffff"
+            } else {
+                let idx = ud.integer(forKey: "ce.theme.color")
+                hex = Self.palette.indices.contains(idx)
+                    ? Self.palette[idx] : "#ffffff"
+            }
         }
         let m = ud.integer(forKey: "ce.theme.mode")
         if hex != accentHex { accentHex = hex }
@@ -368,19 +378,48 @@ fileprivate struct DawnCoverArt: Identifiable {
 @MainActor
 fileprivate enum DawnCoverLoader {
     private static var cache: [String: UIImage] = [:]
+    private static var order: [String] = []
+    private static var inFlight: [String: Task<UIImage?, Never>] = [:]
     static func image(pic: String) async -> UIImage? {
         if let hit = cache[pic] { return hit }
-        guard let url = URL(string: pic) else { return nil }
-        var req = URLRequest(url: url)
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-                     + "AppleWebKit/605.1.15",
-                     forHTTPHeaderField: "User-Agent")
-        req.setValue(url.scheme.map { "\($0)://\(url.host ?? "")/" } ?? "",
-                     forHTTPHeaderField: "Referer")
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let image = UIImage(data: data) else { return nil }
-        if cache.count > 60 { cache.removeAll() }
-        cache[pic] = image
+        if let task = inFlight[pic] { return await task.value }
+        let task = Task<UIImage?, Never> {
+            // 失败重试一次:带 Referer / 不带各试一遍。
+            for attempt in 0..<2 {
+                guard let url = IDMusicPlayer.normalizedURL(pic) else {
+                    return nil
+                }
+                var req = URLRequest(url: url)
+                req.timeoutInterval = 15
+                req.setValue(
+                    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                    + "AppleWebKit/605.1.15",
+                    forHTTPHeaderField: "User-Agent")
+                if attempt == 0,
+                   let ref = IDMusicPlayer.originReferer(pic) {
+                    req.setValue(ref, forHTTPHeaderField: "Referer")
+                }
+                if let (data, resp) = try? await URLSession.shared
+                    .data(for: req),
+                   (resp as? HTTPURLResponse).map({
+                       (200..<300).contains($0.statusCode)
+                   }) ?? true,
+                   let image = UIImage(data: data) {
+                    return image
+                }
+            }
+            return nil
+        }
+        inFlight[pic] = task
+        let image = await task.value
+        inFlight[pic] = nil
+        if let image {
+            if cache[pic] == nil { order.append(pic) }
+            cache[pic] = image
+            while order.count > 60 {
+                cache[order.removeFirst()] = nil
+            }
+        }
         return image
     }
 }
@@ -389,19 +428,26 @@ private struct DawnCoverView<Placeholder: View>: View {
     let pic: String
     @ViewBuilder var placeholder: () -> Placeholder
     @State private var image: UIImage?
+    @State private var shownPic = ""
 
     var body: some View {
         Group {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
+                    .transition(.opacity)
             } else {
-                placeholder()
+                placeholder().transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.35), value: shownPic)
         .task(id: pic) {
-            image = nil
+            // 交叉淡化:新图加载好才换,失败才落占位,不闪空白。
             let loaded = await DawnCoverLoader.image(pic: pic)
-            if !Task.isCancelled { image = loaded }
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.35)) {
+                image = loaded
+                shownPic = pic
+            }
         }
     }
 }
@@ -424,7 +470,7 @@ struct IDMusicPlayerView: View {
     @ObservedObject private var player = IDMusicPlayer.shared
     @ObservedObject private var theme = IDDawnTheme.shared
 
-    private enum Page { case player, album, playlist, search, plugin }
+    private enum Page { case player, album, playlist, playlistDetail, search, plugin }
     private enum ListTab { case queue, playlists, favorites }
     // 6 种封面样式:浅蓝黑胶/居中黑胶/偏置黑胶/圆形/方形/粒子圆盘。
     private enum CoverStyle: String, CaseIterable {
@@ -491,15 +537,40 @@ struct IDMusicPlayerView: View {
     @State private var qrStatus = ""
     @State private var qrPoll: Task<Void, Never>? = nil
     @State private var authTick = 0
+    // 竞态/防连点/增量状态
+    @State private var searchTask: Task<Void, Never>? = nil
+    @State private var searchOffset = 0
+    @State private var searchHasMore = false
+    @State private var playlistGen = 0
+    @State private var openingPlaylist = false
+    @State private var detailSongs: [IDMJSON] = []
+    @State private var detailTitle = ""
+    @State private var authKinds: [String: IDMAuthKind] = [:]
+    @State private var caps: [String: [String: Bool]] = [:]
+    @State private var qrGen = 0
+    @State private var qrOpening = false
+    @State private var lyricManualUntil = Date.distantPast
+    @State private var newSourceURL = ""
+    @State private var updateCount = 0
+    @GestureState private var scrubbing = false
 
-    // 背景始终跟随主题;关主题跟随=文字控件固定黑。
-    private var green: Color { themeFollowApp ? theme.accent : .black }
-    private var bg: Color { theme.bg }
-    private var ink: Color { themeFollowApp ? theme.ink : .black }
-    private var sub: Color {
-        themeFollowApp ? theme.sub : .black.opacity(0.55)
+    // 背景始终跟随主题;关主题跟随=文字控件固定黑(深色下固定白,
+    // 深底黑字不可读)。accentInk 与 green 底色配对保对比。
+    private var green: Color {
+        themeFollowApp ? theme.accent : (theme.isDark ? .white : .black)
     }
-    private var accentInk: Color { .white }
+    private var bg: Color { theme.bg }
+    private var ink: Color {
+        themeFollowApp ? theme.ink : (theme.isDark ? .white : .black)
+    }
+    private var sub: Color {
+        themeFollowApp ? theme.sub
+            : (theme.isDark ? .white.opacity(0.62)
+                            : .black.opacity(0.55))
+    }
+    private var accentInk: Color {
+        !themeFollowApp && theme.isDark ? .black : .white
+    }
     private var card: Color { theme.card }
     private var coverBGActive: Bool {
         coverBackground && page == .player && !bgLayers.isEmpty
@@ -526,6 +597,7 @@ struct IDMusicPlayerView: View {
                     case .player: playerPage
                     case .album: albumPage
                     case .playlist: playlistPage
+                    case .playlistDetail: playlistDetailPage
                     case .search: searchPage
                     case .plugin: pluginPage
                     }
@@ -578,6 +650,16 @@ struct IDMusicPlayerView: View {
         }
         .onChange(of: coverBackground) { _ in updateSpin(force: true) }
         .onChange(of: musicMix) { _ in player.applyMusicMix() }
+        .onChange(of: page) { _ in
+            // 弹窗叠层清理:切页关选项/样式面板,不叠着带过去。
+            showOptions = false; showCoverPicker = false
+        }
+        .onChange(of: showOptions) { open in
+            if open { showCoverPicker = false }
+        }
+        .onChange(of: showCoverPicker) { open in
+            if open { showOptions = false }
+        }
         .onChange(of: theme.accentHex) { _ in updateSpin(force: true) }
         .onChange(of: theme.mode) { _ in updateSpin(force: true) }
         .onChange(of: scenePhase) { phase in
@@ -636,7 +718,9 @@ struct IDMusicPlayerView: View {
             Text(page == .player ? "播放器"
                  : page == .album ? "专辑"
                  : page == .playlist ? "播放列表"
+                 : page == .playlistDetail ? detailTitle
                  : page == .search ? "搜歌" : "插件")
+                .lineLimit(1).padding(.horizontal, 90)
                 .font(.system(size: 17, weight: .bold))
                 .frame(maxWidth: .infinity, alignment: .center)
                 .dawnContentTransition()
@@ -647,7 +731,8 @@ struct IDMusicPlayerView: View {
                     Button {
                         withAnimation(reduceMotion ? .easeOut(duration: 0.15)
                                                    : DawnMotion.spring) {
-                            page = .player
+                            page = page == .playlistDetail
+                                ? .playlist : .player
                         }
                     } label: {
                         Image(systemName: "chevron.left")
@@ -676,6 +761,13 @@ struct IDMusicPlayerView: View {
             .padding(.horizontal, 18)
         }
         .frame(height: 54)
+        // 头部下滑收起(子页滚动区不抢手势)。
+        .gesture(DragGesture(minimumDistance: 24)
+            .onEnded { v in
+                if v.translation.height > 64,
+                   abs(v.translation.width) < 80 { onClose() }
+            })
+        .accessibilityAction(named: "收起播放器") { onClose() }
     }
 
     // MARK: 封面背景
@@ -690,8 +782,23 @@ struct IDMusicPlayerView: View {
         }
         let key = player.coverURL
         if bgLayers.last?.key == key { return }
+        func show(_ art: DawnCoverArt) {
+            // 双层淡化:旧层垫底,新层淡入后撤旧层,不硬切。
+            let old = bgLayers.last
+            withAnimation(fade) {
+                bgLayers = old.map { [$0, art] } ?? [art]
+            }
+            if old != nil {
+                Task {
+                    try? await Task.sleep(nanoseconds: 950_000_000)
+                    if bgLayers.count > 1, bgLayers.last?.key == key {
+                        bgLayers = [art]
+                    }
+                }
+            }
+        }
         if let cached = DawnCoverArtCache.cached(key: key) {
-            bgLayers = [cached]; return
+            show(cached); return
         }
         let image = await DawnCoverLoader.image(pic: key)
         guard !Task.isCancelled, coverBackground,
@@ -699,7 +806,7 @@ struct IDMusicPlayerView: View {
         if let image {
             let art = DawnCoverArt.make(key: key, cover: image)
             DawnCoverArtCache.store(art)
-            withAnimation(fade) { bgLayers = [art] }
+            show(art)
         } else if !bgLayers.isEmpty {
             withAnimation(fade) { bgLayers = [] }
         }
@@ -824,6 +931,7 @@ struct IDMusicPlayerView: View {
             cover = max(expandedLyrics ? 84 : 112,
                         cover - max(0, (fixed + 7 * gap + cover) - h))
         }
+        if w > h { cover = min(cover, max(84, h * 0.46)) }
         return PlayerMetrics(s: s, cover: cover, gap: gap)
     }
 
@@ -845,7 +953,6 @@ struct IDMusicPlayerView: View {
                             styledCover(url: coverPic, size: m.cover,
                                         style: coverStyle,
                                         angle: currentAngle(at: ctx.date))
-                                .id(coverPic ?? "")
                                 .transition(.opacity)
                         }
                         .animation(reduceMotion
@@ -976,6 +1083,14 @@ struct IDMusicPlayerView: View {
                             ForEach(lines.indices, id: \.self) { i in
                                 Text(lines[i].text.isEmpty
                                      ? "♪" : lines[i].text)
+                                    .contentShape(Rectangle())
+                                    .highPriorityGesture(
+                                        TapGesture().onEnded {
+                                            // 点行 seek,不触发收起。
+                                            player.seek(lines[i].time)
+                                            lyricManualUntil = Date()
+                                                .addingTimeInterval(4)
+                                        })
                                     .font(.system(
                                         size: i == idx ? 20 * m.s : 16 * m.s,
                                         weight: i == idx ? .bold : .regular))
@@ -995,7 +1110,15 @@ struct IDMusicPlayerView: View {
                         .padding(.vertical, 12 * m.s)
                     }
                     .onAppear { proxy.scrollTo(idx, anchor: .center) }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 6)
+                            .onChanged { _ in
+                                // 手动滚动后 6 秒不拽回当前行。
+                                lyricManualUntil = Date()
+                                    .addingTimeInterval(6)
+                            })
                     .onChange(of: idx) { newIdx in
+                        guard Date() >= lyricManualUntil else { return }
                         withAnimation(reduceMotion ? .easeOut(duration: 0.15)
                                                    : DawnMotion.spring) {
                             proxy.scrollTo(newIdx, anchor: .center)
@@ -1062,6 +1185,9 @@ struct IDMusicPlayerView: View {
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
+                    .updating($scrubbing) { _, state, _ in
+                        state = true
+                    }
                     .onChanged { v in
                         guard dur > 0 else { return }
                         scrubFrac = min(1, max(0,
@@ -1069,12 +1195,24 @@ struct IDMusicPlayerView: View {
                     }
                     .onEnded { _ in
                         if let f = scrubFrac, dur > 0 {
-                            player.seek(f * dur)
+                            // 拖满停结尾前,不立刻切下一首。
+                            player.seek(f >= 0.999
+                                        ? max(0, dur - 1) : f * dur)
                         }
                         scrubFrac = nil
                     })
             }
-            .frame(height: 22 * m.s)
+            // 视觉细轨不变,触控区补足 44pt。
+            .frame(height: max(44, 22 * m.s))
+            .onChange(of: scrubbing) { active in
+                // 手势被系统取消:恢复原进度,不卡在拖动态。
+                if !active, scrubFrac != nil {
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + 0.05) {
+                        if !scrubbing { scrubFrac = nil }
+                    }
+                }
+            }
             HStack {
                 Text(fmt(dur > 0 ? frac * dur : player.position))
                 Spacer()
@@ -1086,8 +1224,10 @@ struct IDMusicPlayerView: View {
     }
 
     private func volumeView(_ m: PlayerMetrics) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "speaker.fill")
+        let vol = AVAudioSession.sharedInstance().outputVolume
+        return HStack(spacing: 10) {
+            Image(systemName: vol == 0 ? "speaker.slash.fill"
+                                         : "speaker.fill")
                 .font(.system(size: 12 * m.s)).foregroundStyle(sub)
             DawnVolumeView(tint: UIColor(green))
                 .frame(maxWidth: .infinity)
@@ -1097,6 +1237,8 @@ struct IDMusicPlayerView: View {
         }
         .padding(.horizontal, 28)
         .accessibilityLabel("音量")
+        .accessibilityValue(vol == 0 ? "静音"
+                            : "\(Int((vol * 100).rounded()))%")
     }
 
     private func controlsView(_ m: PlayerMetrics) -> some View {
@@ -1109,14 +1251,20 @@ struct IDMusicPlayerView: View {
             }
             .accessibilityLabel("上一首")
             Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying
+                Image(systemName: player.isPlaying || player.isLoading
+                      || player.isBuffering
+                      || player.pendingIndex != nil
                       ? "pause.fill" : "play.fill")
-                    .font(.system(size: 33 * m.s)).foregroundStyle(.white)
+                    .font(.system(size: 33 * m.s))
+                    .foregroundStyle(accentInk)
                     .frame(width: 80 * m.s, height: 80 * m.s)
                     .background(green, in: Circle())
                     .shadow(color: green.opacity(0.4), radius: 14, y: 6)
             }
-            .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+            .accessibilityLabel(player.isPlaying || player.isLoading
+                                ? "暂停" : "播放")
+            .accessibilityValue(player.isLoading ? "加载中"
+                                : player.isBuffering ? "缓冲中" : "")
             Button { player.next() } label: {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 26 * m.s)).foregroundStyle(green)
@@ -1154,8 +1302,10 @@ struct IDMusicPlayerView: View {
                 Circle().fill(chipBg)
                     .frame(width: 52 * m.s, height: 52 * m.s)
                 DawnAirPlayView(tint: UIColor(green))
-                    .frame(width: 30 * m.s, height: 30 * m.s)
+                    .frame(width: max(44, 30 * m.s),
+                           height: max(44, 30 * m.s))
             }
+            .dawnHit44()
             .accessibilityLabel("AirPlay")
 
             Button {
@@ -1316,6 +1466,10 @@ struct IDMusicPlayerView: View {
                                 sub: hasTrack ? player.title : "还没播放",
                                 on: player.isFavorite, m) {
                                 player.toggleFavorite()
+                                UINotificationFeedbackGenerator()
+                                    .notificationOccurred(.success)
+                                message = player.isFavorite
+                                    ? "已收藏" : "已取消收藏"
                             }
                         }
 
@@ -1349,7 +1503,9 @@ struct IDMusicPlayerView: View {
                             }
                             optionEntryRow(
                                 icon: "puzzlepiece.extension", title: "插件",
-                                sub: "内置插件源 · 点安装", m) {
+                                sub: updateCount > 0
+                                    ? "有 \(updateCount) 个插件可更新"
+                                    : "内置插件源 · 点安装", m) {
                                 goPage(.plugin)
                             }
                         }
@@ -1361,9 +1517,12 @@ struct IDMusicPlayerView: View {
                                     .font(.system(size: 14 * m.s))
                                     .foregroundStyle(sub)
                             } else {
+                                ScrollView(.horizontal,
+                                           showsIndicators: false) {
                                 HStack(spacing: 8 * m.s) {
                                     ForEach(sourceIDs, id: \.self) { src in
-                                        Text(src)
+                                        Text(IDMusicHost.shared
+                                            .sourceName(src))
                                             .font(.system(size: 13 * m.s,
                                                           weight: .semibold))
                                             .foregroundStyle(green)
@@ -1371,7 +1530,9 @@ struct IDMusicPlayerView: View {
                                             .padding(.vertical, 7)
                                             .background(chipBg,
                                                         in: Capsule())
+                                            .lineLimit(1)
                                     }
+                                }
                                 }
                             }
                         }
@@ -1379,7 +1540,9 @@ struct IDMusicPlayerView: View {
                         VStack(alignment: .leading, spacing: 8 * m.s) {
                             optionSectionTitle("接下来", m)
                             if nextUp.isEmpty {
-                                Text("队列里没有下一首")
+                                Text(currentMode == .shuffle
+                                     ? "随机播放,下一首随机"
+                                     : "队列里没有下一首")
                                     .font(.system(size: 14 * m.s))
                                     .foregroundStyle(sub)
                                     .padding(.vertical, 4)
@@ -1427,15 +1590,28 @@ struct IDMusicPlayerView: View {
             return Array(player.queue.enumerated().prefix(3))
                 .map { (offset: $0.offset, song: $0.element) }
         }
-        var rest = Array(player.queue.enumerated()
-            .dropFirst(player.index + 1))
-        if rest.isEmpty, currentMode == .repeatAll
-            || currentMode == .shuffle {
-            rest = Array(player.queue.enumerated()
-                .filter { $0.offset != player.index })
+        switch currentMode {
+        case .repeatOne:
+            // 单曲循环接下来就是本曲重播。
+            return player.current.map {
+                [(offset: player.index, song: $0)]
+            } ?? []
+        case .shuffle:
+            return []   // 随机下一首不预定,面板显示随机提示
+        case .sequential:
+            return Array(player.queue.enumerated()
+                .dropFirst(player.index + 1).prefix(3))
+                .map { (offset: $0.offset, song: $0.element) }
+        case .repeatAll:
+            var rest = Array(player.queue.enumerated()
+                .dropFirst(player.index + 1))
+            if rest.count < 3 {
+                rest += Array(player.queue.enumerated()
+                    .filter { $0.offset != player.index })
+            }
+            return Array(rest.prefix(3))
+                .map { (offset: $0.offset, song: $0.element) }
         }
-        return Array(rest.prefix(3))
-            .map { (offset: $0.offset, song: $0.element) }
     }
 
     private func optionSectionTitle(_ title: String,
@@ -1529,9 +1705,14 @@ struct IDMusicPlayerView: View {
 
     // MARK: 子页(专辑/播放列表/搜歌/插件,旧版行样式)
 
+    private func isCurrentSong(_ song: IDMJSON) -> Bool {
+        guard let cur = player.current else { return false }
+        return IDMusicPlayer.songKey(song) == IDMusicPlayer.songKey(cur)
+    }
     private func songRowButton(_ song: IDMJSON,
                                action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let current = isCurrentSong(song)
+        return Button(action: action) {
             HStack(spacing: 12) {
                 coverImage(url: song["coverUrl"] as? String,
                            size: 44, shadow: false)
@@ -1543,17 +1724,49 @@ struct IDMusicPlayerView: View {
                          ? "未知歌手" : IDMusicPlayer.artistText(song))
                         .font(.system(size: 13)).foregroundStyle(sub)
                         .lineLimit(1)
+                    if let src = song["source"] as? String, !src.isEmpty {
+                        Text(IDMusicHost.shared.sourceName(src))
+                            .font(.system(size: 11)).foregroundStyle(sub)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer()
+                if current {
+                    Image(systemName: player.isPlaying
+                          ? "waveform" : "pause.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(green)
+                        .accessibilityLabel("正在播放")
+                }
                 Text(fmt(((song["durationMs"] as? NSNumber)?
                     .doubleValue ?? 0) / 1000))
                     .font(.system(size: 13)).foregroundStyle(sub)
             }
+            .padding(.horizontal, current ? 10 : 0)
+            .padding(.vertical, current ? 6 : 0)
+            .background(current ? green.opacity(0.12) : .clear,
+                        in: RoundedRectangle(cornerRadius: 14,
+                                             style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(DawnPressStyle())
+        .accessibilityAddTraits(current ? .isSelected : [])
     }
 
+    /// 本专辑歌曲:只列与当前曲同专辑的,当前曲高亮。
+    private var albumSongs: [(offset: Int, song: IDMJSON)] {
+        let album = player.album.trimmingCharacters(in: .whitespaces)
+        guard !album.isEmpty else {
+            return player.current.map { [(player.index, $0)] } ?? []
+        }
+        let rows = player.queue.enumerated().filter {
+            IDMusicPlayer.albumText($0.element)
+                .trimmingCharacters(in: .whitespaces)
+                .caseInsensitiveCompare(album) == .orderedSame
+        }.map { (offset: $0.offset, song: $0.element) }
+        return rows.isEmpty
+            ? (player.current.map { [(player.index, $0)] } ?? []) : rows
+    }
     private var albumPage: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 16) {
@@ -1566,15 +1779,20 @@ struct IDMusicPlayerView: View {
                     Text(player.artist.isEmpty ? "未知歌手" : player.artist)
                         .font(.system(size: 15)).foregroundStyle(sub)
                 }
-                if player.queue.isEmpty {
+                if albumSongs.isEmpty {
                     Text("队列里没有这张专辑的歌")
                         .font(.system(size: 14)).foregroundStyle(sub)
                 } else {
                     LazyVStack(spacing: 14) {
-                        ForEach(Array(player.queue.enumerated()),
-                                id: \.offset) { i, song in
-                            songRowButton(song) {
-                                player.play(queue: player.queue, startAt: i)
+                        ForEach(albumSongs, id: \.offset) { item in
+                            songRowButton(item.song) {
+                                // 专辑内播放:队列换成本专辑曲目。
+                                let start = albumSongs.firstIndex {
+                                    $0.offset == item.offset
+                                } ?? 0
+                                player.play(
+                                    queue: albumSongs.map(\.song),
+                                    startAt: start)
                                 page = .player
                             }
                         }
@@ -1589,7 +1807,8 @@ struct IDMusicPlayerView: View {
     /// 扫码型弹二维码,网页型弹登录页,不支持的不显示登录。
     @ViewBuilder
     private func sourceRow(_ src: String) -> some View {
-        let kind = IDMusicHost.shared.authKind(sourceID: src)
+        // authKind/能力在 refreshPlugins 预载,不在 View body 建 runtime。
+        let kind = authKinds[src] ?? .none
         let nickname = IDMusicHost.shared.loggedInNickname(sourceID: src)
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
@@ -1604,6 +1823,13 @@ struct IDMusicPlayerView: View {
                         .font(.system(size: 12)).foregroundStyle(sub)
                         .lineLimit(1)
                 }
+                if let c = caps[src], c["playlistDetail"] == false
+                    || c["lyrics"] == false {
+                    Text([c["playlistDetail"] == false ? "不支持打开歌单" : "",
+                          c["lyrics"] == false ? "无歌词" : ""]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.system(size: 11)).foregroundStyle(sub)
+                }
             }
             Spacer()
             if kind != .none {
@@ -1612,6 +1838,7 @@ struct IDMusicPlayerView: View {
                         Task {
                             await IDMusicHost.shared.logout(sourceID: src)
                             authTick += 1
+                            if playlistSource == src { playlists = [] }
                             message = "已退出\(IDMusicHost.shared.sourceName(src))"
                         }
                     }
@@ -1637,6 +1864,7 @@ struct IDMusicPlayerView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(green.opacity(0.10), in: Capsule())
             .buttonStyle(DawnPressStyle())
+            .disabled(busy == src)
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
         .background(green.opacity(0.10),
@@ -1731,6 +1959,25 @@ struct IDMusicPlayerView: View {
                     .buttonStyle(DawnPressStyle())
                 }
                 Spacer()
+                if listTab == .queue, !player.queue.isEmpty {
+                    Menu {
+                        Button("按歌名排序") {
+                            player.sortQueue(byTitle: true)
+                        }
+                        Button("按歌手排序") {
+                            player.sortQueue(byTitle: false)
+                        }
+                        Button("清空队列", role: .destructive) {
+                            player.clearQueue()
+                            message = "队列已清空"
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 18))
+                            .foregroundStyle(green)
+                    }
+                    .accessibilityLabel("队列管理")
+                }
             }
             .padding(.horizontal, 28)
             if !message.isEmpty {
@@ -1754,6 +2001,16 @@ struct IDMusicPlayerView: View {
                                 player.play(queue: player.queue, startAt: i)
                                 page = .player
                             }
+                            .contextMenu {
+                                Button(player.isFavorite
+                                       && isCurrentSong(song)
+                                       ? "取消收藏" : "收藏") {
+                                    player.toggleFavorite(song: song)
+                                }
+                                Button("从队列删除", role: .destructive) {
+                                    player.removeFromQueue(at: i)
+                                }
+                            }
                         }
                     case .playlists:
                         if sourceIDs.isEmpty {
@@ -1769,6 +2026,7 @@ struct IDMusicPlayerView: View {
                             Button {
                                 Task { await openPlaylist(pl) }
                             } label: {
+                                // 防连点在 openPlaylist 内守卫
                                 HStack(spacing: 12) {
                                     coverImage(
                                         url: pl["coverUrl"] as? String
@@ -1782,7 +2040,8 @@ struct IDMusicPlayerView: View {
                                                           weight: .medium))
                                             .foregroundStyle(ink)
                                             .lineLimit(1)
-                                        Text(playlistSource)
+                                        Text(IDMusicHost.shared
+                                            .sourceName(playlistSource))
                                             .font(.system(size: 13))
                                             .foregroundStyle(sub)
                                     }
@@ -1808,6 +2067,41 @@ struct IDMusicPlayerView: View {
                                     queue: player.favoriteSongs, startAt: i)
                                 page = .player
                             }
+                            .contextMenu {
+                                Button("取消收藏", role: .destructive) {
+                                    player.toggleFavorite(song: song)
+                                    message = "已取消收藏"
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 28).padding(.vertical, 8)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    /// 歌单详情独立页:与搜歌结果数组分离,不互相覆盖。
+    private var playlistDetailPage: some View {
+        VStack(spacing: 12) {
+            if !message.isEmpty {
+                Text(message).font(.system(size: 13))
+                    .foregroundStyle(sub)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 28)
+            }
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: 14) {
+                    if detailSongs.isEmpty {
+                        Text("这个歌单是空的")
+                            .font(.system(size: 14)).foregroundStyle(sub)
+                    }
+                    ForEach(Array(detailSongs.enumerated()),
+                            id: \.offset) { i, song in
+                        songRowButton(song) {
+                            player.play(queue: detailSongs, startAt: i)
+                            page = .player
                         }
                     }
                 }
@@ -1846,12 +2140,27 @@ struct IDMusicPlayerView: View {
             }
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 14) {
+                    if results.isEmpty, busy != "search" {
+                        Text(sourceIDs.isEmpty
+                             ? "还没装插件,先到插件页安装"
+                             : "输入歌名或歌手搜索,全平台合并结果")
+                            .font(.system(size: 14)).foregroundStyle(sub)
+                    }
                     ForEach(Array(results.enumerated()),
                             id: \.offset) { i, song in
                         songRowButton(song) {
                             player.play(queue: results, startAt: i)
                             page = .player
                         }
+                    }
+                    if searchHasMore, !results.isEmpty {
+                        Button(busy == "searchMore"
+                               ? "加载中…" : "加载更多") {
+                            Task { await searchMore() }
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(green)
+                        .disabled(busy == "searchMore")
                     }
                 }
                 .padding(.horizontal, 28).padding(.vertical, 8)
@@ -1862,6 +2171,39 @@ struct IDMusicPlayerView: View {
 
     private var pluginPage: some View {
         VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                TextField("添加插件源地址 https://…/index.json",
+                          text: $newSourceURL)
+                    .font(.system(size: 13))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(green.opacity(0.10), in: Capsule())
+                Button(busy == "addSource" ? "添加中" : "添加源") {
+                    Task { await addCustomSource() }
+                }
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(accentInk)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(green, in: Capsule())
+                .buttonStyle(DawnPressStyle())
+                .disabled(busy == "addSource"
+                          || newSourceURL.trimmingCharacters(
+                            in: .whitespaces).isEmpty)
+            }
+            .padding(.horizontal, 28)
+            if entries.isEmpty {
+                Button("插件源拉取失败,点此重试") {
+                    Task {
+                        busy = "bootstrap"
+                        await IDMusicHost.shared.bootstrap()
+                        await refreshPlugins()
+                        busy = ""
+                    }
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(green)
+            }
             if !message.isEmpty {
                 Text(message).font(.system(size: 13))
                     .foregroundStyle(sub)
@@ -1884,9 +2226,17 @@ struct IDMusicPlayerView: View {
                             Spacer()
                             if installedIDs.contains(entry.id),
                                !IDMusicHost.shared.hasUpdate(entry) {
-                                Text("已安装")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(sub)
+                                VStack(spacing: 4) {
+                                    Text("已安装")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(sub)
+                                    Button("卸载") {
+                                        Task { await uninstall(entry) }
+                                    }
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.red)
+                                    .buttonStyle(DawnPressStyle())
+                                }
                             } else {
                                 Button {
                                     Task { await install(entry) }
@@ -1920,29 +2270,80 @@ struct IDMusicPlayerView: View {
 
     private func fmt(_ s: Double) -> String {
         let v = Int(s.isFinite ? max(0, s) : 0)
+        if v >= 3600 {
+            return String(format: "%d:%02d:%02d",
+                          v / 3600, (v % 3600) / 60, v % 60)
+        }
         return String(format: "%d:%02d", v / 60, v % 60)
     }
 
     private func search() async {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
-        busy = "search"; message = ""
-        results = await IDMusicHost.shared.searchAll(q)
-        busy = ""
-        if results.isEmpty {
-            message = sourceIDs.isEmpty
-                ? "还没装插件,先到插件页安装" : "没搜到,换个关键词"
+        searchTask?.cancel()
+        busy = "search"; message = ""; results = []
+        searchOffset = 0; searchHasMore = false
+        let task = Task {
+            let detailed = await IDMusicHost.shared.searchDetailed(
+                q, limit: 20, offset: 0,
+                onPartial: { partial in
+                    // 增量返回:先到的平台先显示。
+                    if !Task.isCancelled { results = partial }
+                })
+            guard !Task.isCancelled else { return }
+            results = detailed.rows
+            searchHasMore = detailed.rows.count >= 20
+            busy = ""
+            if results.isEmpty {
+                // 错误分类:超时/未登录/不支持/无结果分开提示。
+                message = sourceIDs.isEmpty
+                    ? "还没装插件,先到插件页安装"
+                    : detailed.errors.isEmpty
+                        ? "没搜到,换个关键词"
+                        : detailed.errors.joined(separator: ";")
+            } else if !detailed.errors.isEmpty {
+                message = detailed.errors.joined(separator: ";")
+            }
         }
+        searchTask = task
+        await task.value
+    }
+    private func searchMore() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty, busy != "searchMore" else { return }
+        busy = "searchMore"
+        searchOffset += 20
+        let detailed = await IDMusicHost.shared.searchDetailed(
+            q, limit: 20, offset: searchOffset)
+        let merged = IDMusicHost.dedupeSongs(results + detailed.rows)
+        searchHasMore = merged.count > results.count
+            && detailed.rows.count >= 20
+        results = merged
+        busy = ""
+        if detailed.rows.isEmpty { message = "没有更多了" }
     }
 
     private func refreshPlugins() async {
         await IDMusicHost.shared.bootstrap()
-        entries = IDMusicHost.shared.indexes.values
-            .flatMap(\.plugins)
+        // 主备源去重:19 插件不翻倍。
+        entries = IDMusicHost.shared.allEntries
             .sorted { $0.name < $1.name }
         installedIDs = Set(IDMusicHost.shared.installed.keys)
         sourceIDs = IDMusicHost.shared.sourceIDs
-        if entries.isEmpty { message = "插件源拉取失败,检查网络后重开" }
+        updateCount = IDMusicHost.shared.pluginUpdates.count
+        // 预载登录类型/能力,View body 不建 runtime。
+        for src in sourceIDs {
+            authKinds[src] = IDMusicHost.shared.authKind(sourceID: src)
+            caps[src] = IDMusicHost.shared.capabilities(sourceID: src)
+        }
+        let dup = IDMusicHost.shared.duplicateSourceIDs
+        if entries.isEmpty {
+            message = "插件源拉取失败,检查网络后点重试"
+        } else if !dup.isEmpty {
+            message = "注意:平台 \(dup.joined(separator: ",")) 被多个插件声明"
+        } else if updateCount > 0, message.isEmpty {
+            message = "有 \(updateCount) 个插件可更新"
+        }
     }
 
     private func install(_ entry: IDMIndexEntry) async {
@@ -1953,16 +2354,46 @@ struct IDMusicPlayerView: View {
         } catch { message = "安装失败:\(error.localizedDescription)" }
         busy = ""; await refreshPlugins()
     }
+    private func uninstall(_ entry: IDMIndexEntry) async {
+        busy = entry.id
+        await IDMusicHost.shared.uninstall(pluginID: entry.id)
+        message = "\(entry.name) 已卸载"
+        busy = ""; authTick += 1
+        await refreshPlugins()
+    }
+    private func addCustomSource() async {
+        let address = newSourceURL.trimmingCharacters(in: .whitespaces)
+        guard address.hasPrefix("http") else {
+            message = "插件源地址要以 http 开头"; return
+        }
+        busy = "addSource"
+        do {
+            _ = try await IDMusicHost.shared.addSource(address)
+            newSourceURL = ""
+            message = "插件源已添加"
+        } catch {
+            message = "添加源失败:\(error.localizedDescription)"
+        }
+        busy = ""; await refreshPlugins()
+    }
 
     private func loadPlaylists(_ source: String) async {
+        // 竞态防错平台:切平台先清旧列表,代次不符的结果丢弃。
+        playlistGen += 1
+        let gen = playlistGen
         playlistSource = source; busy = source
-        message = "加载歌单中…"
+        playlists = []
+        message = "加载\(IDMusicHost.shared.sourceName(source))歌单中…"
         do {
-            playlists = try await IDMusicHost.shared
+            let rows = try await IDMusicHost.shared
                 .userPlaylists(sourceID: source)
+            guard gen == playlistGen, playlistSource == source else {
+                return
+            }
+            playlists = rows
             busy = ""
             if playlists.isEmpty {
-                let kind = IDMusicHost.shared.authKind(sourceID: source)
+                let kind = authKinds[source] ?? .none
                 let logged = IDMusicHost.shared
                     .loggedInNickname(sourceID: source) != nil
                 message = kind == .none
@@ -1972,6 +2403,7 @@ struct IDMusicPlayerView: View {
                 message = ""
             }
         } catch {
+            guard gen == playlistGen else { return }
             busy = ""
             message = "歌单加载失败:\(error.localizedDescription)"
         }
@@ -1983,6 +2415,7 @@ struct IDMusicPlayerView: View {
         case .qr:
             await openQr(source)
         case .web:
+            guard busy != "login-\(source)" else { return }
             busy = "login-\(source)"; message = ""
             do {
                 try await IDMusicHost.shared.webLogin(sourceID: source)
@@ -1990,7 +2423,7 @@ struct IDMusicPlayerView: View {
                 message = "登录成功"
                 await loadPlaylists(source)
             } catch {
-                message = "登录失败:\(error.localizedDescription)"
+                message = "登录失败:\(error.localizedDescription),点登录重试"
             }
             busy = ""
         case .none:
@@ -1999,30 +2432,50 @@ struct IDMusicPlayerView: View {
     }
 
     private func openQr(_ source: String) async {
+        guard !qrOpening else { return }   // 刷新双击只起一条
+        qrOpening = true
+        defer { qrOpening = false }
+        qrGen += 1
+        let gen = qrGen
         qrPoll?.cancel()
+        // 刷新:旧二维码先服务端取消,再生成新的。
+        if !qrSource.isEmpty, !qrKey.isEmpty {
+            await IDMusicHost.shared.cancelQr(
+                sourceID: qrSource, key: qrKey)
+        }
+        guard gen == qrGen else { return }
         qrSource = source; qrURL = ""; qrKey = ""
         qrPrompt = ""; qrStatus = "正在生成二维码…"
         do {
             let qr = try await IDMusicHost.shared.createQr(sourceID: source)
+            guard gen == qrGen, qrSource == source else { return }
             qrKey = qr["key"] as? String ?? ""
             qrURL = qr["url"] as? String ?? ""
             qrPrompt = qr["prompt"] as? String ?? ""
             qrStatus = "等待扫码…"
-            pollQr(source: source, key: qrKey)
+            pollQr(source: source, key: qrKey, gen: gen)
         } catch {
-            qrStatus = "二维码生成失败:\(error.localizedDescription)"
+            guard gen == qrGen else { return }
+            qrStatus = "二维码生成失败:\(error.localizedDescription),点刷新重试"
         }
     }
 
-    private func pollQr(source: String, key: String) {
+    private func pollQr(source: String, key: String, gen: Int) {
         qrPoll?.cancel()
         qrPoll = Task {
-            while !Task.isCancelled {
+            let deadline = Date().addingTimeInterval(180)
+            var transientFailures = 0
+            while !Task.isCancelled, gen == qrGen {
+                if Date() > deadline {
+                    qrStatus = "二维码已过期,点刷新二维码"
+                    return
+                }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-                if Task.isCancelled { return }
+                if Task.isCancelled || gen != qrGen { return }
                 do {
                     let status = try await IDMusicHost.shared
                         .checkLogin(sourceID: source, key: key)
+                    transientFailures = 0
                     switch status {
                     case "waiting":
                         qrStatus = "等待扫码…"
@@ -2031,50 +2484,61 @@ struct IDMusicPlayerView: View {
                     case "confirmed":
                         qrStatus = "登录成功"
                         authTick += 1
-                        closeQr()
+                        // 成功不自发 cancelQr;closeQr 只关弹窗,
+                        // 后续加载歌单独立任务不被取消。
+                        closeQr(success: true)
                         message = "登录成功"
-                        await loadPlaylists(source)
+                        Task { await loadPlaylists(source) }
                         return
                     case "expired":
-                        qrStatus = "二维码已过期"
+                        qrStatus = "二维码已过期,点刷新二维码"
                         return
                     default:
                         qrStatus = "等待扫码…"
                     }
                 } catch {
-                    qrStatus = "登录失败:\(error.localizedDescription)"
-                    return
+                    // 瞬时失败重试 3 次,持续失败才报错。
+                    transientFailures += 1
+                    if transientFailures >= 3 {
+                        qrStatus = "登录失败:\(error.localizedDescription),点刷新重试"
+                        return
+                    }
+                    qrStatus = "网络波动,重试中…"
                 }
             }
         }
     }
 
-    private func closeQr() {
+    private func closeQr(success: Bool = false) {
+        qrGen += 1
         qrPoll?.cancel(); qrPoll = nil
         let source = qrSource, key = qrKey
         qrSource = ""; qrKey = ""; qrURL = ""
-        if !source.isEmpty, !key.isEmpty {
+        if !success, !source.isEmpty, !key.isEmpty {
             Task { await IDMusicHost.shared.cancelQr(
                 sourceID: source, key: key) }
         }
     }
 
     private func openPlaylist(_ pl: IDMJSON) async {
+        guard !openingPlaylist else { return }   // 防连点
+        openingPlaylist = true
+        defer { openingPlaylist = false }
+        let source = playlistSource
         message = "打开歌单中…"
         do {
             let songs = try await IDMusicHost.shared.playlistSongs(
-                sourceID: playlistSource, playlist: pl)
+                sourceID: source, playlist: pl)
             if songs.isEmpty {
                 message = "这个歌单是空的"
                 return
             }
-            results = songs.map { var s = $0
-                if s["source"] == nil { s["source"] = playlistSource }
-                return s }
-            page = .search
-            message = "歌单 \(results.count) 首,点歌播放"
+            detailSongs = songs
+            detailTitle = pl["title"] as? String
+                ?? pl["name"] as? String ?? "歌单"
+            page = .playlistDetail
+            message = "\(detailTitle) 共 \(detailSongs.count) 首,点歌播放"
         } catch {
-            // 具体原因直显:不支持/未登录/插件报错,不再笼统提示。
             message = "歌单打开失败:\(error.localizedDescription)"
         }
     }

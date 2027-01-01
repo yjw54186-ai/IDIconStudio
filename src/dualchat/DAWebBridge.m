@@ -256,6 +256,10 @@ static BOOL daNumValue(id v, double *out) {
 - (NSString *)guardedBridgeJS:(NSString *)js;
 - (void)logBridgeDrop:(NSString *)why host:(NSString *)host action:(NSString *)action;
 - (void)openExternalURL:(NSURL *)url why:(NSString *)why;
+- (BOOL)isDownloadURL460:(NSURL *)url action:(WKNavigationAction *)action;
+- (NSString *)downloadName460:(NSURL *)url suggested:(NSString *)suggested;
+- (void)noteDownload460:(id)download;
+- (void)toggleCalibration460:(NSString *)why;
 @end
 
 @implementation DAWebBridge
@@ -1542,6 +1546,65 @@ _loginVisible = YES;
             }
         }];
 }
+/* 生成文件下载判定:shouldPerformDownload 最优先;其次用户点开的
+   文件扩展名/下载端点。图片/视频/音频链接不自动改下载(预览优先),
+   除非网页明确 download 属性触发 shouldPerformDownload。 */
+- (BOOL)isDownloadURL460:(NSURL *)url action:(WKNavigationAction *)action {
+    if (action && [action respondsToSelector:@selector(shouldPerformDownload)] &&
+        [action shouldPerformDownload]) return YES;
+    if (!url) return NO;
+    NSString *scheme = [[url scheme] lowercaseString];
+    if ([scheme isEqualToString:@"blob"] || [scheme isEqualToString:@"data"])
+        return action && [action navigationType] == WKNavigationTypeLinkActivated;
+    if (![scheme isEqualToString:@"https"] && ![scheme isEqualToString:@"http"])
+        return NO;
+    if (!action || [action navigationType] != WKNavigationTypeLinkActivated)
+        return NO;
+    NSString *ext = [[url pathExtension] lowercaseString];
+    NSArray *exts = [NSArray arrayWithObjects:@"pdf",@"doc",@"docx",@"xls",
+        @"xlsx",@"ppt",@"pptx",@"zip",@"rar",@"7z",@"tar",@"gz",@"tgz",
+        @"txt",@"md",@"csv",@"json",@"xml",@"epub",@"apk",@"ipa",@"dmg",
+        @"exe",@"msi",@"rtf",@"odt",@"ods",@"odp",nil];
+    if ([exts containsObject:ext]) return YES;
+    NSString *p = [[url path] lowercaseString];
+    NSString *q = [[url query] lowercaseString] ?: @"";
+    return [p rangeOfString:@"/download"].location != NSNotFound ||
+           [q rangeOfString:@"download=1"].location != NSNotFound ||
+           [q rangeOfString:@"attachment=1"].location != NSNotFound;
+}
+- (NSString *)downloadName460:(NSURL *)url suggested:(NSString *)suggested {
+    if ([suggested length]) return suggested;
+    NSString *last = [url lastPathComponent];
+    if ([last length] && ![last isEqualToString:@"/"]) {
+        NSString *dec = [last stringByRemovingPercentEncoding];
+        if ([dec length]) return dec;
+        return last;
+    }
+    return [NSString stringWithFormat:@"%@生成文件", _provider.name ?: @"AI"];
+}
+- (void)noteDownload460:(id)download {
+    if (!download) return;
+    if (!_downloads460) _downloads460 = [[NSMutableDictionary alloc] init];
+    if ([download respondsToSelector:@selector(setDelegate:)])
+        [download setDelegate:self];
+    NSString *key = [NSString stringWithFormat:@"%p", (void *)download];
+    if (![_downloads460 objectForKey:key])
+        [_downloads460 setObject:[NSMutableDictionary dictionary] forKey:key];
+    DABootLog([NSString stringWithFormat:@"WKDownload接管 %@ key=%@",
+        _provider.providerId, key]);
+    daHostCrumb([[NSString stringWithFormat:@"WKDownload接管 %@",
+        _provider.providerId] UTF8String]);
+}
+- (void)toggleCalibration460:(NSString *)why {
+    /* afterLoad/新对话后回读校准:diagnostic 触发桥 toggleState,
+       VC 按落盘期望态重放一次不一致项;延迟等新页药丸渲染。 */
+    DABootLog([NSString stringWithFormat:@"toggle校准 %@ why=%@",
+        _provider.providerId, why ?: @""]);
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+        selector:@selector(requestDiagnostic) object:nil];
+    [self performSelector:@selector(requestDiagnostic)
+               withObject:nil afterDelay:0.9];
+}
 - (void)hideLogin {
     daHostFocusGateSetVisible431(_webView, 0); /* build431 收起即摘登记+交还键盘 */
     /* build193: showLogin shrank frame to container; restore full-screen
@@ -1579,15 +1642,36 @@ _loginVisible = YES;
     NSError *err = nil;
     NSData *data = [NSJSONSerialization dataWithJSONObject:args options:0 error:&err];
     NSString *json = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"{}";
-    NSString *js = [NSString stringWithFormat:@"window.__daBridge&&window.__daBridge.cmd(\"%@\",%@)", name, json];
+    NSString *js = [NSString stringWithFormat:
+        @"window.__daBridge?window.__daBridge.cmd(\"%@\",%@):false", name, json];
     [json release];
     DAWebBridge *me = self;
     [_webView evaluateJavaScript:js completionHandler:^(id r, NSError *e) {
-        (void)r;
         /* build317 evaluateJavaScript报错不吞:桥断点进日志定位 */
         if (e) DABootLog([NSString stringWithFormat:
             @"build317 cmd报错 %@ %@ err=%@", me->_provider.providerId,
             name, [e localizedDescription]]);
+        /* 桥 cmd 已知命令 return true/分支内 return undefined 都算
+           接受;只有未知命令显式 return false 才报未接受 */
+        BOOL accepted460 = !([r isKindOfClass:[NSNumber class]] &&
+                             ![r boolValue]);
+        if (!e && !accepted460) {
+            /* 未知命令/桥未注入不静默:后台刷新只记日志,用户动作明示。
+               send/sendWithFiles 走下方排队恢复,不在此重复报错。 */
+            DABootLog([NSString stringWithFormat:
+                @"cmd未接受 %@ %@ bridge=%@", me->_provider.providerId,
+                name, r ?: @"nil"]);
+            NSArray *userCmds460 = [NSArray arrayWithObjects:
+                @"newConversation",@"switchConversation",@"stop",
+                @"regenerate",@"renameConversation",@"search",
+                @"setToggle",@"like",@"dislikeFeedback",@"editResend",
+                @"openAttachment",@"clickSide",@"playMsg",
+                @"fetchSources",nil];
+            if ([userCmds460 containsObject:name] &&
+                [me->_delegate respondsToSelector:@selector(bridge:didFail:)])
+                [me->_delegate bridge:me didFail:
+                    @"网页还没准备好，操作没执行"];
+        }
     }];
     if ([name isEqualToString:@"send"] || [name isEqualToString:@"sendWithFiles"]) {
         /* build317 桥未注入(页面空白/重载中)send不静默丢:排队+恢复,
@@ -1741,13 +1825,36 @@ _loginVisible = YES;
         }];
 }
 - (void)switchConversation:(NSString *)cid { [self cmd:@"switchConversation" args:[NSDictionary dictionaryWithObject:(cid?cid:@"") forKey:@"id"]]; }
-- (void)newConversation { [self cmd:@"newConversation" args:nil]; }
+- (void)newConversation {
+    [self cmd:@"newConversation" args:nil];
+    if ([_delegate respondsToSelector:@selector(bridge:diagnostic:)])
+        [_delegate bridge:self diagnostic:@"toggle-calibration460 newConversation"];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+        selector:@selector(requestDiagnostic) object:nil];
+    [self performSelector:@selector(requestDiagnostic)
+               withObject:nil afterDelay:2.4];
+}
+- (BOOL)meaningfulText460:(NSString *)text {
+    NSString *t = [[text ?: @""
+        stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        stringByReplacingOccurrencesOfString:@"\u200b" withString:@""];
+    t = [t stringByReplacingOccurrencesOfString:@"\u200c" withString:@""];
+    t = [t stringByReplacingOccurrencesOfString:@"\u200d" withString:@""];
+    t = [t stringByReplacingOccurrencesOfString:@"\ufeff" withString:@""];
+    return [t length] > 0;
+}
 - (void)sendText:(NSString *)text { [self sendText:text retry:NO]; }
 - (void)sendText:(NSString *)text retry:(BOOL)retry {
     [self sendText:text retry:retry turnId:nil];
 }
 - (void)sendText:(NSString *)text retry:(BOOL)retry turnId:(NSString *)turnId {
     turnId = [self ensureTurn443:turnId];
+    if (![self meaningfulText460:text]) {
+        [self forwardSendResult332:NO method:@"empty460"
+            detail:@"消息是空的，没有发送" turnId:turnId];
+        return;
+    }
     if (!_loginVisible && !_isMuse318) { /* build318 Muse发送不改frame尺寸 */
         CGRect cb = [[UIScreen mainScreen] bounds];
         if (cb.size.width > 1 && cb.size.height > 1 &&
@@ -1769,6 +1876,11 @@ _loginVisible = YES;
 }
 - (void)sendText:(NSString *)text files:(NSArray *)files turnId:(NSString *)turnId {
     turnId = [self ensureTurn443:turnId];
+    if (![self meaningfulText460:text] && ![files count]) {
+        [self forwardSendResult332:NO method:@"empty460"
+            detail:@"消息是空的，没有发送" turnId:turnId];
+        return;
+    }
     if (!_loginVisible && !_isMuse318) { /* build318 Muse发送不改frame尺寸 */
         CGRect cb = [[UIScreen mainScreen] bounds];
         if (cb.size.width > 1 && cb.size.height > 1 &&
@@ -1996,10 +2108,9 @@ _loginVisible = YES;
         [self performSelector:@selector(releaseTaskWeb332)
                    withObject:nil afterDelay:5.0];
 }
-/* build335 主聊天/无真实cid合成主行(原生侧判定,与宿主36b同口径
-   的cid部分;标题「主聊天」判定在宿主/桥):muse-main/*-main、
-   根/主页路径、idx_<n>_主聊天。普通idx_/conv_/muse-row:真实
-   对话不在此列,删除入口不变。 */
+/* 主聊天只认稳定 id/path:muse-main/后缀-main、根/主页路径。
+   标题恰叫「主聊天」的真实对话不算主聊天,可正常切换/删除;
+   idx_<n>_主聊天这类标题拼 id 也不再当主行。 */
 - (BOOL)isMainNoDelete335:(NSString *)cid {
     if (![cid length]) return YES;
     if ([cid isEqualToString:@"muse-main"] ||
@@ -2007,7 +2118,6 @@ _loginVisible = YES;
         [cid isEqualToString:@"main"]) return YES;
     if ([cid hasSuffix:@"-main"] &&
         [cid rangeOfString:@"/"].location == NSNotFound) return YES;
-    if ([cid hasPrefix:@"idx_"] && [cid hasSuffix:@"_主聊天"]) return YES;
     NSString *s = cid;
     NSRange hash = [s rangeOfString:@"#"];
     if (hash.location != NSNotFound) s = [s substringToIndex:hash.location];
@@ -2582,7 +2692,7 @@ _loginVisible = YES;
         @"if(c2>attach)attach=c2;}"
         /* 445 消息计数只认GPT结构,DS/Kimi/豆包/Gemini/千问恒0,
            桥已验真ok仍被原生第二层降级假失败。按各家结构补。 */
-        @"var msg=document.querySelectorAll('[data-message-author-role],article,.ds-message,[class*=\"chat-content-item\"],user-query,model-response,.message-item').length;"
+        @"var msg=document.querySelectorAll('[data-message-author-role],article,.ds-message,[class*=\"chat-content-item\"],user-query,model-response,.message-item,[class*=\"message-item\"],[class*=\"conversation-turn\"],[data-testid*=\"message\"]').length;"
         @"return o+'|'+has+'|'+empty+'|'+attach+'|'+(comp?1:0)+'|'+msg;"
         @"}catch(e){return '-1|0|0|0|0';}})()", arr];
 }
@@ -2649,14 +2759,24 @@ _loginVisible = YES;
         NSMutableDictionary *en = [entries objectAtIndex:i];
         double at = [[en objectForKey:@"at"] doubleValue];
         BOOL hasResult = [en objectForKey:@"resultOk"] != nil;
-        BOOL resultOk = [[en objectForKey:@"resultOk"] boolValue];
-        if (!hasResult && now - at > 35 && ![en objectForKey:@"timeoutSent"]) {
-            [en setObject:[NSNumber numberWithBool:YES] forKey:@"timeoutSent"];
-            [self forwardSendResult332:NO method:@"timeout332"
-                detail:@"发送后35秒网页无回执，未确认发出（不假报成功），可点气泡重试"
-                turnId:[en objectForKey:@"turnId443"]];
+        /* 无回执先刮取核对再定案:42s 触发一轮 scrape,50s 仍无
+           DOM 证据才明示超时;不自动重发防双发。 */
+        if (!hasResult && now - at > 42 && ![en objectForKey:@"timeoutScrapeAt"]) {
+            [en setObject:[NSNumber numberWithDouble:now] forKey:@"timeoutScrapeAt"];
+            [self scrapeMessages];
+            DABootLog([NSString stringWithFormat:
+                @"send超时前刮取核对 %@ turn=%@", _provider.providerId,
+                [en objectForKey:@"turnId443"] ?: @"-"]);
         }
-        if (now - at > 95) { [_sendVerify332 removeObject:en]; continue; } /* 墓碑过期 */
+        if (!hasResult && now - at > 50 && ![en objectForKey:@"timeoutSent"]) {
+            [en setObject:[NSNumber numberWithBool:YES] forKey:@"timeoutSent"];
+            [_sendVerify332 removeObject:en];
+            [self forwardSendResult332:NO method:@"timeout332"
+                detail:@"发送后50秒网页无回执，已刮取核对仍未确认发出（不假报成功），可点气泡重试"
+                turnId:[en objectForKey:@"turnId443"]];
+            continue;
+        }
+        if (now - at > 120) { [_sendVerify332 removeObject:en]; continue; }
         DAWebBridge *me = self;
         [_webView evaluateJavaScript:[self sendSnapshotJS332:[en objectForKey:@"text"]]
             completionHandler:^(id result, NSError *error) {
@@ -2668,51 +2788,80 @@ _loginVisible = YES;
                 BOOL has = [[pp objectAtIndex:1] integerValue] > 0;
                 BOOL empty = [[pp objectAtIndex:2] integerValue] > 0;
                 NSInteger attach = [[pp objectAtIndex:3] integerValue];
+                NSInteger msgN = [[pp objectAtIndex:5] integerValue];
                 if (has) [en setObject:[NSNumber numberWithBool:YES] forKey:@"sawText"];
                 if (attach > 0) [en setObject:[NSNumber numberWithBool:YES] forKey:@"sawAttach"];
-                if (![en objectForKey:@"resultOk"] ||
-                    ![[en objectForKey:@"resultOk"] boolValue]) return;
                 NSInteger base = [[en objectForKey:@"baseOcc"] integerValue];
                 NSString *method = [en objectForKey:@"resultMethod"] ?: @"";
+                BOOL bridgeOk = [en objectForKey:@"resultOk"] &&
+                    [[en objectForKey:@"resultOk"] boolValue];
                 NSString *evidence = nil;
-                if ([method isEqualToString:@"already-sent"] && occ >= 1)
-                    evidence = @"网页上已有该条";
-                else if (base >= 0 && occ > base)
-                    evidence = [NSString stringWithFormat:@"新条出现 occ %ld->%ld",
-                        (long)base, (long)occ];
-                else if ([[en objectForKey:@"sawText"] boolValue] && !has && empty)
+                BOOL strongEvidence = NO;
+                /* already-sent 只认基线后新增同文:基线前已有同文
+                   (occ>=1)不算本轮发出,基线未知也不认。 */
+                if (base >= 0 && occ > base) {
+                    evidence = [NSString stringWithFormat:
+                        @"新条出现 occ %ld->%ld%@", (long)base, (long)occ,
+                        [method isEqualToString:@"already-sent"]
+                            ? @"(already-sent基线后新增)" : @""];
+                    strongEvidence = YES;
+                } else if ([en objectForKey:@"baseMsg"] &&
+                           msgN > [[en objectForKey:@"baseMsg"] integerValue] &&
+                           empty && !has) {
+                    evidence = @"消息条数新增且输入框已清空";
+                    strongEvidence = YES;
+                } else if (bridgeOk &&
+                           [[en objectForKey:@"sawText"] boolValue] &&
+                           !has && empty) {
                     evidence = @"输入框已清空";
-                else if ([[en objectForKey:@"files"] integerValue] > 0 &&
-                         [[en objectForKey:@"sawAttach"] boolValue] &&
-                         attach == 0 && empty && !has)
+                } else if (bridgeOk &&
+                           [[en objectForKey:@"files"] integerValue] > 0 &&
+                           [[en objectForKey:@"sawAttach"] boolValue] &&
+                           attach == 0 && empty && !has) {
                     evidence = @"附件预览已清空";
-                else if ([[en objectForKey:@"files"] integerValue] > 0 &&
-                         [en objectForKey:@"baseMsg"] &&
-                         [[pp objectAtIndex:5] integerValue] >
-                             [[en objectForKey:@"baseMsg"] integerValue] && empty)
-                    evidence = @"附件新条出现";
-                double resultAt = [[en objectForKey:@"resultAt"] doubleValue];
-                if (evidence) {
+                }
+                if (evidence && (bridgeOk || strongEvidence)) {
                     [me->_sendVerify332 removeObject:en];
-                    [me forwardSendResult332:YES method:method
-                        detail:[NSString stringWithFormat:@"%@（build332已确认:%@）",
-                            [en objectForKey:@"resultDetail"] ?: @"", evidence]
+                    [me forwardSendResult332:YES
+                        method:bridgeOk ? method : @"timeout-scrape460"
+                        detail:[NSString stringWithFormat:@"%@（已确认:%@）",
+                            [en objectForKey:@"resultDetail"] ?: @"网页已接受",
+                            evidence]
                         turnId:[en objectForKey:@"turnId443"]];
-                } else if ([[NSDate date] timeIntervalSince1970] - resultAt > 5) {
+                    return;
+                }
+                if (!bridgeOk) return;
+                double resultAt = [[en objectForKey:@"resultAt"] doubleValue];
+                double window460 = [[en objectForKey:@"files"] integerValue] > 0
+                    ? 14.0 : 10.0; /* 附件上传/慢站延长验证窗 */
+                double age460 = [[NSDate date] timeIntervalSince1970] - resultAt;
+                if (age460 > window460 && ![en objectForKey:@"finalCheckAt"]) {
+                    [en setObject:[NSNumber numberWithDouble:
+                        [[NSDate date] timeIntervalSince1970]]
+                        forKey:@"finalCheckAt"];
+                    [me scrapeMessages]; /* 超时定案前刮取核对一轮 */
+                    DABootLog([NSString stringWithFormat:
+                        @"send验证超时前刮取核对 %@ turn=%@ age=%.1f",
+                        me->_provider.providerId,
+                        [en objectForKey:@"turnId443"] ?: @"-", age460]);
+                    return;
+                }
+                double finalAt = [[en objectForKey:@"finalCheckAt"] doubleValue];
+                if (finalAt > 0 &&
+                    [[NSDate date] timeIntervalSince1970] - finalAt > 1.6) {
                     [me->_sendVerify332 removeObject:en];
                     [me forwardSendResult332:NO method:method
                         detail:[NSString stringWithFormat:
-                            @"网页未确认收到：输入框未清空且新条未出现，可能未发出（桥原报:%@）",
+                            @"网页未确认收到：已延长验证并刮取核对，输入框未清空且新条未出现，可能未发出（桥原报:%@）",
                             [en objectForKey:@"resultDetail"] ?: @""]
                         turnId:[en objectForKey:@"turnId443"]];
                 }
             }];
-        (void)hasResult; (void)resultOk;
     }
     if ([_sendVerify332 count]) {
         _sendPolling332 = YES;
         [self performSelector:@selector(pollSendVerify332) withObject:nil afterDelay:0.45];
-    } else [self flushQueueFail443]; /* 在途回执已完,排队丢弃失败有序补发 */
+    } else [self flushQueueFail443];
 }
 
 /* build332 删除/清除防误点:桥JS findByText是子串匹配且确认词含
@@ -2806,6 +2955,22 @@ _loginVisible = YES;
         handler(WKNavigationActionPolicyAllow); return;
     }
     NSString *scheme = [[url scheme] lowercaseString];
+    /* 生成文件下载不进导航白名单吞掉:download 属性/blob/data/
+       文件链接转 WKDownload,落宿主下载目录并明示完成/失败。
+       后台删除任务页不下载,拦截记日志防串扰删除流程。 */
+    if ([self isDownloadURL460:url action:action]) {
+        if (wv == _taskWeb332) {
+            handler(WKNavigationActionPolicyCancel);
+            DABootLog([NSString stringWithFormat:
+                @"后台任务页下载拦截 %@ host=%@", _provider.providerId,
+                [url host] ?: scheme ?: @"-"]);
+            return;
+        }
+        DABootLog([NSString stringWithFormat:
+            @"WKDownload导航 %@ host=%@ ext=%@", _provider.providerId,
+            [url host] ?: scheme ?: @"-", [url pathExtension] ?: @""]);
+        handler(WKNavigationActionPolicyDownload); return;
+    }
     if (!url || [scheme isEqualToString:@"about"] ||
         [scheme isEqualToString:@"blob"]) {
         handler(WKNavigationActionPolicyAllow); return;
@@ -2831,6 +2996,94 @@ _loginVisible = YES;
         ![scheme isEqualToString:@"data"] &&
         ![scheme isEqualToString:@"file"])
         [self openExternalURL:url why:@"登录层scheme跳转"];
+}
+- (void)webView:(WKWebView *)wv
+    decidePolicyForNavigationResponse:(WKNavigationResponse *)response
+    decisionHandler:(void (^)(WKNavigationResponsePolicy))handler {
+    if (wv == _taskWeb332) { handler(WKNavigationResponsePolicyAllow); return; }
+    NSURLResponse *resp = [response response];
+    NSString *mime = [[resp MIMEType] lowercaseString] ?: @"";
+    BOOL attachment460 = NO;
+    if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+        NSDictionary *hdrs = [(NSHTTPURLResponse *)resp allHeaderFields];
+        for (NSString *k in hdrs) {
+            if ([[k lowercaseString] isEqualToString:@"content-disposition"] &&
+                [[hdrs objectForKey:k] rangeOfString:@"attachment"
+                    options:NSCaseInsensitiveSearch].location != NSNotFound)
+                attachment460 = YES;
+        }
+    }
+    BOOL fileMime460 = [mime isEqualToString:@"application/octet-stream"] ||
+        [mime isEqualToString:@"application/pdf"] ||
+        [mime isEqualToString:@"application/zip"] ||
+        [mime hasPrefix:@"application/vnd."] ||
+        [mime isEqualToString:@"application/msword"] ||
+        [mime isEqualToString:@"application/epub+zip"];
+    if (attachment460 || ![response canShowMIMEType] || fileMime460) {
+        DABootLog([NSString stringWithFormat:
+            @"WKDownload响应 %@ mime=%@ attachment=%d canShow=%d",
+            _provider.providerId, mime, attachment460,
+            [response canShowMIMEType]]);
+        handler(WKNavigationResponsePolicyDownload); return;
+    }
+    handler(WKNavigationResponsePolicyAllow);
+}
+- (void)webView:(WKWebView *)wv
+    navigationAction:(WKNavigationAction *)action
+    didBecomeDownload:(WKDownload *)download {
+    [self noteDownload460:download];
+}
+- (void)webView:(WKWebView *)wv
+    navigationResponse:(WKNavigationResponse *)response
+    didBecomeDownload:(WKDownload *)download {
+    [self noteDownload460:download];
+}
+- (void)download:(WKDownload *)download
+    decideDestinationUsingResponse:(NSURLResponse *)response
+    suggestedFilename:(NSString *)suggestedFilename
+    completionHandler:(void (^)(NSURL *))completionHandler {
+    NSString *name = [self downloadName460:[response URL]
+                                 suggested:suggestedFilename];
+    char path460[1024], name460[256];
+    if (!daHostDownloadDestination([name UTF8String], path460,
+            (int)sizeof(path460), name460, (int)sizeof(name460))) {
+        if (completionHandler) completionHandler(nil);
+        if ([_delegate respondsToSelector:@selector(bridge:didFail:)])
+            [_delegate bridge:self didFail:@"下载目录不可用，文件没下载"];
+        return;
+    }
+    if (!_downloads460) _downloads460 = [[NSMutableDictionary alloc] init];
+    [_downloads460 setObject:[NSMutableDictionary
+        dictionaryWithObjectsAndKeys:
+            [NSString stringWithUTF8String:path460], @"path",
+            [NSString stringWithUTF8String:name460], @"name", nil]
+        forKey:[NSString stringWithFormat:@"%p", (void *)download]];
+    DABootLog([NSString stringWithFormat:@"WKDownload落盘 %@ name=%s",
+        _provider.providerId, name460]);
+    if (completionHandler)
+        completionHandler([NSURL fileURLWithPath:
+            [NSString stringWithUTF8String:path460]]);
+}
+- (void)downloadDidFinish:(WKDownload *)download {
+    NSString *key = [NSString stringWithFormat:@"%p", (void *)download];
+    NSDictionary *info = [[_downloads460 objectForKey:key] retain];
+    [_downloads460 removeObjectForKey:key];
+    NSString *path = [info objectForKey:@"path"];
+    NSString *name = [info objectForKey:@"name"] ?: @"附件";
+    daHostDownloadFinished([path UTF8String], [name UTF8String], 1, "");
+    [info release];
+}
+- (void)download:(WKDownload *)download
+    didFailWithError:(NSError *)error resumeData:(NSData *)resumeData {
+    NSString *key = [NSString stringWithFormat:@"%p", (void *)download];
+    NSDictionary *info = [[_downloads460 objectForKey:key] retain];
+    [_downloads460 removeObjectForKey:key];
+    NSString *name = [info objectForKey:@"name"] ?: @"附件";
+    NSString *msg = [error localizedDescription] ?: @"网页下载中断";
+    daHostDownloadFinished("", [name UTF8String], 0, [msg UTF8String]);
+    if ([_delegate respondsToSelector:@selector(bridge:didFail:)])
+        [_delegate bridge:self didFail:@"文件下载失败，可重试"];
+    [info release];
 }
 - (void)webView:(WKWebView *)wv didFinishNavigation:(WKNavigation *)nav {
     daHostKillWKAccessory314(wv);
@@ -2879,7 +3132,15 @@ _loginVisible = YES;
         [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:cur337]]];
     else [wv reload];
 }
-- (void)afterLoad { _loginProbeTries291 = 0; _loginProbeReloaded291 = NO; [self probeLogin291]; [self refreshConversations]; [self scrapeMessages]; [self requestDiagnostic]; }
+- (void)afterLoad {
+    _loginProbeTries291 = 0; _loginProbeReloaded291 = NO;
+    [self probeLogin291]; [self refreshConversations];
+    [self scrapeMessages];
+    /* 开关 afterLoad 重放校准:先通知 VC 记期望态,再延迟回读 */
+    if ([_delegate respondsToSelector:@selector(bridge:diagnostic:)])
+        [_delegate bridge:self diagnostic:@"toggle-calibration460 afterLoad"];
+    [self toggleCalibration460:@"afterLoad"];
+}
 - (void)webView:(WKWebView *)wv didFailNavigation:(WKNavigation *)nav withError:(NSError *)err {
     /* build282 掉线隔离:主动取消(-999,切页/重载)不是掉线,不报不改态 */
     if (wv == _taskWeb332) { /* build334 任务页加载失败明示销毁 */
@@ -2943,6 +3204,11 @@ _loginVisible = YES;
     NSURLRequest *req = [action request];
     NSURL *url = [req URL];
     NSString *scheme = [[url scheme] lowercaseString];
+    if ([self isDownloadURL460:url action:action]) {
+        /* target=_blank 生成文件:同页加载触发 WKDownload,不吞 */
+        [wv loadRequest:req];
+        return nil;
+    }
     if (([scheme isEqualToString:@"https"] ||
          [scheme isEqualToString:@"http"]) &&
         [self host:[url host] inTier:@"nav"]) {
@@ -3062,7 +3328,9 @@ _loginVisible = YES;
             BOOL signalOK = [self host:originHost inTier:@"signal"] &&
                 ([action isEqualToString:@"needLogin"] ||
                  [action isEqualToString:@"loginBlocked"] ||
-                 [action isEqualToString:@"diagnostic"]);
+                 [action isEqualToString:@"diagnostic"] ||
+                 [action isEqualToString:@"diag"] ||
+                 [action isEqualToString:@"cmdAck"]);
             if (!signalOK) {
                 [self logBridgeDrop:@"主frame非白名单" host:originHost
                              action:action];
@@ -3078,7 +3346,8 @@ _loginVisible = YES;
             [action isEqualToString:@"loginBlocked"] ||
             [action isEqualToString:@"deleteResult"] ||
             [action isEqualToString:@"genProgress443"] ||
-            [action isEqualToString:@"clearAllProgress"]) {
+            [action isEqualToString:@"clearAllProgress"] ||
+            [action isEqualToString:@"cmdAck"]) {
             [self logBridgeDrop:@"子frame不放行" host:originHost
                          action:action];
             return;
@@ -3124,10 +3393,18 @@ _loginVisible = YES;
                     [[_taskCurrent334 objectForKey:@"args"] objectForKey:@"id"] ?: @"", @"id",
                     [NSNumber numberWithBool:NO], @"ok", @"menu", @"stage",
                     t, @"evidence", nil]];
-        } else if ([action isEqualToString:@"diagnostic"]) {
+        } else if ([action isEqualToString:@"diagnostic"] ||
+                   [action isEqualToString:@"diag"]) {
             DABootLog([NSString stringWithFormat:@"build334 后台页diag %@ %@",
                 _provider.providerId,
                 [data isKindOfClass:[NSString class]] ? data : [data description]]);
+            daHostCrumb([[NSString stringWithFormat:@"diag %@ %@",
+                _provider.providerId,
+                [data isKindOfClass:[NSString class]] ? data : [data description]]
+                UTF8String]);
+        } else if ([action isEqualToString:@"cmdAck"]) {
+            DABootLog([NSString stringWithFormat:@"cmdAck后台 %@ %@",
+                _provider.providerId, data]);
         }
         return;
     }
@@ -3303,10 +3580,28 @@ _loginVisible = YES;
             [_delegate bridge:self didChangeToggle:([nm isKindOfClass:[NSString class]]?nm:@"")
                 on:([on isKindOfClass:[NSNumber class]] && [on boolValue])
                 found:([found isKindOfClass:[NSNumber class]] && [found boolValue])];
-    } else if ([action isEqualToString:@"diagnostic"]) {
+    } else if ([action isEqualToString:@"diagnostic"] ||
+               [action isEqualToString:@"diag"]) {
         NSString *t = [data isKindOfClass:[NSString class]] ? data
             : (data ? [data description] : @"");
+        DABootLog([NSString stringWithFormat:@"diag %@ %@",
+            _provider.providerId, t]);
         if ([_delegate respondsToSelector:@selector(bridge:diagnostic:)]) [_delegate bridge:self diagnostic:t];
+        if ([t rangeOfString:@"newConversation-verified460"].location != NSNotFound)
+            [self toggleCalibration460:@"newConversation-verified"];
+    } else if ([action isEqualToString:@"cmdAck"]) {
+        NSDictionary *ack = [data isKindOfClass:[NSDictionary class]] ? data : nil;
+        NSString *cmdName = daStrOrNil([ack objectForKey:@"name"]) ?: @"?";
+        NSString *state = daStrOrNil([ack objectForKey:@"state"]) ?: @"";
+        BOOL okAck = [[ack objectForKey:@"ok"] boolValue];
+        DABootLog([NSString stringWithFormat:@"cmdAck %@ %@ state=%@ ok=%d %@",
+            _provider.providerId, cmdName, state, okAck,
+            daStrOrNil([ack objectForKey:@"detail"]) ?: @""]);
+        daHostCrumb([[NSString stringWithFormat:@"cmdAck %@ %@ %@ ok=%d",
+            _provider.providerId, cmdName, state, okAck] UTF8String]);
+        if (!okAck && [state isEqualToString:@"unknown"] &&
+            [_delegate respondsToSelector:@selector(bridge:didFail:)])
+            [_delegate bridge:self didFail:@"网页操作不支持，没执行"];
     } else if ([action isEqualToString:@"sendLog"]) {
         NSString *step = [data isKindOfClass:[NSDictionary class]] ? [data objectForKey:@"step"] : nil;
         NSString *detail = [data isKindOfClass:[NSDictionary class]] ? [data objectForKey:@"detail"] : nil;
@@ -3546,6 +3841,11 @@ _loginVisible = YES;
     } else if ([action isEqualToString:@"error"]) {
         NSString *t = [data isKindOfClass:[NSString class]] ? data : @"网页桥接出错";
         if ([_delegate respondsToSelector:@selector(bridge:didFail:)]) [_delegate bridge:self didFail:t];
+    } else {
+        DABootLog([NSString stringWithFormat:@"未知桥action %@ %@",
+            _provider.providerId, action]);
+        daHostCrumb([[NSString stringWithFormat:@"未知桥action %@ %@",
+            _provider.providerId, action] UTF8String]);
     }
 }
 @end

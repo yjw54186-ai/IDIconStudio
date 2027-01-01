@@ -32,6 +32,8 @@
     BOOL _cloudAutoShown;
     BOOL _cloudOn;
     BOOL _thinkingOn; BOOL _webOn; BOOL _workOn;
+    double _toggleCalibUntil460; NSMutableDictionary *_toggleDesired460;
+    NSMutableDictionary *_toggleReplayAt460; /* 开关校准期望态/重放防循环 */
     id _synthesizer;
     CGRect _webFrame; BOOL _webShown; NSUInteger _webAnimGen; /* 网页版2.6原样:页内对角展开窗 */
     UIView *_webGlass; /* build223 浏览器展开页液态玻璃底板(网页窗下垫,四周露6pt玻璃边) */

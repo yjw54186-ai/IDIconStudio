@@ -47,6 +47,14 @@ final class IDMPluginRuntime {
               manifest.id, definitions.keys.sorted().joined(separator: ","))
     }
 
+    deinit { timers.values.forEach { $0.invalidate() } }
+    /// 退出/卸载:清 storage/Cookie/全部 secret 槽。
+    func clearAllData() {
+        storageRef?.clearAll()
+        cookiesRef?.clear()
+        for slot in manifest.secrets ?? [] { secretSet(slot, nil) }
+    }
+
     // MARK: 能力调用
     /// 只探不调:插件是否注册了该能力方法(如 auth@1.createQr)。
     func hasMethod(sourceID: String, capability: String,
@@ -99,7 +107,7 @@ final class IDMPluginRuntime {
             _ = result.invokeMethod("then",
                                     withArguments: [onOK, onErr])
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
-                finish(.failure(IDMError.message("插件调用超时:\(method)")))
+                finish(.failure(IDMError.message("timeout:插件调用超时:\(method)")))
             }
         }
     }
@@ -478,12 +486,15 @@ final class IDMPluginRuntime {
     private func performFetch(url: String, init opts: IDMJSON)
         async throws -> IDMJSON {
         var target = url
+        // 严格编码:& = + 等必须转义(urlQueryAllowed 会放行串参)。
+        let strict = CharacterSet.alphanumerics
+            .union(CharacterSet(charactersIn: "-._~"))
+        func enc(_ raw: String) -> String {
+            raw.addingPercentEncoding(withAllowedCharacters: strict) ?? ""
+        }
         if let query = opts["query"] as? IDMJSON, !query.isEmpty {
-            let pairs = query.map { pair -> String in
-                let raw = "\(pair.value)"
-                let enc = raw.addingPercentEncoding(
-                    withAllowedCharacters: .urlQueryAllowed) ?? ""
-                return "\(pair.key)=\(enc)"
+            let pairs = query.map { pair in
+                "\(enc(pair.key))=\(enc("\(pair.value)"))"
             }.joined(separator: "&")
             target += (target.contains("?") ? "&" : "?") + pairs
         }
@@ -499,11 +510,23 @@ final class IDMPluginRuntime {
             ((opts["timeout"] as? NSNumber)?.doubleValue ?? 20000) / 1000, 60)
         var headers: [String: String] = [:]
         if let h = opts["headers"] as? IDMJSON {
-            for (k, v) in h { headers[k] = "\(v)" }
+            // 头名大小写不敏感去重,后写覆盖先写不发双份。
+            for (k, v) in h {
+                let canonical = headers.keys.first {
+                    $0.lowercased() == k.lowercased()
+                }
+                if let canonical, canonical != k {
+                    headers[canonical] = nil
+                }
+                headers[k] = "\(v)"
+            }
+        }
+        func hasHeader(_ name: String) -> Bool {
+            headers.keys.contains { $0.lowercased() == name.lowercased() }
         }
         if let ua = opts["userAgent"] as? String {
             headers["User-Agent"] = ua
-        } else if headers["User-Agent"] == nil {
+        } else if !hasHeader("User-Agent") {
             headers["User-Agent"] =
                 "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
                 + "AppleWebKit/605.1.15 (KHTML, like Gecko) "
@@ -519,11 +542,8 @@ final class IDMPluginRuntime {
             req.httpBody = IDMJSONSafe.bodyData(json)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         } else if let form = opts["form"] as? IDMJSON {
-            let body = form.map { pair -> String in
-                let raw = "\(pair.value)"
-                let enc = raw.addingPercentEncoding(
-                    withAllowedCharacters: .urlQueryAllowed) ?? ""
-                return "\(pair.key)=\(enc)"
+            let body = form.map { pair in
+                "\(enc(pair.key))=\(enc("\(pair.value)"))"
             }.joined(separator: "&")
             req.httpBody = Data(body.utf8)
             req.setValue("application/x-www-form-urlencoded",
@@ -681,6 +701,12 @@ final class IDMPluginStorage {
         defaults.set(data, forKey: prefix + key)
     }
     func remove(_ key: String) { defaults.removeObject(forKey: prefix + key) }
+    func clearAll() {
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix(prefix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
     func keys() -> [String] {
         defaults.dictionaryRepresentation().keys
             .filter { $0.hasPrefix(prefix) }
@@ -712,7 +738,10 @@ final class IDMPluginCookies {
     func set(_ cookie: IDMJSON) {
         jar.removeAll { ($0["name"] as? String) == (cookie["name"] as? String)
             && ($0["domain"] as? String) == (cookie["domain"] as? String) }
-        jar.append(cookie); save()
+        let exp = (cookie["expires"] as? NSNumber)?.doubleValue ?? 0
+        let expired = exp > 0 && exp < Date().timeIntervalSince1970
+        if !expired { jar.append(cookie) }
+        save()
     }
     func remove(name: String?, domain: String?) {
         jar.removeAll {
@@ -724,10 +753,19 @@ final class IDMPluginCookies {
     func clear() { jar = []; save() }
     func header(for url: URL) -> String {
         guard let host = url.host else { return "" }
+        let now = Date().timeIntervalSince1970
         return jar.filter {
             guard let d = $0["domain"] as? String else { return false }
             let bare = d.hasPrefix(".") ? String(d.dropFirst()) : d
-            return host == bare || host.hasSuffix("." + bare)
+            guard host == bare || host.hasSuffix("." + bare)
+            else { return false }
+            if ($0["secure"] as? Bool) == true,
+               url.scheme?.lowercased() != "https" { return false }
+            if let exp = ($0["expires"] as? NSNumber)?.doubleValue,
+               exp > 0, exp < now { return false }
+            if let path = $0["path"] as? String, !path.isEmpty,
+               path != "/", !url.path.hasPrefix(path) { return false }
+            return true
         }.compactMap {
             guard let n = $0["name"] as? String,
                   let v = $0["value"] as? String else { return nil }
@@ -739,8 +777,16 @@ final class IDMPluginCookies {
         else { return }
         for cookie in HTTPCookie.cookies(
             withResponseHeaderFields: fields, for: url) {
-            set(["name": cookie.name, "value": cookie.value,
-                 "domain": cookie.domain, "path": cookie.path])
+            var row: IDMJSON = ["name": cookie.name,
+                                "value": cookie.value,
+                                "domain": cookie.domain,
+                                "path": cookie.path,
+                                "secure": cookie.isSecure,
+                                "httpOnly": cookie.isHTTPOnly]
+            if let exp = cookie.expiresDate {
+                row["expires"] = exp.timeIntervalSince1970
+            }
+            set(row)
         }
     }
 }

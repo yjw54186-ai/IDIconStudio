@@ -78,6 +78,7 @@
     double _lastProgressAt443; NSString *_lastContentSig443; BOOL _bridgeGenerating443;
     double _lastAcceptedAt443; double _progressNotifyAt443;
     NSInteger _lastKnownLogin443; double _lastKnownLoginAt443; /* 上次已知登录态+时刻(落盘,非当前态) */
+    NSMutableDictionary *_downloads460; /* WKDownload -> {path,name} 生成文件下载登记 */
 }
 @property (nonatomic, retain) DAProvider *provider;
 @property (nonatomic, assign) id<DAWebBridgeDelegate> delegate;

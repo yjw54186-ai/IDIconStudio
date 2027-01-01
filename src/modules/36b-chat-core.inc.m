@@ -374,8 +374,13 @@ void daCorePlayBlobCurrent(void) {
 void daCorePreviewRemoteImage(const char *url, const char *name) {
     /* 远程图:下载到缓存后走统一预览（保存相册/导入/参考图/分享）。
        build296 thenAction=3 是「下载后预览」,完成处按文件头分流
-       图/视频/TXT,不再无条件 TXT 预览把生成图打开成二进制文本。 */
-    if (!url || !url[0]) return;
+       图/视频/TXT,不再无条件 TXT 预览把生成图打开成二进制文本。
+       大图超内嵌上限时桥只给占位无 URL:明示不静默空白。 */
+    if (!url || !url[0]) {
+        dbNote("图片太大或地址没就绪，没法预览，可稍后重试下载");
+        crumbLog("大图预览无URL明示 name=%s", name ? name : "");
+        return;
+    }
     dbDownloadUrl(url, name && name[0] ? name : "图片.png", 1, 3);
 }
 void daCoreRefreshCurrent(void) {
@@ -965,6 +970,61 @@ void daHostToggleSync(int aiIdx) {
 }
 void daHostDownload(const char *url, const char *name, int kind) {
     dbDownloadUrl(url, name, kind, 0);
+}
+int daHostDownloadDestination(const char *suggested, char *outPath,
+                              int pathCap, char *outName, int nameCap) {
+    if (!outPath || pathCap < 32 || !outName || nameCap < 16) return 0;
+    char dir[MAX_PATH];
+    dlDir(dir, sizeof(dir));
+    if (!dir[0]) { dbNote("下载目录不可用，文件没下载"); return 0; }
+    dbMkdirs(dir);
+    char safe[200]; size_t si = 0;
+    const char *nm = suggested && suggested[0] ? suggested : "附件";
+    for (const char *q = nm; *q && si < sizeof(safe) - 1; q++)
+        safe[si++] = (*q == '/' || *q == '\\' || *q == ':' ||
+                      (unsigned char)*q < 32) ? '_' : *q;
+    safe[si] = 0;
+    while (si > 0 && (safe[si - 1] == '.' || safe[si - 1] == ' '))
+        safe[--si] = 0;
+    if (!safe[0] || !strcmp(safe, ".") || !strcmp(safe, ".."))
+        snprintf(safe, sizeof(safe), "附件");
+    if (!strchr(safe, '.')) {
+        /* 无扩展名生成文件也给可识别落盘名,不落无名二进制 */
+        size_t l = strlen(safe);
+        if (l + 5 < sizeof(safe)) memcpy(safe + l, ".bin", 5);
+    }
+    snprintf(outName, (size_t)nameCap, "%s", safe);
+    if (snprintf(outPath, (size_t)pathCap, "%s/%s", dir, safe) >= pathCap)
+        return 0;
+    if (fileOk(outPath)) {
+        char ts[32]; dbTimeStamp(ts, sizeof(ts));
+        const char *dot = strrchr(safe, '.');
+        if (dot && dot != safe)
+            snprintf(outName, (size_t)nameCap, "%.*s-%s%s",
+                     (int)(dot - safe), safe, ts, dot);
+        else
+            snprintf(outName, (size_t)nameCap, "%s-%s", safe, ts);
+        if (snprintf(outPath, (size_t)pathCap, "%s/%s", dir, outName) >=
+            pathCap) return 0;
+    }
+    crumbLog("WKDownload落点 name=%s", outName);
+    return 1;
+}
+void daHostDownloadFinished(const char *path, const char *name,
+                            int ok, const char *message) {
+    const char *nm = name && name[0] ? name : "附件";
+    if (ok && path && path[0] && fileOk(path)) {
+        crumbLog("WKDownload完成 name=%s", nm);
+        dbNote("文件已下载");
+        dbDlFinishAsk(path, nm);
+        return;
+    }
+    char msg[320];
+    snprintf(msg, sizeof(msg), "文件「%s」下载失败：%s", nm,
+             message && message[0] ? message : "网页没给出完整文件");
+    crumbLog("WKDownload失败 name=%s msg=%s", nm, msg);
+    dlRecOnFail(nm, msg);
+    dbNote(msg);
 }
 void daHostSaveTextFile(const char *name, const char *content) {
     if (!name || !name[0] || !content) return;
@@ -4666,30 +4726,171 @@ static const char *dbMime300(const char *name) {
     if (extIs(name, "gif")) return "image/gif";
     if (extIs(name, "webp")) return "image/webp";
     if (extIs(name, "heic")) return "image/heic";
+    if (extIs(name, "heif")) return "image/heif";
+    if (extIs(name, "bmp")) return "image/bmp";
+    if (extIs(name, "svg")) return "image/svg+xml";
+    if (extIs(name, "tif") || extIs(name, "tiff")) return "image/tiff";
+    if (extIs(name, "avif")) return "image/avif";
+    if (extIs(name, "ico")) return "image/x-icon";
     if (extIs(name, "mp4") || extIs(name, "m4v")) return "video/mp4";
     if (extIs(name, "mov")) return "video/quicktime";
     if (extIs(name, "webm")) return "video/webm";
     if (extIs(name, "mkv")) return "video/x-matroska";
     if (extIs(name, "avi")) return "video/x-msvideo";
-    if (extIs(name, "heif")) return "image/heif";
-    if (extIs(name, "bmp")) return "image/bmp";
     if (extIs(name, "mp3")) return "audio/mpeg";
     if (extIs(name, "m4a")) return "audio/mp4";
     if (extIs(name, "wav")) return "audio/wav";
-    if (extIs(name, "md")) return "text/markdown";
+    if (extIs(name, "aac")) return "audio/aac";
+    if (extIs(name, "ogg") || extIs(name, "opus")) return "audio/ogg";
+    if (extIs(name, "flac")) return "audio/flac";
+    if (extIs(name, "md") || extIs(name, "markdown")) return "text/markdown";
     if (extIs(name, "csv")) return "text/csv";
+    if (extIs(name, "tsv")) return "text/tab-separated-values";
     if (extIs(name, "json")) return "application/json";
-    if (extIs(name, "txt")) return "text/plain";
+    if (extIs(name, "txt") || extIs(name, "log")) return "text/plain";
+    if (extIs(name, "html") || extIs(name, "htm")) return "text/html";
+    if (extIs(name, "xml")) return "application/xml";
+    if (extIs(name, "yaml") || extIs(name, "yml")) return "application/yaml";
+    if (extIs(name, "toml")) return "application/toml";
+    if (extIs(name, "ini") || extIs(name, "cfg")) return "text/plain";
+    if (extIs(name, "js") || extIs(name, "mjs")) return "text/javascript";
+    if (extIs(name, "ts") || extIs(name, "tsx")) return "text/typescript";
+    if (extIs(name, "py")) return "text/x-python";
+    if (extIs(name, "swift")) return "text/x-swift";
+    if (extIs(name, "m") || extIs(name, "mm") || extIs(name, "h") ||
+        extIs(name, "c") || extIs(name, "cpp") || extIs(name, "java") ||
+        extIs(name, "kt") || extIs(name, "go") || extIs(name, "rs") ||
+        extIs(name, "sh") || extIs(name, "css")) return "text/plain";
     if (extIs(name, "pdf")) return "application/pdf";
+    if (extIs(name, "doc")) return "application/msword";
+    if (extIs(name, "docx"))
+        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    if (extIs(name, "xls")) return "application/vnd.ms-excel";
+    if (extIs(name, "xlsx"))
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    if (extIs(name, "ppt")) return "application/vnd.ms-powerpoint";
+    if (extIs(name, "pptx"))
+        return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    if (extIs(name, "rtf")) return "application/rtf";
+    if (extIs(name, "odt")) return "application/vnd.oasis.opendocument.text";
+    if (extIs(name, "ods"))
+        return "application/vnd.oasis.opendocument.spreadsheet";
+    if (extIs(name, "odp"))
+        return "application/vnd.oasis.opendocument.presentation";
+    if (extIs(name, "epub")) return "application/epub+zip";
     if (extIs(name, "zip")) return "application/zip";
+    if (extIs(name, "rar")) return "application/vnd.rar";
+    if (extIs(name, "7z")) return "application/x-7z-compressed";
+    if (extIs(name, "tar")) return "application/x-tar";
+    if (extIs(name, "gz") || extIs(name, "tgz")) return "application/gzip";
+    if (extIs(name, "apk")) return "application/vnd.android.package-archive";
+    if (extIs(name, "ipa")) return "application/octet-stream";
+    if (extIs(name, "dmg")) return "application/x-apple-diskimage";
+    if (extIs(name, "exe")) return "application/x-msdownload";
     return "application/octet-stream";
+}
+/* 附件逐家能力预检表:图/txt/文档/压缩/视频/音频/个数/单件/总大小。
+   只硬拦明确不支持类(视频/音频/可执行)与个数大小;文档/压缩等
+   不确定类放行到桥侧 accept 逐文件验证,拒了明示不静默丢件。
+   千问真机未核,按通用文件能力预检,桥侧 accept 为准。 */
+typedef struct {
+    const char *ai; int image, txt, doc, archive, video, audio;
+    int maxCount; int maxFileMB; int maxTotalMB;
+} DaAttachCap460;
+static const DaAttachCap460 kDaAttachCap460[7] = {
+    { "Muse",    1,1,1,1,0,0, 10,20,24 },
+    { "豆包",    1,1,1,1,1,1, 10,20,24 },
+    { "DeepSeek",1,1,1,1,0,0, 10,20,24 },
+    { "Kimi",    1,1,1,1,1,1, 10,20,24 },
+    { "谷歌 AI", 1,1,1,1,1,1, 10,20,24 },
+    { "ChatGPT", 1,1,1,1,0,0, 10,20,24 },
+    { "千问",    1,1,1,1,1,1, 10,20,24 },
+};
+static const char *daAttachKind460(const char *name) {
+    if (extIs(name,"png")||extIs(name,"jpg")||extIs(name,"jpeg")||
+        extIs(name,"gif")||extIs(name,"webp")||extIs(name,"heic")||
+        extIs(name,"heif")||extIs(name,"bmp")||extIs(name,"svg")||
+        extIs(name,"tif")||extIs(name,"tiff")||extIs(name,"avif"))
+        return "image";
+    if (extIs(name,"txt")||extIs(name,"md")||extIs(name,"csv")||
+        extIs(name,"json")||extIs(name,"log")||extIs(name,"xml")||
+        extIs(name,"yaml")||extIs(name,"yml")||extIs(name,"html")||
+        extIs(name,"htm")||extIs(name,"tsv")) return "txt";
+    if (extIs(name,"pdf")||extIs(name,"doc")||extIs(name,"docx")||
+        extIs(name,"xls")||extIs(name,"xlsx")||extIs(name,"ppt")||
+        extIs(name,"pptx")||extIs(name,"rtf")||extIs(name,"odt")||
+        extIs(name,"ods")||extIs(name,"odp")||extIs(name,"epub"))
+        return "doc";
+    if (extIs(name,"zip")||extIs(name,"rar")||extIs(name,"7z")||
+        extIs(name,"tar")||extIs(name,"gz")||extIs(name,"tgz"))
+        return "archive";
+    if (extIs(name,"mp4")||extIs(name,"mov")||extIs(name,"m4v")||
+        extIs(name,"webm")||extIs(name,"mkv")||extIs(name,"avi"))
+        return "video";
+    if (extIs(name,"mp3")||extIs(name,"m4a")||extIs(name,"wav")||
+        extIs(name,"aac")||extIs(name,"ogg")||extIs(name,"opus")||
+        extIs(name,"flac")) return "audio";
+    if (extIs(name,"exe")||extIs(name,"msi")||extIs(name,"dmg")||
+        extIs(name,"apk")||extIs(name,"ipa")) return "exec";
+    return "other";
+}
+static int daAttachPreflight460(int aiIdx, const char **err) {
+    static char msg460[512];
+    if (aiIdx < 0 || aiIdx >= 7) aiIdx = aiCurIdx();
+    const DaAttachCap460 *cap = &kDaAttachCap460[aiIdx];
+    if (g_dbTrayN > cap->maxCount) {
+        snprintf(msg460, sizeof(msg460),
+            "%s一次最多发%d个附件，你选了%d个，没发送",
+            cap->ai, cap->maxCount, g_dbTrayN);
+        *err = msg460; return 0;
+    }
+    unsigned long long total = 0;
+    for (int i = 0; i < g_dbTrayN; i++) {
+        DbTrayItem *it = &g_dbTrayItems[i];
+        long long fsz = dbFileSize(it->path);
+        if (fsz <= 0) { *err = "附件文件读不到，没发送"; return 0; }
+        total += (unsigned long long)fsz;
+        if (fsz > (long long)cap->maxFileMB * 1024 * 1024) {
+            snprintf(msg460, sizeof(msg460),
+                "「%s」有%.1fMB，超过%s单件%dMB上限，没发送",
+                it->name, fsz / 1048576.0, cap->ai, cap->maxFileMB);
+            *err = msg460; return 0;
+        }
+        const char *kind = daAttachKind460(it->name);
+        int ok = 1; const char *kindCn = "这类文件";
+        if (!strcmp(kind,"image")) { ok = cap->image; kindCn = "图片"; }
+        else if (!strcmp(kind,"txt")) { ok = cap->txt; kindCn = "txt/文本"; }
+        else if (!strcmp(kind,"doc")) { ok = cap->doc; kindCn = "文档"; }
+        else if (!strcmp(kind,"archive")) { ok = cap->archive; kindCn = "压缩包"; }
+        else if (!strcmp(kind,"video")) { ok = cap->video; kindCn = "视频"; }
+        else if (!strcmp(kind,"audio")) { ok = cap->audio; kindCn = "音频"; }
+        else if (!strcmp(kind,"exec")) { ok = 0; kindCn = "安装包/可执行文件"; }
+        if (!ok) {
+            snprintf(msg460, sizeof(msg460),
+                "%s不支持发%s附件「%s」，没发送（托盘还留着）",
+                cap->ai, kindCn, it->name);
+            *err = msg460; return 0;
+        }
+    }
+    if (total > (unsigned long long)cap->maxTotalMB * 1024 * 1024) {
+        snprintf(msg460, sizeof(msg460),
+            "附件总共%.1fMB，超过%s总上限%dMB，没发送",
+            total / 1048576.0, cap->ai, cap->maxTotalMB);
+        *err = msg460; return 0;
+    }
+    return 1;
 }
 /* build325 托盘附件(含ID清单txt)->NSArray<NSDictionary name/mime/b64/path>;
    旧版ID清单排除附件路、1215条全文拼进消息塞网页输入框,网页编辑器
    大文本填入卡死且无面包屑。改整库一个txt附件注入一次发完,
    正文只发提示词(提示词本就写按附件清单)。
    读不到/总大小超24MB返回NULL并置*err,调用方明示不发送不弹选择器 */
+static id_t dbTrayFilesForAI460(int aiIdx, const char **err);
 static id_t dbTrayFiles300(const char **err) {
+    return dbTrayFilesForAI460(aiCurIdx(), err);
+}
+static id_t dbTrayFilesForAI460(int aiIdx, const char **err) {
+    if (!daAttachPreflight460(aiIdx, err)) return NULL;
     /* 先全量预扫大小:总超 24MB 明示失败不下桥,一件都不先整读;
        桥侧另有 34MB b64 封顶兜底,不回退。 */
     unsigned long long total = 0;
@@ -4709,10 +4910,35 @@ static id_t dbTrayFiles300(const char **err) {
         /* 逐件池:映射读少一份拷贝,编码后原始 data/中间串即释放,
            只留字典持有的 b64 本体,不等外层池排空叠峰值 */
         id_t pool = m0(m0(K("NSAutoreleasePool"), "alloc"), "init");
-        id_t data = ((id_t (*)(id_t, SEL_T, id_t, unsigned long, id_t *))
-            objc_msgSend)(K("NSData"),
-            S("dataWithContentsOfFile:options:error:"),
-            ns(it->path), 1UL /* NSDataReadingMappedIfSafe */, NULL);
+        id_t data = NULL;
+        char sendName460[220];
+        snprintf(sendName460, sizeof(sendName460), "%s", it->name);
+        const char *sendMime460 = dbMime300(it->name);
+        if (extIs(it->name, "heic") || extIs(it->name, "heif")) {
+            /* HEIC/HEIF 多家网页拒收:发送前转 JPEG,改名 .jpg。
+               转失败明示不发,不把 HEIC 原样塞给网页假装已发。 */
+            id_t img460 = m1(K("UIImage"), "imageWithContentsOfFile:",
+                             ns(it->path));
+            data = img460 ? UIImageJPEGRepresentation(img460, 0.92) : NULL;
+            if (!data || lengthOf(data) == 0) {
+                if (pool) v0(pool, "release");
+                *err = "HEIC 图片转 JPEG 失败，没发送";
+                return NULL;
+            }
+            char *dot460 = strrchr(sendName460, '.');
+            if (dot460) snprintf(dot460, sizeof(sendName460) -
+                (size_t)(dot460 - sendName460), ".jpg");
+            else strncat(sendName460, ".jpg",
+                         sizeof(sendName460) - strlen(sendName460) - 1);
+            sendMime460 = "image/jpeg";
+            crumbLog("HEIC转JPEG %s -> %s bytes=%lu",
+                     it->name, sendName460, lengthOf(data));
+        } else {
+            data = ((id_t (*)(id_t, SEL_T, id_t, unsigned long, id_t *))
+                objc_msgSend)(K("NSData"),
+                S("dataWithContentsOfFile:options:error:"),
+                ns(it->path), 1UL /* NSDataReadingMappedIfSafe */, NULL);
+        }
         if (!data || lengthOf(data) == 0) {
             if (pool) v0(pool, "release");
             *err = "附件文件读不到，没发送"; return NULL;
@@ -4724,8 +4950,8 @@ static id_t dbTrayFiles300(const char **err) {
             *err = "附件编码失败，没发送"; return NULL;
         }
         id_t d = m0(K("NSMutableDictionary"), "dictionary");
-        m2(d, "setObject:forKey:", ns(it->name), ns("name"));
-        m2(d, "setObject:forKey:", ns(dbMime300(it->name)), ns("mime"));
+        m2(d, "setObject:forKey:", ns(sendName460), ns("name"));
+        m2(d, "setObject:forKey:", ns(sendMime460), ns("mime"));
         m2(d, "setObject:forKey:", b64, ns("b64"));
         m2(d, "setObject:forKey:", ns(it->path), ns("path"));
         v1(arr, "addObject:", d); /* arr/d 保留 b64,池释放不悬空 */
@@ -4737,7 +4963,9 @@ static void dbSendCurrentInput(void) {
     museEnsure();
     id_t vc = daVCEnsure(aiCurIdx());
     if (!vc) { dbNote("新核心未就绪"); return; }
-    if (g_dbLoggedIn == 0) {
+    /* 匿名口径分开:Muse/豆包/DeepSeek 须登录;Kimi/Gemini/
+       ChatGPT/千问游客可聊,未登录不挡发送(网页拒了桥明示)。 */
+    if (g_dbLoggedIn == 0 && aiCurIdx() <= 2) {
         dbShowWeb(1, 0);
         dbNote("先登录，登录后自动回来");
         return;
@@ -4754,10 +4982,19 @@ static void dbSendCurrentInput(void) {
              hasIdList325, otherAttach,
              (unsigned long)(text ? strlen(text) : 0));
     int hasText = 0;
-    if (text) for (const char *q = text; *q; q++)
-        if (*q != ' ' && *q != '\n' && *q != '\r' && *q != '\t') { hasText = 1; break; }
+    if (text) for (const char *q = text; *q; q++) {
+        /* 空白+零宽/BOM 不算有字,空发送统一拦截 */
+        if ((unsigned char)q[0] == 0xE2 && (unsigned char)q[1] == 0x80 &&
+            ((unsigned char)q[2] == 0x8B || (unsigned char)q[2] == 0x8C ||
+             (unsigned char)q[2] == 0x8D)) { q += 2; continue; }
+        if ((unsigned char)q[0] == 0xEF && (unsigned char)q[1] == 0xBB &&
+            (unsigned char)q[2] == 0xBF) { q += 2; continue; }
+        if (*q != ' ' && *q != '\n' && *q != '\r' && *q != '\t' &&
+            *q != '\v' && *q != '\f') { hasText = 1; break; }
+    }
     if (!hasText && !hasIdList325 && !otherAttach) {
         free(text);
+        dbNote("消息是空的，没有发送");
         return;
     }
     id_t files300 = NULL;

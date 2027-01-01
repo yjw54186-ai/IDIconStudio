@@ -20,18 +20,35 @@ enum IDMWebLogin {
         if let s = finish["urlPrefix"] as? String { urlPrefixes = [s] }
         if let arr = finish["urlPrefix"] as? [String] { urlPrefixes = arr }
 
+        let timeout = min(max(
+            (options["timeout"] as? NSNumber)?.doubleValue ?? 300,
+            30), 900)
         let vc = IDMWebLoginController(
-            url: url,
+            url: url, timeout: timeout,
             userAgent: options["userAgent"] as? String,
             title: options["title"] as? String ?? "登录",
             cookieNames: cookieNames, urlPrefixes: urlPrefixes,
             completion: completion)
         guard let top = topViewController() else {
-            completion(.failure(IDMError.message("无可用窗口"))); return
+            completion(.failure(IDMError.message("无可用窗口,请重试")))
+            return
         }
         let nav = UINavigationController(rootViewController: vc)
         nav.modalPresentationStyle = .fullScreen
-        top.present(nav, animated: true)
+        if top.isBeingPresented || top.isBeingDismissed {
+            // 转场中 present 会被吞:稍后重试一次。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                guard let retryTop = topViewController(),
+                      !retryTop.isBeingPresented else {
+                    completion(.failure(
+                        IDMError.message("登录页打开失败,请重试")))
+                    return
+                }
+                retryTop.present(nav, animated: true)
+            }
+        } else {
+            top.present(nav, animated: true)
+        }
     }
 
     private static func topViewController() -> UIViewController? {
@@ -50,6 +67,8 @@ enum IDMWebLogin {
 private final class IDMWebLoginController: UIViewController,
                                            WKNavigationDelegate {
     private let url: URL
+    private let timeout: TimeInterval
+    private var deadline = Date.distantFuture
     private let userAgent: String?
     private let cookieNames: [String]
     private let urlPrefixes: [String]
@@ -58,10 +77,12 @@ private final class IDMWebLoginController: UIViewController,
     private var finished = false
     private var pollTimer: Timer?
 
-    init(url: URL, userAgent: String?, title: String,
+    init(url: URL, timeout: TimeInterval = 300,
+         userAgent: String?, title: String,
          cookieNames: [String], urlPrefixes: [String],
          completion: @escaping (Result<IDMJSON, Error>) -> Void) {
-        self.url = url; self.userAgent = userAgent
+        self.url = url; self.timeout = timeout
+        self.userAgent = userAgent
         self.cookieNames = cookieNames; self.urlPrefixes = urlPrefixes
         self.completion = completion
         super.init(nibName: nil, bundle: nil)
@@ -83,6 +104,7 @@ private final class IDMWebLoginController: UIViewController,
         if let userAgent { webView.customUserAgent = userAgent }
         view.addSubview(webView)
         webView.load(URLRequest(url: url))
+        deadline = Date().addingTimeInterval(timeout)
         pollTimer = Timer.scheduledTimer(
             withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkFinish() }
@@ -95,8 +117,21 @@ private final class IDMWebLoginController: UIViewController,
 
     private func checkFinish() {
         guard !finished else { return }
+        if Date() > deadline {
+            finish(.failure(IDMError.message(
+                "timeout:网页登录超时,请重试")))
+            return
+        }
         let current = webView.url?.absoluteString ?? ""
-        if urlPrefixes.contains(where: { current.hasPrefix($0) }) {
+        // URL 前缀按 scheme/host/path 解析比对,不认字符串伪前缀。
+        if let cur = webView.url, urlPrefixes.contains(where: {
+            guard let want = URL(string: $0) else {
+                return current.hasPrefix($0)
+            }
+            return cur.scheme?.lowercased() == want.scheme?.lowercased()
+                && cur.host?.lowercased() == want.host?.lowercased()
+                && cur.path.hasPrefix(want.path)
+        }) {
             collectCookies(); return
         }
         guard !cookieNames.isEmpty else { return }
@@ -104,8 +139,10 @@ private final class IDMWebLoginController: UIViewController,
             .getAllCookies { [weak self] cookies in
                 MainActor.assumeIsolated {
                     guard let self, !self.finished else { return }
+                    // 强验证:目标 Cookie 必须有非空值才算登录完成。
                     if cookies.contains(where: {
                         self.cookieNames.contains($0.name)
+                            && !$0.value.isEmpty
                     }) { self.collectCookies() }
                 }
             }
@@ -116,9 +153,16 @@ private final class IDMWebLoginController: UIViewController,
             .getAllCookies { [weak self] cookies in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    let rows: [IDMJSON] = cookies.map {
-                        ["name": $0.name, "value": $0.value,
-                         "domain": $0.domain, "path": $0.path]
+                    let rows: [IDMJSON] = cookies.map { cookie in
+                        var row: IDMJSON = [
+                            "name": cookie.name, "value": cookie.value,
+                            "domain": cookie.domain, "path": cookie.path,
+                            "secure": cookie.isSecure,
+                            "httpOnly": cookie.isHTTPOnly]
+                        if let exp = cookie.expiresDate {
+                            row["expires"] = exp.timeIntervalSince1970
+                        }
+                        return row
                     }
                     self.finish(.success([
                         "url": self.webView.url?.absoluteString ?? "",
@@ -137,5 +181,19 @@ private final class IDMWebLoginController: UIViewController,
     func webView(_ webView: WKWebView,
                  didFinish navigation: WKNavigation!) {
         checkFinish()
+    }
+    func webView(_ webView: WKWebView,
+                 didFail navigation: WKNavigation!,
+                 withError error: Error) {
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        finish(.failure(IDMError.message(
+            "登录页加载失败:\(error.localizedDescription),请重试")))
+    }
+    func webView(_ webView: WKWebView,
+                 didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        finish(.failure(IDMError.message(
+            "登录页加载失败:\(error.localizedDescription),请重试")))
     }
 }

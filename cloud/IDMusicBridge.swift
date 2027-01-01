@@ -21,6 +21,9 @@ public final class IDMusicBridge: NSObject {
     /// 入口原位(网页上报:顶部长胶囊/Chat 唱片圆钮),转场从此位
     /// 展开、收起缩回此位;未上报时用默认顶部胶囊位。
     nonisolated(unsafe) static var originRect: CGRect?
+    @MainActor private static var originAt = Date.distantPast
+    /// 保留宿主:收起再打开保留子页/搜歌/歌单上下文,不每次重置。
+    @MainActor private static var retainedHost: IDMusicHostController?
     @objc public static func present() {
         Task { @MainActor in presentMain(attempt: 0) }
     }
@@ -28,6 +31,7 @@ public final class IDMusicBridge: NSObject {
         Task { @MainActor in
             if w >= 24, h >= 24, w <= 600, h <= 120, x >= 0, y >= 0 {
                 originRect = CGRect(x: x, y: y, width: w, height: h)
+                originAt = Date()
             } else { originRect = nil }
             presentMain(attempt: 0)
         }
@@ -42,6 +46,7 @@ public final class IDMusicBridge: NSObject {
             guard Date().timeIntervalSince(lastPresentFromURL) > 1.5
             else { return }
             lastPresentFromURL = Date()
+            originRect = nil
             presentMain(attempt: 0, maxAttempts: 25)
         }
     }
@@ -77,6 +82,12 @@ public final class IDMusicBridge: NSObject {
     private static func installLifecycleObservers() {
         guard !lifecycleObserversInstalled else { return }
         lifecycleObserversInstalled = true
+        // 播放器任何状态变化即时同步岛/锁屏(Intent/中断/卡顿/
+        // 失败都走 publishNowPlaying -> 这里),不等网页 tick。
+        IDMusicPlayer.shared.stateChanged = {
+            IDLiveActivityManager.sync(
+                stateJSON: IDMusicPlayer.shared.stateJSON())
+        }
         // 只保留进后台两件事:作废待呈现重试(防回前台补弹)、清理
         // 遗留实时活动。回前台/激活不再布防、不再自动开播放器,
         // 播放器只由精确入口(Link/widgetURL/NSUserActivity/手动点开)呈现。
@@ -114,7 +125,15 @@ public final class IDMusicBridge: NSObject {
     @MainActor
     private static func scheduleRetry(attempt: Int, maxAttempts: Int,
                                       delay: TimeInterval) {
-        guard attempt < maxAttempts else { return }
+        guard attempt < maxAttempts else {
+            // 待呈现重试耗尽给反馈,不静默装死。
+            NSLog("[IDMusicBridge] present retry exhausted")
+            NotificationCenter.default.post(
+                name: Notification.Name("IDMusicToast"), object: nil,
+                userInfo: ["text": "播放器打开失败,请再点一次"])
+            originRect = nil
+            return
+        }
         if presentRetryScheduled { presentRetryGeneration += 1 }
         presentRetryScheduled = true
         let generation = presentRetryGeneration
@@ -169,7 +188,9 @@ public final class IDMusicBridge: NSObject {
         guard !top.isBeingPresented, !top.isBeingDismissed else { retry(); return }
         presentRetryGeneration += 1
         presentRetryScheduled = false
-        let host = IDMusicHostController()
+        if Date().timeIntervalSince(originAt) > 3 { originRect = nil }
+        let host = retainedHost ?? IDMusicHostController()
+        retainedHost = host
         host.modalPresentationStyle = .fullScreen
         host.view.backgroundColor = .systemBackground
         host.view.isOpaque = true
@@ -247,7 +268,9 @@ final class IDMusicHostController: UIHostingController<IDMusicPlayerView> {
     init() {
         super.init(rootView: IDMusicPlayerView(onClose: {}))
         rootView = IDMusicPlayerView(onClose: { [weak self] in
-            self?.dismiss(animated: true)
+            self?.dismiss(animated: true) {
+                IDMusicBridge.originRect = nil
+            }
         })
     }
     @available(*, unavailable)
@@ -428,6 +451,7 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                 animateCornerRadius(clip, from: 0,
                                     to: min(27, capsule.height / 2), duration: duration)
                 let dismissDone: (Bool) -> Void = { _ in
+                    IDMusicBridge.originRect = nil
                     clip.removeFromSuperview()
                     from.view.alpha = 1
                     // 取消收起时把垫底的 to.view 撤出容器,否则它会

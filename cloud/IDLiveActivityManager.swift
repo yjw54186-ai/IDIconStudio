@@ -15,11 +15,26 @@ enum IDLiveActivityManager {
         !Activity<IDPlayerActivityAttributes>.activities.isEmpty
     }
 
+    private static var pausedSince: Date?
+    private static var nextRetryAt = Date.distantPast
+    private static var updateChain: Task<Void, Never>?
+
     /// stateJSON tick/进后台/按钮通知统一入口:有曲启动或更新
-    /// 活动,无曲结束。同步键节流,每秒 tick 不刷活动。
+    /// 活动,无曲/播完/失败结束。同步键节流,每秒 tick 不刷活动。
+    /// 锁屏双卡收尾:冷启动暂停态不新建卡(只更新已有)、暂停
+    /// 超 10 分钟过期清理、播完/失败立即结束、重复活动只留一。
     static func sync(stateJSON: String) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled,
-              let data = stateJSON.data(using: .utf8),
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            return
+        }
+        let activities = Activity<IDPlayerActivityAttributes>.activities
+        // 重复活动清理:只保留最新一张,其余结束。
+        if activities.count > 1 {
+            for extra in activities.dropFirst() {
+                Task { await extra.end(nil, dismissalPolicy: .immediate) }
+            }
+        }
+        guard let data = stateJSON.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data)
                 as? [String: Any],
               let title = obj["title"] as? String, !title.isEmpty else {
@@ -27,30 +42,64 @@ enum IDLiveActivityManager {
             return
         }
         let artist = obj["artist"] as? String ?? ""
+        let album = obj["album"] as? String ?? ""
         let playing = obj["playing"] as? Bool ?? false
+        let ended = obj["ended"] as? Bool ?? false
         let cover = obj["cover"] as? String
-        let coverData = obj["coverData"] as? String
+        var coverData = obj["coverData"] as? String
+        // 状态总限 4KB:封面数据过大就丢数据只留 URL,防更新被拒。
+        if let cd = coverData, cd.count > 2600 { coverData = nil }
         let pos = obj["pos"] as? Double ?? 0
         let dur = obj["dur"] as? Double ?? 0
         let lyric = obj["lyric"] as? String
         let favorite = obj["favorite"] as? Bool
-        // 进度按 5 秒分桶进同步键:展开态进度条靠 timerInterval
-        // 系统推进,不必每秒 update。
-        let key = [title, artist, playing ? "1" : "0",
+        if ended {
+            endExistingActivities()
+            return
+        }
+        if playing {
+            pausedSince = nil
+        } else if pausedSince == nil {
+            pausedSince = Date()
+        }
+        // 冷启动不造暂停卡:无已有活动且没在播,不新建。
+        if activities.isEmpty, !playing { return }
+        // 暂停过期清理:暂停超 10 分钟结束活动,不长期占锁屏。
+        if !playing, let since = pausedSince,
+           Date().timeIntervalSince(since) > 600 {
+            endExistingActivities()
+            return
+        }
+        // 同步键含时长/封面/seek:进度 5 秒分桶(暂停时精确到秒,
+        // seek 后岛上进度立刻对齐),封面用 URL+数据长度防碰撞。
+        let posBucket = playing ? Int(pos / 5) : Int(pos)
+        let key = [obj["songKey"] as? String ?? title, artist, album,
+                   playing ? "1" : "0",
+                   cover ?? "-",
                    coverData.map { String($0.count) } ?? "-",
                    lyric ?? "", favorite == true ? "1" : "0",
-                   String(Int(pos / 5))].joined(separator: "|")
+                   String(Int(dur)), String(posBucket)]
+            .joined(separator: "|")
         guard key != lastSyncKey else { return }
+        // request 失败退避:失败后 30 秒内不重试,不每 tick 刷。
+        if activities.isEmpty, Date() < nextRetryAt { return }
         lastSyncKey = key
         let state = IDPlayerActivityAttributes.ContentState(
             title: title, artist: artist, isPlaying: playing,
             coverURL: cover, coverData: coverData,
             pos: pos, dur: dur, lyric: lyric, favorite: favorite,
             waveformColor: waveformColor(fromCoverData: coverData))
-        let content = ActivityContent(state: state, staleDate: nil)
-        if let activity = Activity<IDPlayerActivityAttributes>
-            .activities.first {
-            Task { await activity.update(content) }
+        let stale = playing && dur > pos
+            ? Date().addingTimeInterval(dur - pos + 120)
+            : Date().addingTimeInterval(600)
+        let content = ActivityContent(state: state, staleDate: stale)
+        if let activity = activities.first {
+            // 并发有序:更新串行排队,后到状态不被先到覆盖。
+            let previous = updateChain
+            updateChain = Task {
+                await previous?.value
+                await activity.update(content)
+            }
         } else {
             do {
                 _ = try Activity.request(
@@ -61,12 +110,14 @@ enum IDLiveActivityManager {
                 NSLog("[IDLiveActivity] start failed: %@",
                       String(describing: error))
                 lastSyncKey = ""
+                nextRetryAt = Date().addingTimeInterval(30)
             }
         }
     }
 
     static func endExistingActivities() {
         lastSyncKey = ""
+        pausedSince = nil
         for activity in Activity<IDPlayerActivityAttributes>.activities {
             Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }

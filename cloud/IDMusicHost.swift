@@ -60,6 +60,11 @@ final class IDMusicHost {
     private(set) var installed: [String: IDMManifest] = [:]
     private var runtimes: [String: IDMPluginRuntime] = [:]
     private var bootstrapped = false
+    private var bootstrapTask: Task<Void, Never>?
+    private var lastBootstrapAttempt = Date.distantPast
+    private var authKindCache: [String: IDMAuthKind] = [:]
+    private var activeQrKeys: [String: String] = [:]
+    private var restoringSources: Set<String> = []
     /// 已把保存的登录凭据 restoreSession 进当前 runtime 的平台。
     private var restoredSources: Set<String> = []
 
@@ -73,12 +78,24 @@ final class IDMusicHost {
     }
 
     func bootstrap() async {
-        guard !bootstrapped else { return }
+        if let task = bootstrapTask { await task.value; return }
+        // 源全拉失败不永久标记完成:30 秒后可重试(bootstrap 重试)。
+        if bootstrapped, !indexes.isEmpty { return }
+        if bootstrapped,
+           Date().timeIntervalSince(lastBootstrapAttempt) < 30 { return }
+        let task = Task { @MainActor in await self.bootstrapNow() }
+        bootstrapTask = task
+        await task.value
+        bootstrapTask = nil
+    }
+    private func bootstrapNow() async {
+        lastBootstrapAttempt = Date()
         bootstrapped = true
         try? FileManager.default.createDirectory(
             at: root.appendingPathComponent("plugins"),
             withIntermediateDirectories: true)
-        // 已安装插件:扫目录读 plugin.json,不运行脚本。
+        // 已安装插件:扫目录读 plugin.json,不运行脚本;
+        // manifest id 非法/与目录名不符的损坏插件跳过并记日志。
         let dirs = (try? FileManager.default.contentsOfDirectory(
             at: root.appendingPathComponent("plugins"),
             includingPropertiesForKeys: nil)) ?? []
@@ -86,19 +103,62 @@ final class IDMusicHost {
             let file = dir.appendingPathComponent("plugin.json")
             if let data = try? Data(contentsOf: file),
                let m = try? JSONDecoder().decode(IDMManifest.self, from: data) {
-                installed[m.id] = m
+                if Self.isValidPluginID(m.id),
+                   dir.lastPathComponent == m.id {
+                    installed[m.id] = m
+                } else {
+                    NSLog("[IDMusicHost] 损坏插件跳过 %@ 目录 %@",
+                          m.id, dir.lastPathComponent)
+                }
             }
         }
-        // 内置插件源自动添加(与旧链同源),拉取失败不阻塞。
-        for address in Self.builtinSources where indexes[address] == nil {
-            _ = try? await addSource(address)
+        // 内置插件源自动添加(主源+备用源同 19 插件,列表去重见
+        // allEntries);用户自加源持久化后一并恢复。
+        var addresses = Self.builtinSources
+        for extra in UserDefaults.standard.stringArray(
+            forKey: "id.music.customSources.v1") ?? []
+        where !addresses.contains(extra) { addresses.append(extra) }
+        for address in addresses where indexes[address] == nil {
+            _ = try? await addSource(address, persist: false)
         }
         NSLog("[IDMusicHost] bootstrap installed=%d indexes=%d",
               installed.count, indexes.count)
     }
+    static func isValidPluginID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 80 && !id.contains("..")
+            && id.allSatisfy {
+                $0.isLetter || $0.isNumber || "._-".contains($0)
+            }
+    }
+    /// 主备两源去重后的插件条目(19 个不翻倍),同 id 取高版本。
+    var allEntries: [IDMIndexEntry] {
+        var byID: [String: IDMIndexEntry] = [:]
+        for entry in indexes.values.flatMap(\.plugins) {
+            if let old = byID[entry.id] {
+                if Self.compareVersion(entry.version, old.version) > 0 {
+                    byID[entry.id] = entry
+                }
+            } else { byID[entry.id] = entry }
+        }
+        return Array(byID.values)
+    }
+    /// 版本比较:数字段逐段比,非数字段按字符串;返回 -1/0/1。
+    static func compareVersion(_ a: String, _ b: String) -> Int {
+        let pa = a.split(separator: ".").map(String.init)
+        let pb = b.split(separator: ".").map(String.init)
+        for i in 0..<max(pa.count, pb.count) {
+            let x = i < pa.count ? pa[i] : "0"
+            let y = i < pb.count ? pb[i] : "0"
+            if let xi = Int(x), let yi = Int(y) {
+                if xi != yi { return xi < yi ? -1 : 1 }
+            } else if x != y { return x < y ? -1 : 1 }
+        }
+        return 0
+    }
 
     @discardableResult
-    func addSource(_ address: String) async throws -> IDMIndex {
+    func addSource(_ address: String, persist: Bool = true)
+        async throws -> IDMIndex {
         guard let url = URL(string: address) else {
             throw IDMError.message("插件源地址无效")
         }
@@ -111,7 +171,29 @@ final class IDMusicHost {
         }
         let index = try JSONDecoder().decode(IDMIndex.self, from: data)
         indexes[address] = index
+        if persist, !Self.builtinSources.contains(address) {
+            var saved = UserDefaults.standard.stringArray(
+                forKey: "id.music.customSources.v1") ?? []
+            if !saved.contains(address) {
+                saved.append(address)
+                UserDefaults.standard.set(
+                    saved, forKey: "id.music.customSources.v1")
+            }
+        }
         return index
+    }
+
+    func removeSource(_ address: String) {
+        indexes[address] = nil
+        var saved = UserDefaults.standard.stringArray(
+            forKey: "id.music.customSources.v1") ?? []
+        saved.removeAll { $0 == address }
+        UserDefaults.standard.set(
+            saved, forKey: "id.music.customSources.v1")
+    }
+    var customSources: [String] {
+        UserDefaults.standard.stringArray(
+            forKey: "id.music.customSources.v1") ?? []
     }
 
     func install(_ entry: IDMIndexEntry) async throws {
@@ -131,28 +213,92 @@ final class IDMusicHost {
             }
         }
         let files = try IDMZipReader.unzip(data)
+        guard files.count <= 2000,
+              files.values.reduce(0, { $0 + $1.count }) <= 64_000_000
+        else { throw IDMError.message("插件包过大") }
         guard let manifestData = files["plugin.json"],
               let manifest = try? JSONDecoder().decode(
                 IDMManifest.self, from: manifestData),
-              manifest.coda == 1,
-              files[manifest.main] != nil else {
+              manifest.coda == 1 else {
             throw IDMError.message("插件包格式不对")
         }
+        // id/main 路径穿越校验:manifest id 必须与条目一致且合法,
+        // main 必须是包内相对路径且文件存在。
+        guard Self.isValidPluginID(manifest.id) else {
+            throw IDMError.message("插件 id 不合法")
+        }
+        guard manifest.id == entry.id else {
+            throw IDMError.message(
+                "插件 id 与插件源条目不一致(\(manifest.id) ≠ \(entry.id))")
+        }
+        guard Self.isSafeRelativePath(manifest.main),
+              files[manifest.main] != nil else {
+            throw IDMError.message("插件入口文件不合法:\(manifest.main)")
+        }
+        if let old = installed[manifest.id],
+           Self.compareVersion(manifest.version, old.version) < 0 {
+            throw IDMError.message(
+                "插件版本 \(manifest.version) 低于已装 \(old.version),不降级")
+        }
+        // 原子安装:先写临时目录全校验,成功才换入,失败保留旧版。
         let dir = pluginDir(manifest.id)
-        try? FileManager.default.removeItem(at: dir)
+        let tmp = root.appendingPathComponent(
+            "plugins/.tmp-\(manifest.id)-\(UUID().uuidString)",
+            isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
         for (path, bytes) in files {
-            // 防路径穿越:只写插件目录内相对路径。
-            guard !path.hasPrefix("/"), !path.contains("..") else { continue }
-            let dest = dir.appendingPathComponent(path)
+            guard Self.isSafeRelativePath(path) else {
+                throw IDMError.message("插件包含非法路径:\(path)")
+            }
+            let dest = tmp.appendingPathComponent(path)
             try FileManager.default.createDirectory(
                 at: dest.deletingLastPathComponent(),
                 withIntermediateDirectories: true)
             try bytes.write(to: dest)
         }
+        let backup = root.appendingPathComponent(
+            "plugins/.bak-\(manifest.id)", isDirectory: true)
+        try? FileManager.default.removeItem(at: backup)
+        let hadOld = FileManager.default.fileExists(atPath: dir.path)
+        if hadOld {
+            try FileManager.default.moveItem(at: dir, to: backup)
+        }
+        do {
+            try FileManager.default.moveItem(at: tmp, to: dir)
+        } catch {
+            if hadOld {
+                try? FileManager.default.moveItem(at: backup, to: dir)
+            }
+            throw error
+        }
+        try? FileManager.default.removeItem(at: backup)
         installed[manifest.id] = manifest
         runtimes[manifest.id] = nil
         restoredSources.subtract(manifest.sources.map(\.id))
+        for src in manifest.sources { authKindCache[src.id] = nil }
         NSLog("[IDMusicHost] installed %@ %@", manifest.id, manifest.version)
+    }
+    static func isSafeRelativePath(_ path: String) -> Bool {
+        guard !path.isEmpty, !path.hasPrefix("/"),
+              !path.contains("\\"), !path.contains("\0") else {
+            return false
+        }
+        return path.split(separator: "/").allSatisfy {
+            $0 != ".." && $0 != "."
+        }
+    }
+    /// 卸载插件:删目录/runtime/登录凭据/存储/Cookie/secrets。
+    func uninstall(pluginID: String) async {
+        guard let manifest = installed[pluginID] else { return }
+        for src in manifest.sources {
+            await logout(sourceID: src.id)
+            authKindCache[src.id] = nil
+        }
+        runtimes[pluginID]?.clearAllData()
+        runtimes[pluginID] = nil
+        installed[pluginID] = nil
+        try? FileManager.default.removeItem(at: pluginDir(pluginID))
+        NSLog("[IDMusicHost] uninstalled %@", pluginID)
     }
 
     func runtime(for pluginID: String) throws -> IDMPluginRuntime {
@@ -173,7 +319,40 @@ final class IDMusicHost {
         }?.id
     }
     var sourceIDs: [String] {
-        installed.values.flatMap { $0.sources.map(\.id) }.sorted()
+        Array(Set(installed.values.flatMap { $0.sources.map(\.id) }))
+            .sorted()
+    }
+    /// 重复 sourceID(两插件声明同一平台):后装覆盖提示用。
+    var duplicateSourceIDs: [String] {
+        var seen = Set<String>(), dup = Set<String>()
+        for m in installed.values {
+            for src in m.sources {
+                if !seen.insert(src.id).inserted { dup.insert(src.id) }
+            }
+        }
+        return Array(dup).sorted()
+    }
+    /// 插件能力降级提示:该平台实际注册了哪些能力。
+    func capabilities(sourceID: String) -> [String: Bool] {
+        guard let pid = pluginID(forSource: sourceID),
+              let runtime = try? runtime(for: pid) else { return [:] }
+        return [
+            "search": runtime.hasMethod(
+                sourceID: sourceID, capability: "search@1",
+                method: "searchSongs"),
+            "playlists": runtime.hasMethod(
+                sourceID: sourceID, capability: "library@1",
+                method: "getUserPlaylists"),
+            "playlistDetail": runtime.hasMethod(
+                sourceID: sourceID, capability: "catalog@1",
+                method: "getPlaylistDetail"),
+            "lyrics": runtime.hasMethod(
+                sourceID: sourceID, capability: "lyrics@1",
+                method: "getLyrics"),
+            "playback": runtime.hasMethod(
+                sourceID: sourceID, capability: "playback.audio@1",
+                method: "getAudioSource"),
+        ]
     }
 
     /// 通用能力调用:capability 如 search@1,method 如 searchSongs。
@@ -190,28 +369,109 @@ final class IDMusicHost {
             method: method, args: args, timeout: timeout)
     }
 
+    /// 错误分类:超时/未登录/不支持/网络/其他,中文提示分开。
+    static func classify(_ error: Error, sourceName: String) -> String {
+        let raw = error.localizedDescription
+        let low = raw.lowercased()
+        if low.contains("timeout") || raw.contains("超时") {
+            return "\(sourceName)搜索超时"
+        }
+        if low.contains("unsupported") || raw.contains("不支持") {
+            return "\(sourceName)不支持搜索"
+        }
+        if low.contains("unauthorized") || low.contains("not logged")
+            || low.contains("login") || raw.contains("未登录")
+            || raw.contains("登录") || raw.contains("401")
+            || raw.contains("403") {
+            return "\(sourceName)未登录或登录已过期"
+        }
+        if low.contains("network") || low.contains("offline")
+            || raw.contains("网络") {
+            return "\(sourceName)网络异常"
+        }
+        return "\(sourceName):\(raw)"
+    }
+    /// 歌曲字段兼容归一:name/picUrl/dt/ar/al 等别名补齐标准字段。
+    static func normalizeSong(_ song: IDMJSON, sourceID: String)
+        -> IDMJSON {
+        var s = song
+        if s["source"] == nil { s["source"] = sourceID }
+        if s["title"] == nil {
+            s["title"] = s["name"] as? String ?? ""
+        }
+        if s["coverUrl"] == nil {
+            s["coverUrl"] = (s["cover"] as? String)
+                ?? (s["picUrl"] as? String)
+                ?? ((s["album"] as? IDMJSON)?["picUrl"] as? String)
+                ?? ((s["al"] as? IDMJSON)?["picUrl"] as? String) ?? ""
+        }
+        if s["durationMs"] == nil {
+            if let dt = (s["dt"] as? NSNumber)?.doubleValue {
+                s["durationMs"] = dt
+            } else if let d = (s["duration"] as? NSNumber)?.doubleValue {
+                s["durationMs"] = d > 3600 ? d : d * 1000
+            }
+        }
+        if s["artists"] == nil, let ar = s["ar"] { s["artists"] = ar }
+        if s["album"] == nil, let al = s["al"] { s["album"] = al }
+        return s
+    }
+    static func dedupeSongs(_ rows: [IDMJSON]) -> [IDMJSON] {
+        var seen = Set<String>()
+        return rows.filter { song in
+            let key = IDMusicPlayer.songKey(song)
+            return seen.insert(key).inserted
+        }
+    }
+    /// 全平台搜索:增量回调(先到先显)、可取消(新搜索取消旧的)、
+    /// 单平台失败不拖垮全场且错误分类收集。
     func searchAll(_ keyword: String, limit: Int = 20,
-                   offset: Int = 0) async -> [IDMJSON] {
+                   offset: Int = 0,
+                   onPartial: (([IDMJSON]) -> Void)? = nil)
+        async -> [IDMJSON] {
+        await searchDetailed(keyword, limit: limit, offset: offset,
+                             onPartial: onPartial).rows
+    }
+    func searchDetailed(_ keyword: String, limit: Int = 20,
+                        offset: Int = 0,
+                        onPartial: (([IDMJSON]) -> Void)? = nil)
+        async -> (rows: [IDMJSON], errors: [String]) {
         await bootstrap()
-        var rows: [IDMJSON] = []
-        await withTaskGroup(of: [IDMJSON].self) { group in
-            for sourceID in sourceIDs {
+        let sources = sourceIDs
+        var bySource: [String: [IDMJSON]] = [:]
+        var errors: [String] = []
+        await withTaskGroup(
+            of: (String, [IDMJSON], String?).self) { group in
+            for sourceID in sources {
                 group.addTask { @MainActor in
-                    guard let raw = try? await self.call(
-                        sourceID: sourceID, capability: "search@1",
-                        method: "searchSongs",
-                        args: [keyword, limit, offset]),
-                        let page = raw as? IDMJSON,
-                        let items = page["items"] as? [IDMJSON]
-                    else { return [] }
-                    return items.map { song in
-                        var s = song; s["source"] = sourceID; return s
+                    do {
+                        let raw = try await self.call(
+                            sourceID: sourceID, capability: "search@1",
+                            method: "searchSongs",
+                            args: [keyword, limit, offset])
+                        let items = Self.extractSongs(raw) ?? []
+                        return (sourceID, items.map {
+                            Self.normalizeSong($0, sourceID: sourceID)
+                        }, nil)
+                    } catch {
+                        return (sourceID, [], Self.classify(
+                            error, sourceName: self.sourceName(sourceID)))
                     }
                 }
             }
-            for await part in group { rows += part }
+            for await (sourceID, part, error) in group {
+                if Task.isCancelled { group.cancelAll(); break }
+                bySource[sourceID] = part
+                if let error { errors.append(error) }
+                if let onPartial {
+                    // 按平台固定顺序合并,增量结果不跳位。
+                    onPartial(Self.dedupeSongs(
+                        sources.flatMap { bySource[$0] ?? [] }))
+                }
+            }
         }
-        return rows
+        return (Self.dedupeSongs(sources.flatMap { bySource[$0] ?? [] }),
+                errors)
     }
 
     func audioSource(song: IDMJSON, quality: String = "exhigh")
@@ -221,7 +481,7 @@ final class IDMusicHost {
         }
         // 音质回退:所选音质取流失败逐档降,都失败才报错。
         var lastError: Error = IDMError.message("取流失败")
-        for q in [quality, "higher", "standard"] {
+        for q in Array(NSOrderedSet(array: [quality, "higher", "standard"])) as! [String] {
             do {
                 let raw = try await call(
                     sourceID: sourceID, capability: "playback.audio@1",
@@ -243,16 +503,27 @@ final class IDMusicHost {
     }
 
     func userPlaylists(sourceID: String) async throws -> [IDMJSON] {
-        let raw = try await call(
-            sourceID: sourceID, capability: "library@1",
-            method: "getUserPlaylists", args: [])
-        if let arr = raw as? [IDMJSON] { return arr }
-        if let dict = raw as? IDMJSON {
-            for key in ["items", "playlists", "list", "data"] {
-                if let arr = dict[key] as? [IDMJSON] { return arr }
-            }
+        let raw: Any?
+        do {
+            raw = try await call(
+                sourceID: sourceID, capability: "library@1",
+                method: "getUserPlaylists", args: [])
+        } catch {
+            throw IDMError.message(Self.classify(
+                error, sourceName: sourceName(sourceID)))
         }
-        return []
+        if let arr = Self.extractPlaylists(raw) { return arr }
+        throw IDMError.message(
+            "\(sourceName(sourceID))歌单返回格式不对,请重试或重新登录")
+    }
+    static func extractPlaylists(_ raw: Any?) -> [IDMJSON]? {
+        if let arr = raw as? [IDMJSON] { return arr }
+        guard let dict = raw as? IDMJSON else { return nil }
+        for key in ["items", "playlists", "list", "data", "result"] {
+            if let arr = dict[key] as? [IDMJSON] { return arr }
+            if let nested = extractPlaylists(dict[key]) { return nested }
+        }
+        return nil
     }
 
     /// 歌单详情:19 插件实查,详情统一在 catalog@1.getPlaylistDetail
@@ -271,12 +542,35 @@ final class IDMusicHost {
             throw IDMError.message(
                 "\(sourceName(sourceID))插件不支持打开歌单")
         }
-        let raw = try await call(
-            sourceID: sourceID, capability: "catalog@1",
-            method: "getPlaylistDetail", args: [playlist], timeout: 60)
-        if let songs = Self.extractSongs(raw) { return songs }
-        throw IDMError.message(
-            "\(sourceName(sourceID))歌单返回格式不对,请重试或重新登录")
+        var all: [IDMJSON] = []
+        var seen = Set<String>()
+        // 分页:带 offset 续拉,插件忽略参数返回同页时去重即停。
+        for page in 0..<10 {
+            let args: [Any] = page == 0
+                ? [playlist] : [playlist, all.count, 100]
+            let raw = try await call(
+                sourceID: sourceID, capability: "catalog@1",
+                method: "getPlaylistDetail", args: args, timeout: 60)
+            guard let songs = Self.extractSongs(raw) else {
+                if page == 0 {
+                    throw IDMError.message(
+                        "\(sourceName(sourceID))歌单返回格式不对,请重试或重新登录")
+                }
+                break
+            }
+            var added = 0
+            for song in songs {
+                let norm = Self.normalizeSong(song, sourceID: sourceID)
+                if seen.insert(IDMusicPlayer.songKey(norm)).inserted {
+                    all.append(norm); added += 1
+                }
+            }
+            let total = ((raw as? IDMJSON)?["total"] as? NSNumber)?
+                .intValue ?? 0
+            if added == 0 || songs.count < 20
+                || (total > 0 && all.count >= total) { break }
+        }
+        return all
     }
 
     static func extractSongs(_ raw: Any?) -> [IDMJSON]? {
@@ -293,14 +587,11 @@ final class IDMusicHost {
 extension IDMusicHost {
     /// 插件更新:已装版本与插件源条目版本不同即有更新。
     var pluginUpdates: [IDMIndexEntry] {
-        indexes.values.flatMap(\.plugins).filter { entry in
-            guard let m = installed[entry.id] else { return false }
-            return m.version != entry.version
-        }
+        allEntries.filter { hasUpdate($0) }
     }
     func hasUpdate(_ entry: IDMIndexEntry) -> Bool {
         guard let m = installed[entry.id] else { return false }
-        return m.version != entry.version
+        return Self.compareVersion(entry.version, m.version) > 0
     }
 }
 
@@ -325,6 +616,12 @@ extension IDMusicHost {
 
     /// 按插件实际注册的方法判断,不靠名字猜。
     func authKind(sourceID: String) -> IDMAuthKind {
+        if let cached = authKindCache[sourceID] { return cached }
+        let kind = computeAuthKind(sourceID: sourceID)
+        authKindCache[sourceID] = kind
+        return kind
+    }
+    private func computeAuthKind(sourceID: String) -> IDMAuthKind {
         guard let pid = pluginID(forSource: sourceID),
               let manifest = installed[pid],
               manifest.sources.first(where: { $0.id == sourceID })?
@@ -358,15 +655,23 @@ extension IDMusicHost {
               let dict = obj as? IDMJSON else { return nil }
         return dict
     }
+    @discardableResult
     private func saveAuth(sourceID: String, credentials: Any,
-                          nickname: String?) {
+                          nickname: String?) -> Bool {
         let payload: IDMJSON = ["credentials": credentials,
                                 "nickname": nickname ?? ""]
-        guard let data = IDMJSONSafe.data(wrapping: payload) else { return }
+        guard let data = IDMJSONSafe.data(wrapping: payload) else {
+            return false
+        }
         SecItemDelete(authKeychain(sourceID) as CFDictionary)
         var add = authKeychain(sourceID)
         add[kSecValueData as String] = data
-        SecItemAdd(add as CFDictionary, nil)
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status != errSecSuccess {
+            NSLog("[IDMusicHost] Keychain 保存失败 %@ %d",
+                  sourceID, Int(status))
+        }
+        return status == errSecSuccess
     }
     func loggedInNickname(sourceID: String) -> String? {
         guard let saved = savedAuth(sourceID: sourceID),
@@ -377,6 +682,11 @@ extension IDMusicHost {
 
     /// 调用前把保存的凭据恢复进插件 runtime(每 runtime 一次)。
     func ensureRestored(sourceID: String) async {
+        // 并发调用只 restore 一次,其余等它完成。
+        while restoringSources.contains(sourceID) {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if Task.isCancelled { return }
+        }
         guard !restoredSources.contains(sourceID),
               let saved = savedAuth(sourceID: sourceID),
               let credentials = saved["credentials"],
@@ -384,6 +694,8 @@ extension IDMusicHost {
               let runtime = try? runtime(for: pid),
               runtime.hasMethod(sourceID: sourceID, capability: "auth@1",
                                 method: "restoreSession") else { return }
+        restoringSources.insert(sourceID)
+        defer { restoringSources.remove(sourceID) }
         do {
             _ = try await runtime.call(
                 sourceID: sourceID, capability: "auth@1",
@@ -401,9 +713,11 @@ extension IDMusicHost {
         let raw = try await call(sourceID: sourceID, capability: "auth@1",
                                  method: "createQr", args: [], timeout: 30)
         guard let dict = raw as? IDMJSON,
-              dict["key"] is String, dict["url"] is String else {
+              let key = dict["key"] as? String, !key.isEmpty,
+              let url = dict["url"] as? String, !url.isEmpty else {
             throw IDMError.message("二维码生成失败,请重试")
         }
+        activeQrKeys[sourceID] = key
         return dict
     }
     /// 返回 status:waiting/scanned/confirmed/expired。
@@ -412,20 +726,34 @@ extension IDMusicHost {
                                  method: "checkLogin", args: [key],
                                  timeout: 30)
         guard let dict = raw as? IDMJSON,
-              let status = dict["status"] as? String else {
-            throw IDMError.message("登录状态识别失败")
+              let rawStatus = dict["status"] as? String else {
+            throw IDMError.message("登录状态识别失败,请重试")
         }
+        let status = rawStatus.lowercased()
         if status == "confirmed" {
-            if let credentials = dict["credentials"] {
-                saveAuth(sourceID: sourceID, credentials: credentials,
-                         nickname: dict["nickname"] as? String)
+            // 强验证:confirmed 却没凭据=假成功,不报登录成功。
+            guard let credentials = dict["credentials"],
+                  !(credentials is NSNull) else {
+                throw IDMError.message("登录未完成(未拿到凭据),请重新扫码")
             }
+            guard saveAuth(sourceID: sourceID,
+                           credentials: credentials,
+                           nickname: dict["nickname"] as? String) else {
+                throw IDMError.message("登录凭据保存失败,请重试")
+            }
+            activeQrKeys[sourceID] = nil
             restoredSources.remove(sourceID)
             await ensureRestored(sourceID: sourceID)
+        } else if status == "expired" || status == "cancelled"
+                    || status == "canceled" {
+            activeQrKeys[sourceID] = nil
         }
         return status
     }
     func cancelQr(sourceID: String, key: String) async {
+        // 只取消当前活跃二维码:登录成功/刷新后的旧 key 不误发 cancel。
+        guard activeQrKeys[sourceID] == key else { return }
+        activeQrKeys[sourceID] = nil
         _ = try? await call(sourceID: sourceID, capability: "auth@1",
                             method: "cancelQr", args: [key], timeout: 10)
     }
@@ -442,12 +770,42 @@ extension IDMusicHost {
             ? "webLogin" : "login"
         let raw = try await call(sourceID: sourceID, capability: "auth@1",
                                  method: method, args: [], timeout: 300)
-        if let dict = raw as? IDMJSON, let credentials = dict["credentials"] {
-            saveAuth(sourceID: sourceID, credentials: credentials,
-                     nickname: dict["nickname"] as? String)
-            restoredSources.remove(sourceID)
-            await ensureRestored(sourceID: sourceID)
+        if let dict = raw as? IDMJSON {
+            if let status = (dict["status"] as? String)?.lowercased(),
+               ["cancelled", "canceled", "error", "failed"]
+                .contains(status) {
+                throw IDMError.message("登录未完成,请重试")
+            }
+            if let credentials = dict["credentials"],
+               !(credentials is NSNull) {
+                guard saveAuth(sourceID: sourceID,
+                               credentials: credentials,
+                               nickname: dict["nickname"] as? String)
+                else {
+                    throw IDMError.message("登录凭据保存失败,请重试")
+                }
+                restoredSources.remove(sourceID)
+                await ensureRestored(sourceID: sourceID)
+                return
+            }
         }
+        // 无凭据回传:插件可能已把会话存进自身 storage/cookie。
+        // 强验证:能拉到个人歌单才认登录成功,否则提示重试,
+        // 不报假成功。
+        if runtime.hasMethod(sourceID: sourceID, capability: "library@1",
+                             method: "getUserPlaylists") {
+            do {
+                _ = try await userPlaylists(sourceID: sourceID)
+                saveAuth(sourceID: sourceID,
+                         credentials: ["webSession": true],
+                         nickname: nil)
+                return
+            } catch {
+                throw IDMError.message(
+                    "登录未完成或已过期,请重新登录")
+            }
+        }
+        throw IDMError.message("登录未完成(未拿到凭据),请重试")
     }
 
     func logout(sourceID: String) async {
@@ -455,5 +813,11 @@ extension IDMusicHost {
                             method: "logout", args: [], timeout: 15)
         SecItemDelete(authKeychain(sourceID) as CFDictionary)
         restoredSources.remove(sourceID)
+        activeQrKeys[sourceID] = nil
+        // Cookie/storage/secrets 一并清,不留半登录态。
+        if let pid = pluginID(forSource: sourceID),
+           let runtime = runtimes[pid] {
+            runtime.clearAllData()
+        }
     }
 }

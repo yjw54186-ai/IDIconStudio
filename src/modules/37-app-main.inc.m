@@ -380,12 +380,12 @@ static void ceOpenPlayerURL(id_t url) {
     id_t s = m0(url, "absoluteString");
     const char *u = s && respondsTo(s, "UTF8String") ?
         (const char *)((void *(*)(id_t, SEL_T))objc_msgSend)(s, S("UTF8String")) : NULL;
-    /* 只认 idstudio://player 精确入口(可带 ?/# 参数);旧版前缀匹配
-       会把 idstudio://playerXYZ 也当播放器入口误开 */
+    /* 只认 idstudio://player 精确入口(可带 / ? # 参数,大小写
+       不敏感);idstudio://playerXYZ 不当播放器入口误开 */
     crumbLog("openURL recv %s", u ? u : "(null)");
-    if (!u || (strcmp(u, "idstudio://player") &&
-               strncmp(u, "idstudio://player?", 18) &&
-               strncmp(u, "idstudio://player#", 18))) return;
+    if (!u || strncasecmp(u, "idstudio://player", 17) ||
+        (u[17] && u[17] != '?' && u[17] != '#' && u[17] != '/'))
+        return;
     /* build431 灵动岛双入口去重:同一次点按可能经 scene
        openURLContexts + AppDelegate openURL + 冷启动 URLContexts
        多路投递,旧版每路都 presentFromURL 叠弹。1.5s 内同入口

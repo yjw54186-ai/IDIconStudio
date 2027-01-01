@@ -96,6 +96,7 @@ int UIApplicationMain(int argc, char *argv[], NSString *principal, NSString *del
 @end
 @interface UIImage : NSObject
 + (id)imageNamed:(NSString *)n;
++ (id)imageWithContentsOfFile:(NSString *)p;
 @end
 @interface UIScreen : NSObject
 + (id)mainScreen;

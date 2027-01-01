@@ -4,9 +4,12 @@
 #define DA_WEBKIT_H
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
-@class WKWebView, WKNavigation, WKScriptMessage, WKUserContentController, WKWebViewConfiguration, WKFrameInfo, WKNavigationAction, WKWindowFeatures, WKSecurityOrigin;
+@class WKWebView, WKNavigation, WKScriptMessage, WKUserContentController, WKWebViewConfiguration, WKFrameInfo, WKNavigationAction, WKNavigationResponse, WKDownload, WKWindowFeatures, WKSecurityOrigin;
 typedef enum { WKUserScriptInjectionTimeAtDocumentStart=0, WKUserScriptInjectionTimeAtDocumentEnd=1 } WKUserScriptInjectionTime;
-typedef enum { WKNavigationActionPolicyCancel=0, WKNavigationActionPolicyAllow=1 } WKNavigationActionPolicy;
+typedef enum { WKNavigationActionPolicyCancel=0, WKNavigationActionPolicyAllow=1,
+               WKNavigationActionPolicyDownload=2 } WKNavigationActionPolicy;
+typedef enum { WKNavigationResponsePolicyCancel=0, WKNavigationResponsePolicyAllow=1,
+               WKNavigationResponsePolicyDownload=2 } WKNavigationResponsePolicy;
 /* Values match real WebKit WKNavigationType. */
 typedef enum { WKNavigationTypeLinkActivated=0, WKNavigationTypeFormSubmitted=1,
                WKNavigationTypeBackForward=2, WKNavigationTypeReload=3,
@@ -56,6 +59,18 @@ typedef enum { WKNavigationTypeLinkActivated=0, WKNavigationTypeFormSubmitted=1,
 - (WKFrameInfo *)sourceFrame;
 - (WKFrameInfo *)targetFrame;
 - (WKNavigationType)navigationType;
+- (BOOL)shouldPerformDownload; /* iOS 14.2+ */
+@end
+@interface WKNavigationResponse : NSObject
+- (NSURLResponse *)response;
+- (BOOL)isForMainFrame;
+- (BOOL)canShowMIMEType;
+@end
+@interface WKDownload : NSObject
+- (NSURLRequest *)originalRequest;
+- (NSProgress *)progress;
+- (void)setDelegate:(id)d;
+- (void)cancel:(void (^)(NSData *resumeData))completionHandler;
 @end
 @interface WKFrameInfo : NSObject
 - (BOOL)isMainFrame;

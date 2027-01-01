@@ -69,8 +69,8 @@ struct IDPlayerLiveActivity: Widget {
     // 真实进度:timerInterval 由系统逐秒推进,暂停冻结在 pos。
     @ViewBuilder
     private func progress(_ state: IDPlayerActivityAttributes.ContentState) -> some View {
-        let pos = state.pos ?? 0
         let dur = max(state.dur ?? 0, 1)
+        let pos = min(max(state.pos ?? 0, 0), dur)
         HStack(spacing: 10) {
             Text(timeText(pos))
                 .font(.system(size: 13)).monospacedDigit()
@@ -99,30 +99,35 @@ struct IDPlayerLiveActivity: Widget {
                     .font(.system(size: 26, weight: .light))
                     .foregroundStyle(Color.white.opacity(0.85))
             }.buttonStyle(.plain)
+            .accessibilityLabel(state.favorite == true ? "取消收藏" : "收藏")
             Spacer()
             Button(intent: IDPlayerPrevIntent()) {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 34))
                     .foregroundStyle(.white)
             }.buttonStyle(.plain)
+            .accessibilityLabel("上一首")
             Spacer()
             Button(intent: IDPlayerToggleIntent()) {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 44))
                     .foregroundStyle(.white)
             }.buttonStyle(.plain)
+            .accessibilityLabel(state.isPlaying ? "暂停" : "播放")
             Spacer()
             Button(intent: IDPlayerNextIntent()) {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 34))
                     .foregroundStyle(.white)
             }.buttonStyle(.plain)
+            .accessibilityLabel("下一首")
             Spacer()
             Button(intent: IDPlayerAirPlayIntent()) {
                 Image(systemName: "airplayaudio")
                     .font(.system(size: 24))
                     .foregroundStyle(Color.white.opacity(0.85))
             }.buttonStyle(.plain)
+            .accessibilityLabel("AirPlay")
         }
         .padding(.horizontal, 6)
     }

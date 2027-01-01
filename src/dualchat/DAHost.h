@@ -47,6 +47,13 @@ void daHostPreviewGroup(const char **urls, const char **names,
                         int aiIdx, int msgIdx);
 /* URL 下载(带 cookie/进度/落 muse-downloads/完成去向) */
 void daHostDownload(const char *url, const char *name, int kind);
+/* WKDownload 落点:宿主按当前下载目录(默认 muse-downloads/用户指定)
+   清洗建议名、同名加时间戳,回填完整路径与落盘名;失败回 0。
+   完成/失败统一走宿主下载记录+去向,不静默吞。 */
+int daHostDownloadDestination(const char *suggested, char *outPath,
+                              int pathCap, char *outName, int nameCap);
+void daHostDownloadFinished(const char *path, const char *name,
+                            int ok, const char *message);
 /* 文本文件保存(代码下载):落下载目录+记录+分享去向 */
 void daHostSaveTextFile(const char *name, const char *content);
 /* 外开链接(Markdown 链接/来源) */

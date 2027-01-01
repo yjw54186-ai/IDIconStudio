@@ -15,6 +15,7 @@ typedef signed char BOOL;
 typedef long NSInteger;
 typedef unsigned long NSUInteger;
 typedef double NSTimeInterval;
+typedef unsigned short unichar;
 typedef struct { NSUInteger location; NSUInteger length; } NSRange;
 static inline NSRange NSMakeRange(NSUInteger loc, NSUInteger len){ NSRange r; r.location=loc; r.length=len; return r; }
 #define NSNotFound ((NSInteger)9223372036854775807L)
@@ -193,6 +194,22 @@ void NSSetUncaughtExceptionHandler(NSUncaughtExceptionHandler handler);
 - (NSString *)scheme;
 - (NSString *)path;
 - (NSString *)host;
+- (NSString *)query;
+- (NSString *)pathExtension;
+- (NSString *)lastPathComponent;
+@end
+@interface NSURLResponse : NSObject
+- (NSURL *)URL;
+- (NSString *)MIMEType;
+- (NSString *)suggestedFilename;
+@end
+@interface NSHTTPURLResponse : NSURLResponse
+- (NSDictionary *)allHeaderFields;
+- (NSInteger)statusCode;
+@end
+@interface NSProgress : NSObject
+- (long long)completedUnitCount;
+- (long long)totalUnitCount;
 @end
 @interface NSURLRequest : NSObject
 + (id)requestWithURL:(NSURL *)u;
