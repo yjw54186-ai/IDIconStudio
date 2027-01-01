@@ -382,7 +382,19 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
   grid-template-columns:1fr auto 1fr;align-items:center;gap:9px;position:relative;z-index:5}
 #chatHead #aiSwitch{justify-self:start}
 #chatHead #chatMusicBtn{justify-self:center}
-#chatHead .headR{justify-self:end;display:flex;align-items:center;gap:9px}
+/* 右历史/工具合并一胶囊:宽高由 syncHeadRSize 以左 AI 胶囊实测为准
+   同宽同高对称(切 AI 名字长短变化随左同步),唱片 grid 中列居中;
+   内两钮均分、透明无自有面,中间细分隔,只外层一层玻璃不重叠 */
+#chatHead .headR{justify-self:end;display:flex;align-items:stretch;gap:0;
+  border-radius:999px;overflow:hidden;box-sizing:border-box;flex:none}
+#chatHead .headR .labBtn{flex:1 1 0;min-width:0;height:auto;padding:0;
+  justify-content:center;background:none;border:none;box-shadow:none;
+  border-radius:0;-webkit-backdrop-filter:none;backdrop-filter:none;
+  white-space:nowrap}
+#chatHead .headR #chatSetBtn{border-left:.5px solid var(--mat-brd)}
+#chatHead .headR .labBtn:active{transform:none;background:color-mix(in srgb,var(--ink) 6%,transparent)}
+#aiSwitch{min-width:0}
+#aiSwitch b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #aiSwitch{display:flex;align-items:center;gap:8px;border-radius:19px;padding:4px 12px 4px 4px}
 #aiSwitch img{width:32px;height:32px}
 #aiSwitch b{font-size:14.5px}
@@ -2025,7 +2037,9 @@ html[data-theme="white"][data-mode="dark"] #app{background:#000000}
    不可见,去掉后材质底色/高光边/阴影不变,系统材质观感保留;
    悬浮层(Dock/搜索胶囊/输入栏/快捷栏/Toast)继续真模糊,
    大面积 sheet/抽屉/搜歌 blur24->18,长按菜单/桌面 Dock 28->22。 */
-.screen .card,.screen .pack,.deskWallRow,#msgs .bubble,.screen .btn.ghost{
+/* 气泡不在此列:跟随输入框/导航栏同款真模糊透背景(用户定),
+   离屏气泡由 .msg content-visibility 跳过渲染,模糊层只剩可见几条 */
+.screen .card,.screen .pack,.deskWallRow,.screen .btn.ghost{
   -webkit-backdrop-filter:none;backdrop-filter:none}
 #sheet,.drawer,#songSearch{
   -webkit-backdrop-filter:blur(18px) saturate(1.8);
@@ -2067,11 +2081,6 @@ body.no-glass .drawerConfirm .dcCard{background:var(--card);
   #sheet,.drawer,#songSearch,#quickBar,.lpMenu,#mediaView .mvPanel,
   #codeSim .simPanel,.drawerConfirm .dcCard{background:var(--card);
     -webkit-backdrop-filter:none;backdrop-filter:none}}
-/* 抖音入口:AI 切换器七家下方单独一行,与 aiRow 同高同圆角 */
-.dySep{height:.5px;background:var(--line);margin:10px 8px}
-.dyRow .dyIc{width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;
-  background:#101014;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 16px rgba(0,0,0,.22)}
-.dyRow:active{transform:scale(.97)}
 /* build435 壁纸作 App 背景:固定层整张贯穿,不铺键盘区
    (html/body 仍主题底色)。模糊由用户手动调节(--wallBlur,
    默认 0=原图清晰,不再强制模糊);遮罩浓度随模糊量同步
@@ -2137,9 +2146,14 @@ body.no-glass #codeSim .simPanel,body.no-glass .drawerConfirm .dcCard{
 body.no-glass .card,body.no-glass .pack,body.no-glass .deskWallRow{
   background:var(--sheet);border:.5px solid var(--sheetb);box-shadow:var(--glass-sh);
   -webkit-backdrop-filter:none;backdrop-filter:none}
-body.no-glass .bubble{background:linear-gradient(160deg,rgba(255,255,255,.38),rgba(255,255,255,.06) 42%,transparent 70%),
-  color-mix(in srgb,var(--acc) 16%,var(--glass));border:none;box-shadow:none;
-  -webkit-backdrop-filter:none;backdrop-filter:none}
+/* 气泡跟随输入框/导航栏同款材质:关档同 --mat 面/边/模糊透背景
+   (旧气泡 acc16%+--glass 灰实,与输入栏断层);影按气泡尺寸缩小,
+   inset 高光与 --mat-sh 一致,多气泡不叠重影 */
+body.no-glass .bubble{background:var(--mat);border:.5px solid var(--mat-brd);
+  box-shadow:0 6px 18px rgba(20,20,24,.10),inset 0 1px 0 rgba(255,255,255,.65);
+  -webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8)}
+html[data-mode="dark"] body.no-glass .bubble{
+  box-shadow:0 6px 18px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.14)}
 body.no-glass .btn.ghost{background:var(--mat);color:var(--ink);
   border:.5px solid var(--mat-brd);box-shadow:var(--glass-sh);
   -webkit-backdrop-filter:none;backdrop-filter:none}
@@ -2206,15 +2220,14 @@ body.liquid .deskWidgetL,body.liquid .deskWidgetM,body.liquid .deskZoomCard,
 body.liquid .profile,body.liquid .stats,body.liquid .grid4{
   background:var(--lq);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm);
   -webkit-backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri));backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri))}
-/* 气泡:主题微染液态,同底同字色不变 */
-body.liquid .bubble{background:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.45),transparent 55%),
-    linear-gradient(160deg,rgba(255,255,255,.26),rgba(255,255,255,.05) 48%,rgba(255,255,255,.14)),
-    color-mix(in srgb,var(--acc) calc(12% + var(--lq-t)*6%),rgba(255,255,255,calc(.14 + var(--lq-t)*.30)));
+/* 气泡跟随输入框/导航栏同款液态玻璃:同 --lq 面/边/真模糊透背景,
+   强度随 --lq-t 与输入栏同步(旧气泡 acc12~18% 灰实无模糊,与
+   输入栏断层);--lq 令牌已含深色变体,不再单独写深色气泡;
+   影用小号 --lq-sh-sm,多气泡不叠悬浮层重影 */
+body.liquid .bubble{background:var(--lq);
   border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm);
-  -webkit-backdrop-filter:none;backdrop-filter:none}
-html[data-mode="dark"] body.liquid .bubble{background:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.16),transparent 55%),
-    linear-gradient(160deg,rgba(255,255,255,.09),transparent 48%,rgba(255,255,255,.06)),
-    color-mix(in srgb,var(--acc) calc(15% + var(--lq-t)*6%),rgba(28,28,32,calc(.24 + var(--lq-t)*.28)))}
+  -webkit-backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri)) contrast(1.03);
+  backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri)) contrast(1.03)}
 /* 按钮:幽灵/小钮/圆钮/标签钮/返回/迷你/代码钮/消息操作/热词/分组片 */
 body.liquid .btn.ghost,body.liquid .miniBtn,body.liquid .iconBtn,body.liquid .labBtn,
 body.liquid .backBtn,body.liquid #navBack,body.liquid .codeBtn,body.liquid .msgActs button,
@@ -2284,11 +2297,11 @@ body.liquid input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;ap
   box-shadow:0 4px 12px rgba(20,20,24,.24),inset 0 1px 0 #fff}
 /* 列表行/历史行/搜歌行/ID行/AI行/快捷项:行面微高光,按压液态 */
 body.liquid .row,body.liquid .histRow,body.liquid .ssRow,
-body.liquid .idrow,body.liquid .aiRow,body.liquid .dyRow,body.liquid .toolRow{
+body.liquid .idrow,body.liquid .aiRow,body.liquid .toolRow{
   box-shadow:inset 0 1px 0 rgba(255,255,255,.20)}
 body.liquid .row:active,body.liquid .histRow:active,body.liquid .ssRow:active,
 body.liquid .idrow:active,body.liquid .aiRow:active,
-body.liquid .dyRow:active,body.liquid .toolRow:active{
+body.liquid .toolRow:active{
   background:var(--lq-nested)}
 /* 嵌套玻璃/卡内控件/快捷项/抽屉历史:轻液态不叠模糊 */
 body.liquid .glass .glass,body.liquid .glass .card,body.liquid #sheet .card,
@@ -2330,6 +2343,39 @@ html[data-mode="dark"] body.liquid:not(.wall-bg) #app{background:
   radial-gradient(520px 380px at 12% 8%,color-mix(in srgb,var(--acc) 26%,transparent),transparent 70%),
   radial-gradient(560px 420px at 88% 30%,color-mix(in srgb,var(--acc) 18%,#3a5a8c 12%),transparent 72%),
   radial-gradient(620px 460px at 50% 96%,color-mix(in srgb,var(--acc) 22%,transparent),transparent 72%),var(--bg)}
+/* build463 键盘白块根治:此前环境渐变只铺在 #app 上,键盘弹起
+   #app 压矮到键盘顶边,下方露出 html/body 的 var(--bg) 纯色底
+   (462 真机:输入栏下整块纯白与界面灰渐变断层,Dock 头像还
+   露在白块上)。照 #appWall 先例把背景挪到全屏高固定层
+   #appBg:height:100dvh 不随 #app 压缩截断,键盘区/收起卡住
+   时底下都是同一整块渐变,不再露白;键盘真开时被键盘盖住
+   无影响。#app 改透明,各主题/模式/液态变体原样搬到 #appBg,
+   选择器与层叠顺序与原 #app 规则一致,视觉不变。 */
+#appBg{position:absolute;left:0;right:0;top:0;height:100dvh;z-index:0;
+  pointer-events:none;
+  background:radial-gradient(130% 52% at 50% -12%,color-mix(in srgb,var(--acc) 16%,transparent),transparent 68%),
+  linear-gradient(180deg,color-mix(in srgb,var(--acc) 5%,var(--bg)) 0%,var(--bg) 46%,color-mix(in srgb,var(--acc) 4%,var(--bg)) 100%)}
+html[data-mode="dark"] #appBg{background:radial-gradient(130% 52% at 50% -12%,color-mix(in srgb,var(--acc) 18%,transparent),transparent 68%),
+  linear-gradient(180deg,color-mix(in srgb,var(--acc) 7%,var(--bg)) 0%,var(--bg) 52%,var(--bg) 100%)}
+html[data-theme="white"] #appBg{background:#ffffff}
+html[data-theme="white"][data-mode="dark"] #appBg{background:#000000}
+body.wall-bg #appBg{background:var(--bg)} /* 壁纸层整张覆盖,仅垫底 */
+body.liquid:not(.wall-bg) #appBg{background:
+  radial-gradient(520px 380px at 12% 8%,color-mix(in srgb,var(--acc) 20%,transparent),transparent 70%),
+  radial-gradient(560px 420px at 88% 30%,color-mix(in srgb,var(--acc) 14%,#7fb2ff 10%),transparent 72%),
+  radial-gradient(620px 460px at 50% 96%,color-mix(in srgb,var(--acc) 18%,transparent),transparent 72%),
+  linear-gradient(180deg,color-mix(in srgb,var(--acc) 8%,transparent),transparent 34%,transparent 70%,color-mix(in srgb,var(--acc) 9%,transparent)),var(--bg)}
+html[data-mode="dark"] body.liquid:not(.wall-bg) #appBg{background:
+  radial-gradient(520px 380px at 12% 8%,color-mix(in srgb,var(--acc) 26%,transparent),transparent 70%),
+  radial-gradient(560px 420px at 88% 30%,color-mix(in srgb,var(--acc) 18%,#3a5a8c 12%),transparent 72%),
+  radial-gradient(620px 460px at 50% 96%,color-mix(in srgb,var(--acc) 22%,transparent),transparent 72%),var(--bg)}
+/* 与各变体原 #app 规则同级选择器,靠后置胜出,确保 #app 真透明
+   (只写 #app 会被 html[data-theme]/body.liquid 等高优先级盖掉,
+   #app 又按压矮高度重算渐变,与全屏层在键盘顶边出接缝) */
+#app,html[data-mode="dark"] #app,html[data-theme="white"] #app,
+html[data-theme="white"][data-mode="dark"] #app,body.wall-bg #app,
+body.liquid:not(.wall-bg) #app,
+html[data-mode="dark"] body.liquid:not(.wall-bg) #app{background:transparent}
 /* 方框边框根治(两档):液态通用按钮规则曾给无圆角的 #miniPlay
    (.sqBtn 44x44 纯图标钮)套上边框+阴影,顶部播放钮露方框;
    同类无圆角却被套液态面/按压底的控件一并收口。嵌套在胶囊
@@ -2391,13 +2437,13 @@ html[data-mode="dark"] body.liquid #quickBar .qphrase{
 body.liquid .drawer .histDel{background:var(--lq-nested);
   border:.5px solid var(--lq-brd)}
 body.liquid .row,body.liquid .histRow,
-body.liquid .idrow,body.liquid .aiRow,body.liquid .dyRow,
+body.liquid .idrow,body.liquid .aiRow,
 body.liquid .toolRow{
   box-shadow:none}
 body.liquid .histRow:active{background:none}
 body.liquid .row:active,
 body.liquid .idrow:active,body.liquid .aiRow:active,
-body.liquid .dyRow:active,body.liquid .toolRow:active{
+body.liquid .toolRow:active{
   border-radius:20px}
 .drawer .histRow{padding:0;margin-bottom:10px;content-visibility:visible;
   contain-intrinsic-size:none;animation-fill-mode:backwards}
@@ -2444,7 +2490,7 @@ body.liquid .codeCard .codeInputRow{background:rgba(255,255,255,.07);
    (.qcell,选中环单独保)不套面,开关圆钮 .sw::after 与滑杆
    thumb 不在 button 选择器内,不受影响。置于样式表末尾压过
    前面各液态段;降低透明度段在其前,故末尾再补一条同档回退。 */
-body.liquid :is(#sheet,.drawer,#songSearch,#quickBar,#inputBar,#idFoot,#tabbar,.lpMenu,#mediaView .mvPanel,#codeSim .simPanel,.drawerConfirm .dcCard,#searchPill) button:not(.tab):not(.row):not(.aiRow):not(.dyRow):not(.toolRow):not(.idrow):not(.lpItem):not(.qcell):not(#miniPlay):not(#miniNext):not(#miniSearch),
+body.liquid :is(#sheet,.drawer,#songSearch,#quickBar,#inputBar,#idFoot,#tabbar,.lpMenu,#mediaView .mvPanel,#codeSim .simPanel,.drawerConfirm .dcCard,#searchPill) button:not(.tab):not(.row):not(.aiRow):not(.toolRow):not(.idrow):not(.lpItem):not(.qcell):not(#miniPlay):not(#miniNext):not(#miniSearch),
 body.liquid :is(#sheet,.drawer,#songSearch,#quickBar,#inputBar,#idFoot,#tabbar,.lpMenu,#mediaView .mvPanel,#codeSim .simPanel,.drawerConfirm .dcCard,#searchPill) :is(.chip,.srcChip,.trayChip,.miniTag,.badge,.seg,.qseg,.histCur,.ssPlay,.lpIc),
 body.liquid #tabbar #tabPill,body.liquid #tabbar #tabCenter,
 body.liquid .card :is(.btn,.miniBtn,.seg,.qseg),body.liquid .pack .pfoot button,
@@ -2457,7 +2503,7 @@ body.liquid .wallSaveBtn,body.liquid .lpItem.primary .lpIc,body.liquid .codeBtn.
     inset 0 -1px 0 rgba(255,255,255,.32),
     inset 1px 0 0 rgba(255,255,255,.36),
     inset -1px 0 0 rgba(255,255,255,.18)}
-html[data-mode="dark"] body.liquid :is(#sheet,.drawer,#songSearch,#quickBar,#inputBar,#idFoot,#tabbar,.lpMenu,#mediaView .mvPanel,#codeSim .simPanel,.drawerConfirm .dcCard,#searchPill) button:not(.tab):not(.row):not(.aiRow):not(.dyRow):not(.toolRow):not(.idrow):not(.lpItem):not(.qcell):not(#miniPlay):not(#miniNext):not(#miniSearch),
+html[data-mode="dark"] body.liquid :is(#sheet,.drawer,#songSearch,#quickBar,#inputBar,#idFoot,#tabbar,.lpMenu,#mediaView .mvPanel,#codeSim .simPanel,.drawerConfirm .dcCard,#searchPill) button:not(.tab):not(.row):not(.aiRow):not(.toolRow):not(.idrow):not(.lpItem):not(.qcell):not(#miniPlay):not(#miniNext):not(#miniSearch),
 html[data-mode="dark"] body.liquid :is(#sheet,.drawer,#songSearch,#quickBar,#inputBar,#idFoot,#tabbar,.lpMenu,#mediaView .mvPanel,#codeSim .simPanel,.drawerConfirm .dcCard,#searchPill) :is(.chip,.srcChip,.trayChip,.miniTag,.badge,.seg,.qseg,.histCur,.ssPlay,.lpIc),
 html[data-mode="dark"] body.liquid #tabbar #tabPill,html[data-mode="dark"] body.liquid #tabbar #tabCenter,
 html[data-mode="dark"] body.liquid .card :is(.btn,.miniBtn,.seg,.qseg),
@@ -2553,6 +2599,111 @@ html[data-mode="dark"] body.liquid .bubble .thinkBox{
   border-radius:0 0 calc((100cqw - 20px)*18/440) calc((100cqw - 20px)*18/440)}
 .deskIsland.notch .islCover,.deskIsland.notch .islWave{display:none}
 .deskIsland.notch .islCam{opacity:1;right:calc((100cqw - 20px)*42/440)}
+/* 降低透明度:气泡与输入框/导航栏同回退实色(选择器同级后置,
+   盖过两档气泡材质,旧 .bubble 单类规则优先级不够一直没生效) */
+@media (prefers-reduced-transparency:reduce){
+  body.liquid .bubble,body.no-glass .bubble{background:var(--card);
+    -webkit-backdrop-filter:none;backdrop-filter:none}}
+/* 照片/视频/拍照录像三钮同款液态玻璃:轨道本身不套面(旧 .qseg
+   无圆角的液态轨道=直角外框,未选 --chip 灰实底、选中主题实底,
+   三钮与快捷栏断层)。去轨道背景/边/影,三钮各自同面胶囊:
+   未选嵌套面、选中强面+主题描边环+ink 字,只分强弱不换材质;
+   置于样式表末尾压过填充钮与框框收口段的外影规则 */
+#quickBar .qseg{background:none;border:none;box-shadow:none;padding:0;
+  border-radius:999px;-webkit-backdrop-filter:none;backdrop-filter:none}
+#quickBar .qseg button{background:var(--mat);color:var(--sub);
+  border:.5px solid var(--mat-brd);border-radius:999px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.65);
+  -webkit-backdrop-filter:blur(24px) saturate(1.8);
+  backdrop-filter:blur(24px) saturate(1.8)}
+#quickBar .qseg button.on{color:var(--ink);
+  background:color-mix(in srgb,var(--acc) 14%,rgba(255,255,255,.55));
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--acc) 48%,transparent),
+    inset 0 1px 0 rgba(255,255,255,.75)}
+html[data-mode="dark"] #quickBar .qseg button.on{
+  background:color-mix(in srgb,var(--acc) 20%,rgba(255,255,255,.10))}
+body.liquid #quickBar .qseg button{background:var(--lq-nested);
+  border:.5px solid var(--lq-brd);color:var(--sub);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.85),
+    inset 0 -1px 0 rgba(255,255,255,.32),
+    inset 1px 0 0 rgba(255,255,255,.36),
+    inset -1px 0 0 rgba(255,255,255,.18);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+body.liquid #quickBar .qseg button.on{background:var(--lq-strong);
+  color:var(--ink);
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--acc) 48%,transparent),
+    inset 0 1px 0 rgba(255,255,255,.85),
+    inset 0 -1px 0 rgba(255,255,255,.32)}
+html[data-mode="dark"] body.liquid #quickBar .qseg button{
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.34),
+    inset 0 -1px 0 rgba(255,255,255,.10),
+    inset 1px 0 0 rgba(255,255,255,.16),
+    inset -1px 0 0 rgba(255,255,255,.07)}
+html[data-mode="dark"] body.liquid #quickBar .qseg button.on{
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--acc) 48%,transparent),
+    inset 0 1px 0 rgba(255,255,255,.34),
+    inset 0 -1px 0 rgba(255,255,255,.10)}
+body.no-glass #quickBar .qseg button{background:var(--card);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+body.no-glass #quickBar .qseg button.on{background:var(--chip)}
+@media (prefers-reduced-transparency:reduce){
+  #quickBar .qseg button,body.liquid #quickBar .qseg button{
+    background:var(--card);color:var(--sub);
+    -webkit-backdrop-filter:none;backdrop-filter:none}
+  #quickBar .qseg button.on,body.liquid #quickBar .qseg button.on{
+    background:var(--chip);color:var(--ink)}}
+
+/* 微信式输入栏:圆钮44/胶囊高44,笑脸两态同尺寸同高 */
+#inputBar.wxBar{background:none!important;border:0!important;box-shadow:none!important;
+ -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+ padding:0;gap:8px;align-items:center}
+body.kb-open #inputBar.wxBar{margin:8px 12px 8px;padding:0}
+body.wx-panel #inputBar.wxBar{margin-bottom:8px}
+.wxCirc,#wxCapsule{background:var(--mat);border:.5px solid var(--mat-brd);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 8px 22px rgba(70,70,80,.10);
+ -webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);
+ color:var(--ink);transition:transform .45s cubic-bezier(.34,1.8,.64,1),margin .45s cubic-bezier(.34,1.8,.64,1)}
+body.liquid .wxCirc,body.liquid #wxCapsule{background:var(--lq);border:.5px solid var(--lq-brd);
+ box-shadow:var(--lq-sh-sm);-webkit-backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri));
+ backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri))}
+body.no-glass .wxCirc,body.no-glass #wxCapsule{background:var(--card);
+ -webkit-backdrop-filter:none;backdrop-filter:none}
+.wxCirc{width:44px;height:44px;min-width:44px;border-radius:50%;display:grid;place-items:center;flex:none;cursor:pointer}
+.wxCirc svg,#wxCapsule svg{width:26px;height:26px;display:block}
+#wxCapsule{flex:1;min-width:0;min-height:44px;border-radius:22px;display:flex;align-items:center;
+ padding:0 6px 0 14px;position:relative;cursor:pointer}
+#wxCapsule #chatInput{flex:1;min-width:0;padding:10px 0;font-size:16px;line-height:1.35}
+#wxHint{position:absolute;left:0;right:44px;top:50%;transform:translateY(-50%);text-align:center;
+ font-size:16px;color:var(--sub);pointer-events:none;white-space:nowrap}
+#wxHint.voice{color:var(--ink);font-weight:600;right:0}
+#wxHint svg{display:inline-block;width:20px;height:20px;vertical-align:-4px;margin-right:4px}
+.wxInBtn{width:36px;height:44px;flex:none;display:grid;place-items:center;background:none;border:0;color:var(--ink);cursor:pointer;padding:0}
+.wxHide{display:none!important}
+#inputBar.wxBar #sendBtn{display:none}
+#inputBar.wxBar #sendBtn.wxShow{display:grid}
+#inputBar.wxLongL .wxCirc:first-child{transform:scale(1.22,.9);margin-right:-16px;z-index:2}
+#inputBar.wxLongL #wxCapsule{transform:scale(1.02,.94)}
+#inputBar.wxLongR .wxCirc:last-of-type{transform:scale(1.22,.9);margin-left:-16px;z-index:2}
+#inputBar.wxLongR #wxCapsule{transform:scale(1.02,.94)}
+#inputBar.wxLongC #wxCapsule{transform:scale(1.03,.93)}
+#inputBar.wxLongC .wxCirc{transform:scale(.94)}
+#emojiBar{flex:none;display:none;margin:0 12px calc(84px + var(--sab)*.32);border-radius:26px;
+ padding:14px;max-height:282px;overflow-y:auto;position:relative;z-index:4}
+#emojiBar.show{display:block;animation:qkSubIn .35s cubic-bezier(.32,.72,0,1)}
+#emojiBar .emoGrid{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
+#emojiBar .emoGrid button{font-size:26px;line-height:1.5;background:none;border:0;cursor:pointer;padding:4px 0}
+#wxRec{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:200;display:none}
+#wxRec.open{display:block}
+#wxRec .wxWave{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);
+ background:#95ec69;border-radius:24px;padding:34px 54px;font-size:24px;letter-spacing:3px;color:#2f6b1f}
+#wxRec .wxWave:after{content:"";position:absolute;left:50%;bottom:-18px;transform:translateX(-50%);
+ border:10px solid transparent;border-top-color:#95ec69;border-bottom:0}
+#wxRec .wxRecHint{position:absolute;left:0;right:0;top:56%;text-align:center;color:#fff;font-weight:700;font-size:16px}
+#wxRec .wxZones{position:absolute;left:0;right:0;bottom:0;height:180px;display:flex;gap:20px;padding:0 10px}
+#wxRec .wxZone{flex:1;background:rgba(255,255,255,.25);border-radius:999px 999px 0 0;
+ display:grid;place-items:center;color:#fff;font-weight:700;font-size:17px;transition:background .2s,transform .3s cubic-bezier(.34,1.8,.64,1)}
+#wxRec .wxZone.on{background:rgba(255,255,255,.45);transform:scale(1.04)}
+@media (prefers-reduced-motion:reduce){.wxCirc,#wxCapsule{transition:none}}
 </style>
 </head>
 <body>
@@ -2571,6 +2722,7 @@ html[data-mode="dark"] body.liquid .bubble .thinkBox{
     <div class="spBar"><i></i></div></div>
 </div>
 <div id="app">
+  <div id="appBg" aria-hidden="true"></div>
   <div id="appWall" aria-hidden="true"><i></i></div>
   <header id="topbar">
     <div id="toprow">
@@ -2630,6 +2782,10 @@ const P={
  doc:'<path d="M6 3.5h8L19 8v12.5H6z"/><path d="M14 3.5V8h5M9 13h6M9 16.5h6"/>',
  image:'<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M4 17l5-4.5 3.5 3L16 12l4 3.5"/>',
  cam:'<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/>',
+ wxVoice:'<circle cx="12" cy="12" r="9"/><path d="M9 9a4 4 0 0 1 0 6M12 7a7 7 0 0 1 0 10"/>',
+ wxKb:'<circle cx="12" cy="12" r="9"/><path d="M8 10h.01M12 10h.01M16 10h.01M8 13h.01M12 13h.01M16 13h.01M9 16h6"/>',
+ wxSmile:'<circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r=".7" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r=".7" fill="currentColor" stroke="none"/><path d="M8 14a5 5 0 0 0 8 0"/>',
+ wxWave:'<path d="M8 9a4 4 0 0 1 0 6M11 7a7 7 0 0 1 0 10"/>',
  mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
  globe:'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z"/>',
  wifi:'<path d="M3 10a13 13 0 0 1 18 0M6 13.5a8.5 8.5 0 0 1 12 0M9 17a4 4 0 0 1 6 0"/><circle cx="12" cy="20" r="1.1" fill="currentColor"/>',
@@ -4156,7 +4312,7 @@ function renderIdLib(opts){
         <div class="grpChips compact">${COMPANY.map(g=>
           `<button data-grp="${esc(g.key)}" class="${state.searchGroup===g.key?"on":""}">${esc(g.name)}<i>${g.apps.length}</i></button>`).join("")}</div>`:`
         <div class="secLab">热门搜索</div>
-        <div class="hotwords" style="padding-top:8px">${["微信","抖音","小红书","ChatGPT","酷安","王者荣耀"].map(w=>
+        <div class="hotwords" style="padding-top:8px">${["微信","小红书","ChatGPT","酷安","王者荣耀"].map(w=>
           `<button data-hot="${w}">${w}</button>`).join("")}</div>
         ${hist.length?`<div class="secLab">搜索历史</div><div class="histRow">
           ${hist.map(w=>`<button data-hot="${esc(w)}">${esc(w)}</button>`).join("")}
@@ -7700,7 +7856,10 @@ function openQuickSub(kind){
   if(!expandOpen)setExpand(true);
   const fromH=qb.offsetHeight;
   quickSub=kind;
-  if(kind==="image")mediaTab="image";
+  if(kind==="image"){mediaTab="image";
+    /* 每次进都重读权限+列表:去设置改成全部访问回来立即生效,
+       不再停在旧的部分访问缓存(已选保留) */
+    delete MEDIA_CACHE.image;delete MEDIA_CACHE.video;}
   renderQuickSub();
   quickHeightAnim(qb,fromH);
 }
@@ -7767,16 +7926,17 @@ function renderMediaSub(){
     if(!c)body=`<div class="qempty">正在读取${mediaTab==="video"?"视频":"照片"}…</div>`;
     else if(c.error)body=`<div class="qempty">${esc(c.error)}<br><button class="btn" data-mretry style="margin-top:10px;padding:9px 20px">重试</button></div>`;
     else if(c.auth!==3&&c.auth!==4)
-      body=`<div class="qempty">还没有相册权限<br>到 iPhone 设置 → IDIconStudio → 照片，允许访问后回来</div>`;
+      body=`<div class="qempty">还没有相册权限<br>允许访问全部照片后才能选<br><button class="btn" data-mauth style="margin-top:10px;padding:9px 20px">去设置允许</button></div>`;
     else if(!c.items.length)
       body=`<div class="qempty">相册里还没有${mediaTab==="video"?"视频":"照片"}</div>`;
-    else body=`<div class="qmedia" data-mgrid="${mediaTab}">${c.items.map(it=>{
+    else body=`${c.auth===4?`<div class="qempty" style="padding:10px 14px;text-align:left">当前是部分访问，只显示已选的${mediaTab==="video"?"视频":"照片"}。<button class="btn" data-mauth style="margin-left:8px;padding:6px 14px">选择更多 / 全部访问</button></div>`:""}<div class="qmedia" data-mgrid="${mediaTab}">${c.items.map(it=>{
         const ord=sel.indexOf(it.id);
         return `<button class="qcell${ord>=0?" sel":""}" data-mid="${esc(it.id)}">
           ${it.thumb?`<img decoding="async" src="${esc(it.thumb)}" alt="">`:ic(mediaTab==="video"?"spark":"image",24)}
           ${mediaTab==="video"?`<span class="qdur">${fmtDur(it.dur)}</span>`:""}
           <span class="qord">${ord>=0?ord+1:""}</span></button>`;}).join("")}</div>
-      <div class="qfoot"><span class="qn">已选 ${sel.length} / 10 · 按点选顺序发送</span>
+      <div class="qfoot"><span class="qn">已选 ${sel.length} / 10${c.total>c.items.length?` · 已显示 ${c.items.length}/${c.total}`:""} · 按点选顺序发送</span>
+        ${c.total>c.items.length?`<button class="btn" data-mmore>加载更多</button>`:""}
         <button class="btn" id="qMediaAdd" ${sel.length?"":"disabled"}>加入附件</button></div>`;
   }
   sub.innerHTML=qsubHead("图片与视频")
@@ -7788,6 +7948,14 @@ function renderMediaSub(){
   bindQBack(sub);
   const mr=sub.querySelector("[data-mretry]");
   if(mr)mr.onclick=()=>{delete MEDIA_CACHE[mediaTab];renderMediaSub();};
+  const ma=sub.querySelector("[data-mauth]");
+  if(ma)ma.onclick=()=>{bridge({action:"chatMediaAuthFix",kind:mediaTab},
+    {preview:"需在 App 内操作"});};
+  const mm=sub.querySelector("[data-mmore]");
+  if(mm)mm.onclick=()=>requestMedia(mediaTab,true);
+  const mg=sub.querySelector(".qmedia");
+  if(mg)mg.onscroll=()=>{if(mg.scrollTop+mg.clientHeight>
+      mg.scrollHeight-240)requestMedia(mediaTab,true);};
   sub.querySelectorAll("[data-mtab]").forEach(b=>b.onclick=()=>{
     if(mediaTab===b.dataset.mtab)return;
     mediaTab=b.dataset.mtab;renderMediaSub();requestMedia(mediaTab);});
@@ -7809,17 +7977,21 @@ function renderMediaSub(){
   requestMedia(mediaTab);
 }
 const MEDIA_PENDING=new Set();
-function requestMedia(kind){
-  if(kind==="camera"||MEDIA_CACHE[kind]||MEDIA_PENDING.has(kind))return;
+function requestMedia(kind,append){
+  if(kind==="camera"||MEDIA_PENDING.has(kind))return;
+  const c=MEDIA_CACHE[kind];
+  if(c&&!append)return;
+  if(append&&(!c||c.error||!(c.total>c.items.length)))return;
+  const offset=append?c.items.length:0;
   MEDIA_PENDING.add(kind);
-  if(!bridge({action:"chatMediaList",kind},{quiet:true})){
+  if(!bridge({action:"chatMediaList",kind,offset},{quiet:true})){
     MEDIA_PENDING.delete(kind);
     MEDIA_CACHE[kind]={auth:3,items:[],error:"需在 App 内读取"};
     if(quickSub==="image"&&mediaTab===kind)renderMediaSub();
     if(quickSub==="file"&&kind==="file")renderFileSub();
     return;}
   setTimeout(()=>{ /* 回调丢失:落错误态+重试钮,不无限转圈也不每15秒重发 */
-    if(MEDIA_PENDING.delete(kind)&&!MEDIA_CACHE[kind]){
+    if(MEDIA_PENDING.delete(kind)&&!offset&&!MEDIA_CACHE[kind]){
       MEDIA_CACHE[kind]={auth:3,items:[],error:"读取超时，请重试"};
       if(quickSub==="image"&&mediaTab===kind)renderMediaSub();
       if(quickSub==="file"&&kind==="file")renderFileSub();}
@@ -7828,14 +8000,24 @@ function requestMedia(kind){
 window.__onNativeMediaList=p=>{
   if(!p||!p.kind)return;
   MEDIA_PENDING.delete(p.kind);
-  MEDIA_CACHE[p.kind]={auth:p.auth,items:(Array.isArray(p.items)?p.items:[])
+  const fresh=(Array.isArray(p.items)?p.items:[])
     .filter(x=>x&&typeof x==="object"&&x.id!=null)
     .map(x=>({id:String(x.id),name:String(x.name||"文件"),
       size:Number(x.size)||0,dur:Number(x.dur)||0,
-      thumb:typeof x.thumb==="string"?x.thumb:""}))};
+      thumb:typeof x.thumb==="string"?x.thumb:""}));
+  const prev=MEDIA_CACHE[p.kind];
+  const items=Number(p.offset)>0&&prev&&!prev.error
+    ?prev.items.concat(fresh.filter(x=>
+        !prev.items.some(y=>y.id===x.id))):fresh;
+  MEDIA_CACHE[p.kind]={auth:p.auth,total:Number(p.total)>=0
+    ?Number(p.total):items.length,items};
   if(quickSub==="image"&&mediaTab===p.kind)renderMediaSub();
   if(quickSub==="file"&&p.kind==="file")renderFileSub();
 };
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden||quickSub!=="image")return;
+  delete MEDIA_CACHE.image;delete MEDIA_CACHE.video;
+  renderMediaSub();});
 /* 文件子页:App 文件夹内文件列表多选,不弹系统文件界面 */
 function renderFileSub(){
   const sub=$("#quickSub");if(!sub)return;
@@ -7905,6 +8087,92 @@ function renderPhraseSub(){
     PHRASES.push(v);savePhrases();renderPhraseSub();toast("已添加快捷短语");};
 }
 
+let wxMode="text",wxRecOn=false,wxRecZone="send",wxLongTimer=0;
+function wxSyncBar(){
+  const input=$("#chatInput"),hint=$("#wxHint"),send=$("#sendBtn");if(!input||!hint)return;
+  const has=!!input.value.trim();
+  hint.style.display=(!has&&wxMode!=="emoji")?"":"none";
+  if(send)send.classList.toggle("wxShow",has||!!chatSession);
+}
+function wxSetMode(m){
+  wxMode=m;
+  const v=$("#voiceBtn"),e=$("#emojiBtn"),hint=$("#wxHint"),input=$("#chatInput");
+  if(!v)return;
+  v.innerHTML=ic(m==="voice"?"wxKb":"wxVoice",26);
+  e.classList.toggle("wxHide",m!=="voice");
+  $("#wxInEmoBtn").classList.toggle("wxHide",m!=="text"&&m!=="tool");
+  $("#wxMicBtn").classList.toggle("wxHide",m!=="emoji");
+  $("#wxInKbBtn").classList.toggle("wxHide",m!=="emoji");
+  if(hint){hint.classList.toggle("voice",m==="voice");
+    hint.innerHTML=m==="voice"?ic("wxWave",20)+"按住 说话":"可按住 转文字";}
+  if(input){input.readOnly=(m==="voice");
+    if(m==="voice"||m==="emoji")input.blur();}
+  $("#emojiBar")?.classList.toggle("show",m==="emoji");
+  document.body.classList.toggle("wx-panel",m==="emoji"||m==="tool");
+  if(m==="tool"){if(!expandOpen)setExpand(true);}
+  else if(expandOpen)setExpand(false);
+  wxSyncBar();placeBackBottom();
+}
+function wxRecStart(){
+  if(wxRecOn)return;wxRecOn=true;wxRecZone="send";
+  $("#wxRec")?.classList.add("open");wxRecHintSync();$("#chatInput")?.blur();
+  if(!bridge({action:"chatVoice",op:"start",ai:aiIdx()},{preview:"需在 App 内录音"})){
+    wxRecOn=false;$("#wxRec")?.classList.remove("open");}
+}
+function wxRecHintSync(){
+  const h=$("#wxRecHint");if(!h)return;
+  h.textContent=wxRecZone==="cancel"?"松手 取消":wxRecZone==="text"?"松手 转文字":"松手 发语音";
+  $("#wxZoneCancel")?.classList.toggle("on",wxRecZone==="cancel");
+  $("#wxZoneText")?.classList.toggle("on",wxRecZone==="text");
+}
+function wxRecEnd(){
+  if(!wxRecOn)return;wxRecOn=false;
+  $("#wxRec")?.classList.remove("open");
+  if(wxRecZone==="cancel")bridge({action:"chatVoice",op:"cancel",ai:aiIdx()},{quiet:true});
+  else bridge({action:"chatVoice",op:"finish",mode:wxRecZone==="text"?"transcribe":"send",ai:aiIdx()},{quiet:true});
+}
+window.__onNativeVoice=p=>{
+  if(!p)return;
+  if(p.error){toast(p.error);return;}
+  const t=(p.text||"").trim();if(!t){toast("没听清，再说一次");return;}
+  const input=$("#chatInput");if(!input)return;
+  input.value=input.value?input.value+" "+t:t;
+  input.dispatchEvent(new Event("input"));
+  if(p.send)sendChat();else{wxSetMode("text");input.focus({preventScroll:true});}
+};
+function wxBindBar(){
+  const bar=$("#inputBar"),cap=$("#wxCapsule"),input=$("#chatInput");
+  if(!bar||bar.dataset.wx)return;bar.dataset.wx="1";
+  $("#voiceBtn").onclick=()=>wxSetMode(wxMode==="voice"?"text":"voice");
+  $("#emojiBtn").onclick=()=>wxSetMode("emoji");
+  $("#wxInEmoBtn").onclick=ev=>{ev.stopPropagation();wxSetMode("emoji");};
+  $("#emojiBar").querySelectorAll("[data-emo]").forEach(b=>b.onclick=()=>{
+    input.value+=b.dataset.emo;input.dispatchEvent(new Event("input"));});
+  input.addEventListener("focus",()=>{if(wxMode==="emoji"||wxMode==="tool")wxSetMode("text");});
+  /* 相邻长按粘连:左圆/胶囊/右圆任一长按,邻键挤开,松手Q弹过冲 */
+  const jelly=(el,cls,rec)=>{
+    el.addEventListener("pointerdown",ev=>{
+      wxLongTimer=setTimeout(()=>{bar.classList.add(cls);if(rec)wxRecStart();},400);});
+    ["pointerup","pointerleave","pointercancel"].forEach(t=>el.addEventListener(t,()=>{
+      clearTimeout(wxLongTimer);bar.classList.remove(cls);if(rec)wxRecEnd();}));};
+  jelly($("#voiceBtn"),"wxLongL",false);
+  jelly(cap,"wxLongC",true);
+  jelly($("#plusBtn"),"wxLongR",false);
+  jelly($("#emojiBtn"),"wxLongR",false);
+  /* 麦克风:按住转文字,松手回填 */
+  const mic=$("#wxMicBtn");
+  mic.addEventListener("pointerdown",ev=>{ev.stopPropagation();wxRecZone="text";wxRecStart();wxRecZone="text";wxRecHintSync();});
+  ["pointerup","pointerleave","pointercancel"].forEach(t=>mic.addEventListener(t,ev=>{
+    ev.stopPropagation();if(wxRecOn){wxRecZone="text";wxRecEnd();}}));
+  /* 录音中滑动选区 */
+  addEventListener("pointermove",ev=>{
+    if(!wxRecOn)return;
+    const y=ev.clientY,x=ev.clientX;
+    wxRecZone=y>innerHeight-190?(x<innerWidth/2?"cancel":"text"):"send";
+    wxRecHintSync();});
+  wxSetMode("text");
+}
+
 function renderChat(){
   const el=$("#scr-chat");if(!el||chatBuilt){syncChatHead();syncSendBtn();return;}
   chatBuilt=true;
@@ -7912,9 +8180,9 @@ function renderChat(){
   <div id="chatHead">
     <button id="aiSwitch" class="glass"></button>
     <button class="iconBtn glass" id="chatMusicBtn" aria-label="音乐播放器">${ic("disc",20)}<img class="chatCover" alt=""></button>
-    <span class="headR">
-      <button class="labBtn glass" id="histBtn" aria-label="历史">${ic("hist",17)}历史</button>
-      <button class="labBtn glass" id="chatSetBtn" aria-label="工具">${ic("sliders",17)}工具</button>
+    <span class="headR glass">
+      <button class="labBtn" id="histBtn" aria-label="历史">${ic("hist",17)}历史</button>
+      <button class="labBtn" id="chatSetBtn" aria-label="工具">${ic("sliders",17)}工具</button>
     </span>
   </div>
   <div id="msgs"></div>
@@ -7930,16 +8198,28 @@ function renderChat(){
     <div id="quickSub"></div>
   </div>
   <div id="trayBar"></div>
-  <div id="inputBar" class="glass">
-    <button id="plusBtn" aria-label="展开">${ic("plus",19)}</button>
-    <textarea id="chatInput" rows="1" maxlength="8000" placeholder="发消息…"></textarea>
-    <button id="kbDownBtn" aria-label="收起键盘">${ic("chevD",19)}</button>
+  <div id="inputBar" class="wxBar">
+    <button id="voiceBtn" class="wxCirc" aria-label="语音">${ic("wxVoice",26)}</button>
+    <div id="wxCapsule">
+      <span id="wxHint">可按住 转文字</span>
+      <textarea id="chatInput" rows="1" maxlength="8000" placeholder=""></textarea>
+      <button id="wxMicBtn" class="wxInBtn wxHide" aria-label="语音转文字">${ic("mic",26)}</button>
+      <button id="wxInKbBtn" class="wxInBtn wxHide" aria-label="键盘">${ic("wxKb",26)}</button>
+      <button id="wxInEmoBtn" class="wxInBtn" aria-label="表情">${ic("wxSmile",26)}</button>
+    </div>
+    <button id="emojiBtn" class="wxCirc wxHide" aria-label="表情">${ic("wxSmile",26)}</button>
+    <button id="plusBtn" class="wxCirc" aria-label="展开">${ic("plus",26)}</button>
     <button id="sendBtn" disabled aria-label="发送">${ic("up",18)}</button>
-  </div>`;
-  syncChatHead();renderQuick();renderTray();showChatEmpty();restoreDraft();
+  </div>
+  <div id="emojiBar" class="glass"><div class="emoGrid">${"😀 😂 🥰 😎 🤔 👍 ❤️ 🎉 😴 😭 😡 😜 🤫 🙁 😅 🙏 🔥 💯 👀 🤝".split(" ").map(e=>`<button data-emo="${e}">${e}</button>`).join("")}</div></div>
+  <div id="wxRec"><div class="wxWave">||||| |||||</div><div class="wxRecHint" id="wxRecHint">松手 发语音</div>
+    <div class="wxZones"><div class="wxZone" id="wxZoneCancel">取消</div><div class="wxZone" id="wxZoneText">滑到这里 转文字</div></div></div>`;
+  syncChatHead();renderQuick();renderTray();showChatEmpty();restoreDraft();wxBindBar();
   bindMsgDelegation($("#msgs"));
   $("#chatBackBottom").onclick=()=>followAgain();
   $("#aiSwitch").onclick=openAISheet;
+  addEventListener("resize",()=>requestAnimationFrame(syncHeadRSize));
+  if(document.fonts&&document.fonts.ready)document.fonts.ready.then(syncHeadRSize);
   $("#histBtn").onclick=()=>openDrawer("L");
   $("#chatSetBtn").onclick=()=>openDrawer("R");
   const input=$("#chatInput"),send=$("#sendBtn");
@@ -7963,17 +8243,17 @@ function renderChat(){
     if(ae!==input&&!(ae&&ae.closest&&ae.closest("#quickBar")))return;
     if(e.target.closest("input,textarea,select,[contenteditable]"))return;
     e.preventDefault();};
-  ["#plusBtn","#quickBar","#trayBar"].forEach(sel=>
+  ["#plusBtn","#voiceBtn","#emojiBtn","#wxInEmoBtn","#wxMicBtn","#wxInKbBtn","#quickBar","#emojiBar","#trayBar"].forEach(sel=>
     $(sel)?.addEventListener("pointerdown",keepKb));
   /* ＋双路去重:pointerup 与 click 任一路被吞(keepKb 防夺焦点等)
      都能展开,同一次点按只切换一次 */
   let plusTapAt=0;
   const plusTap=()=>{const now=Date.now();
-    if(now-plusTapAt<400)return;plusTapAt=now;setExpand(!expandOpen);};
+    if(now-plusTapAt<400)return;plusTapAt=now;wxSetMode(expandOpen?"text":"tool");};
   $("#plusBtn").addEventListener("pointerup",plusTap);
   $("#plusBtn").onclick=plusTap;
-  $("#quickClose").onclick=closeQuickPanel;
-  $("#msgs").addEventListener("pointerdown",closeQuickPanel);
+  $("#quickClose").onclick=()=>wxSetMode("text");
+  $("#msgs").addEventListener("pointerdown",()=>{closeQuickPanel();if(wxMode==="emoji"||wxMode==="tool")wxSetMode("text");});
   /* 滚动意图:程序滚动带标记直接忽略;其余 scroll 都是用户在读,
      按迟滞阈值更新跟随(上滑停、滑回底恢复),不做任何浮标提示 */
   $("#msgs").addEventListener("scroll",()=>{
@@ -8004,7 +8284,7 @@ function renderChat(){
     window.__kbFocusAt=Date.now();window.__kbExplicitHide=false;});
   const hideKb=()=>{window.__kbExplicitHide=true;input.blur();if(document.activeElement===input)
     document.activeElement.blur();};
-  $("#kbDownBtn").onclick=hideKb;
+  $("#wxInKbBtn").onclick=()=>{wxSetMode("text");input.focus({preventScroll:true});};
   let my=0,mx=0;
   $("#msgs").addEventListener("touchstart",e=>{const t=e.touches[0];
     mx=t.clientX;my=t.clientY;},{passive:true});
@@ -8035,11 +8315,26 @@ function restoreDraft(){const i=$("#chatInput");if(!i)return;
   i.value=typeof DRAFTS[state.ai]==="string"?DRAFTS[state.ai]:"";
   i.style.height="auto";i.style.height=Math.min(i.scrollHeight,96)+"px";
   syncSendBtn();placeBackBottom();}
+/* 右合并胶囊以左 AI 胶囊为准:实测左宽高原样给右,左右对称;
+   窄屏单侧可用宽不足时左右同宽封顶(名字省略号),唱片居中不重叠 */
+function syncHeadRSize(){
+  const b=$("#aiSwitch"),r=$("#chatHead .headR"),head=$("#chatHead");
+  if(!b||!r||!head)return;
+  b.style.width=""; /* 先放回自然宽再测,防上次封顶残留 */
+  const bw=b.offsetWidth,bh=b.offsetHeight;
+  if(!bw||!bh)return; /* 聊天屏未显示时不写 0,显示/切 AI 时再同步 */
+  const disc=$("#chatMusicBtn");
+  const avail=Math.floor((head.clientWidth-24-(disc?disc.offsetWidth:44)-18)/2);
+  const w=Math.max(0,Math.min(bw,avail));
+  if(w<bw)b.style.width=w+"px";
+  r.style.width=w+"px";r.style.height=bh+"px";
+}
 function syncChatHead(){
   const b=$("#aiSwitch");if(!b)return;const ai=curAI();
   b.innerHTML=`<span class="${ai.key==="muse"?"museLive":""}" style="position:relative;display:block">
     <img decoding="async" class="ai-ava" src="${ai.img}" alt=""></span><b>${esc(ai.name)}</b>${ic("chevD",15)}`;
-  const inp=$("#chatInput");if(inp)inp.placeholder=`发消息给 ${ai.name}…`;
+  syncHeadRSize();
+  const inp=$("#chatInput");if(inp)inp.placeholder="";
   const qa=$("#quickAI");if(qa)qa.textContent="发给 "+ai.name;
 }
 /* ===== 对话流滚动引擎 =====
@@ -8954,7 +9249,7 @@ function attDims(a){
     if(r>0&&isFinite(r)){w=Math.round(r*1000);h=1000;}}
   return (w>0&&h>0&&isFinite(w)&&isFinite(h))
     ?{w:Math.round(w),h:Math.round(h)}:null;}
-/* build431 同一媒体去重(抖音等桥会重复推同一视频,签名 URL
+/* build431 同一媒体去重(桥会重复推同一视频,签名 URL
    还每次不同):认 aweme/video id、精确 URL、封面+名字。 */
 function attKeys(a,kind,url,cover){
   const keys=[],raw=String(a.id||a.awemeId||a.aweme_id||
@@ -9387,10 +9682,10 @@ function bindMsgDelegation(box){
     const b=e.target.closest("[data-att]");
     if(b){const kind=b.dataset.kind||(b.dataset.video?"video":"file");
       if(kind==="video"&&!b.dataset.att){
-        /* 只有封面没真流(豆包抖音卡/blob):交原生按链接/封面/标题
+        /* 只有封面没真流(豆包视频卡/blob):交原生按链接/封面/标题
            去后台页补抓真流弹窗播,不开空预览报地址未就绪 */
         if(bridge({action:"chatPlayVideo",ai:aiIdx(),
-          link:b.dataset.link||"",name:b.dataset.name||"抖音视频",
+          link:b.dataset.link||"",name:b.dataset.name||"视频",
           cover:b.dataset.cover||""},{preview:"需在 App 内播放视频"}))
           toast("正在打开视频…");
         return;}
@@ -9561,6 +9856,7 @@ function addNotice(text){
 }
 function syncSendBtn(){
   const btn=$("#sendBtn"),input=$("#chatInput");if(!btn)return;
+  if(typeof wxSyncBar==="function")wxSyncBar();
   if(chatSession){btn.disabled=false;btn.classList.add("stop");
     btn.innerHTML=ic("stop",16);btn.setAttribute("aria-label","停止生成");}
   else{btn.classList.remove("stop");btn.innerHTML=ic("up",18);
@@ -10527,13 +10823,7 @@ function openAISheet(refresh=true){
       <img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt=""></span>
       <span class="am"><b>${esc(a.name)}</b><span>${esc(a.desc)} · ${esc(loginStatusText(i))}</span></span>
       <span class="tick">${ic("check",19)}</span></button>`).join("")}
-    <div class="dySep"></div>
-    <button class="aiRow dyRow" id="dyOpen">
-      <span class="dyIc"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 18.5V6.2c2.8.4 5.2 2 6.4 4.6" stroke="#25F4EE" stroke-width="2.1" stroke-linecap="round" transform="translate(-1.2 .8)"/><path d="M9 18.5V6.2c2.8.4 5.2 2 6.4 4.6" stroke="#FE2C55" stroke-width="2.1" stroke-linecap="round" transform="translate(1.2 -.8)"/><path d="M9 18.5V6.2c2.8.4 5.2 2 6.4 4.6" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/><circle cx="6.6" cy="18.5" r="2.6" fill="#fff"/></svg></span>
-      <span class="am"><b>抖音</b><span>推荐 · 私信 · 评论 · 发布</span></span>
-      <span class="chev">${ic("chev",16)}</span></button>`,"aiswitch");
-  s.querySelector("#dyOpen").onclick=()=>{closeOverlays();
-    bridge({action:"douyinOpen"},{preview:"需在 App 内打开抖音"});};
+`,"aiswitch");
   s.querySelectorAll("[data-ai]").forEach(b=>b.onclick=()=>{
     if(b.dataset.ai===state.ai){closeOverlays();return;}
     if(chatSession){toast("正在回复，先停止再切换 AI");return;}
@@ -11337,12 +11627,11 @@ function musToggle(btn){bridge({action:"music",op:"toggle"},{preview:"需在 App
    点歌不进播放器界面,顶部唱片照转;点唱片回网页版 */
 let WEBPLAY={playing:false,key:"",title:""};
 /* 原生平台与官方网页版入口分开:YouTube Music 不走原生播放器,
-   不与 QQ/网易云/酷狗/汽水/波点 并列呈现为同等原生支持 */
+   不与 QQ/网易云/酷狗/波点 并列呈现为同等原生支持 */
 const MUSIC_PLATFORMS=[["QQ音乐","qq","桌面版搜索 · 登录在右上角"],
  ["网易云音乐","netease","移动版搜索 · 内嵌登录播放"],
  ["酷狗音乐","kugou","移动版搜索 · 内嵌登录播放"],
- ["波点音乐","bodian","无网页版 · 酷我网页版登录播放"],
- ["汽水音乐","qishui","无网页版 · 抖音网页版登录"]];
+ ["波点音乐","bodian","无网页版 · 酷我网页版登录播放"]];
 const MUSIC_WEB_ONLY=[["YouTube Music","youtube",
  "官方网页版 · 需登录 · 不走原生播放器"]];
 const platName=k=>(MUSIC_PLATFORMS.concat(MUSIC_WEB_ONLY)
