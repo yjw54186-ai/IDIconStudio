@@ -51,7 +51,7 @@
     sideNoiseWords: ['复制', '重新生成', '分享', '赞', '踩', '点赞', '点踩', '停止生成', '编辑', '朗读', '来源', '参考资料', '深度思考', '联网搜索', 'AI搜索'],
     /* 千问网页版有深度思考/AI搜索开关(未真机核对词面);找不到
        开关时桥如实报失败,不误点。 */
-    toggles: { thinking: ['深度思考'], webSearch: ['联网搜索', 'AI搜索'] }, thinkingOffWords: []
+    toggles: { thinking: ['深度思考'], webSearch: ['联网搜索', 'AI搜索'], work: ['任务模式', '深度研究', '深度调研'] }, thinkingOffWords: []
   };
   var lastMsgHash = '', lastConvHash = '', lastDiag = '', wasGenerating = false, lastLoginPost = 0, lastBlockedPost = 0, lastLoggedInPost = 0, observer = null, timer = null, scheduleSince = 0;
   /* Generic (CFG-driven, all providers): sidebar mirror (sideItems),
@@ -446,6 +446,7 @@
           var style443 = (node.getAttribute && node.getAttribute('style')) || '';
           alpha443 = /^[Aa]$/.test(type443) ||
             /list-style(-type)?\s*:\s*(lower|upper)-alpha/i.test(style443);
+          if (!alpha443) { try { alpha443 = /(lower|upper)-alpha/i.test(getComputedStyle(node).listStyleType || ''); } catch (e447) {} }
           var st443 = parseInt((node.getAttribute &&
             node.getAttribute('start')) || '', 10);
           if (!isNaN(st443) && st443 >= 1) start443 = st443;
@@ -2026,6 +2027,8 @@
         var se443 = sugs443[si443];
         var sc443 = String(se443.className || '');
         var stx443 = txt(se443);
+        if (/(?:^|\n)\s*(?:[A-H][.、)）:：]|[(（][A-H][)）])\s*\S/.test(stx443))
+          continue; /* 含真选项行的容器不整块删 */
         if (/suggest|recommend|follow[-_]?up|guess[-_]?question|related[-_]?question/i
               .test(sc443) ||
             (stx443.length <= 600 &&
@@ -3399,7 +3402,7 @@
       '（' + (conv.sel || '未命中') + '）· 左侧功能 ' + side.length +
       ' · 云电脑 ' + (cloudMode() ? '开' : '关') + ' · ' + r.diag);
     /* sync native toggle buttons with actual web state on load */
-    ['thinking', 'webSearch'].forEach(function (name) {
+    ['thinking', 'webSearch', 'work'].forEach(function (name) {
       var words = (CFG.toggles || {})[name] || [];
       if (!words.length) return;
       var el = findToggle(words);
@@ -5284,7 +5287,7 @@
           }, 350);
         }
         else if (name === 'setToggle') {
-          var words = CFG.toggles[args.name] || [];
+          var words = (!args.on && CFG.toggleOffWords && CFG.toggleOffWords[args.name]) || CFG.toggles[args.name] || [];
           /* 关思考逻辑反修复:点的是「快速」(off钮),它被选中才=思考关,
              期望态是!args.on;旧版拿toggleOn(快速)比args.on(false):
              进阶选中时快速未选中=false==false不点,永远关不掉;

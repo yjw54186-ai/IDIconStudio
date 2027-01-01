@@ -2108,7 +2108,15 @@
         .filter(function (t) { return t; });
       if (parts.length) {
         var joined = parts.join('\n\n');
-        if (joined.length >= whole.length * 0.6) return joined;
+        if (joined.length >= whole.length * 0.6) {
+          /* 消息内选项/追问按钮在.markdown外,60%门会整段吞掉:
+             whole 里块外按钮行(- xxx)不在 joined 的补到末尾 */
+          var btnLines447 = whole.split('\n').filter(function (l447) {
+            return /^- \S/.test(l447.trim()) &&
+              joined.indexOf(l447.trim().slice(2)) < 0; });
+          if (btnLines447.length >= 2 && btnLines447.length <= 8)
+            return joined + '\n\n请选择：\n' + btnLines447.join('\n');
+          return joined; }
       }
     }
     return whole;
@@ -3356,7 +3364,7 @@
       ' · 云电脑 ' + (cloudMode() ? '开' : '关') + ' · ' + r.diag);
     /* sync native toggle buttons with actual web state on load:
        ChatGPT 只在药丸真在场时报 on=true,缺席是未知不报 off */
-    ['thinking', 'webSearch'].forEach(function (name) {
+    ['thinking', 'webSearch', 'work'].forEach(function (name) {
       var words = DA_GPT_TOGGLE_WORDS443[name] || [];
       if (words.length && daGptPill443(words))
         post('toggleState', { name: name, on: true, found: true });
@@ -4780,7 +4788,8 @@
      Deep research/深度研究是另一功能,不冒充深度思考。 */
   var DA_GPT_TOGGLE_WORDS443 = {
     thinking: ['Think longer', '思考更久', '深度思考', 'Thinking longer'],
-    webSearch: ['Web search', '联网搜索', 'Search the web', '网页搜索']
+    webSearch: ['Web search', '联网搜索', 'Search the web', '网页搜索'],
+    work: ['Agent mode', '智能体模式', 'Agent', 'Deep research', '深度研究']
   };
   function daGptExact443(el, words) {
     if (!el) return false;

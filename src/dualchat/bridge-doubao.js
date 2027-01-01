@@ -59,7 +59,7 @@
     dislikeWords: ['点踩', '踩', 'dislike'], newWords: ['新对话', '新建对话'],
     searchWords: ['搜索'], attachWords: ['上传', '附件', '添加文件'],
     loginWords: ['登录'],
-    toggles: { thinking: ['深度思考', '思考模式'], webSearch: ['联网搜索', '智能搜索', '开启联网'] /* build229 去裸联网防子串误匹配 */ },
+    toggles: { thinking: ['深度思考', '思考模式'], webSearch: ['联网搜索', '智能搜索', '开启联网'], work: ['工作任务', '工作模式', '新工作任务', '工作'] }, toggleOffWords: { work: ['对话'] },
     /* 豆包真实形态:输入栏只有 对话/项目/技能,开关藏在对话菜单里 */
     toggleMenuWords: ['对话', '技能', '更多功能', '工具']
   };
@@ -899,7 +899,7 @@
         var ph289 = ((el289.getAttribute && (el289.getAttribute('placeholder') || '')) + ' ' +
           (el289.getAttribute && (el289.getAttribute('aria-label') || '')) + ' ' +
           (el289.getAttribute && (el289.getAttribute('data-placeholder') || '')));
-        if (/搜索|search/i.test(ph289)) continue;
+        if (/搜索|search|自定义描述/.test(ph289)) continue; /* 原生选项卡自定义框不是聊天输入框 */
         var sc289 = r289.width / 10 + r289.bottom / 20;
         if (i < cfgSels289.length) sc289 += 500 - i * 10;
         if (/发送消息|发消息|输入消息|输入|消息|提问|message|ask|chat/i.test(ph289)) sc289 += 1000;
@@ -1899,6 +1899,106 @@
     };
     setTimeout(go, 600);
   }
+  /* 豆包原生选项卡:官方页弹卡(问题+1/2/3选项+副标题+自定义描述
+     输入+×),旧版不识别:聊天界面无选项、发送误填自定义框报无回复。
+     以自定义描述 textarea 为锚爬容器,解析问题/编号选项/副标题。 */
+  function dbNativeCard447() {
+    var tas = document.querySelectorAll('textarea, input[type="text"]');
+    for (var i = 0; i < tas.length; i++) {
+      var ph = (tas[i].getAttribute && tas[i].getAttribute('placeholder')) || '';
+      if (ph.indexOf('自定义描述') < 0 || !visible(tas[i])) continue;
+      var box = tas[i];
+      for (var up = 0; up < 7 && box.parentElement; up++) {
+        box = box.parentElement;
+        var lines = txt(box).split('\n').map(function (l) { return l.trim(); })
+          .filter(Boolean);
+        var opts = [], q = [], cur = null;
+        lines.forEach(function (l) {
+          var m = l.match(/^([1-8])\s*[.、)）]?\s+(\S.*)$/) ||
+                  l.match(/^([1-8])[.、)）]\s*(\S.*)$/);
+          if (m && +m[1] === opts.length + 1) {
+            cur = { n: +m[1], title: m[2].trim(), sub: '' }; opts.push(cur);
+          } else if (cur && !cur.sub &&
+              !/自定义描述|确定|取消|发送|提交/.test(l) && l.length <= 80) {
+            cur.sub = l;
+          } else if (!opts.length && l !== '×' && l.length <= 200) q.push(l);
+        });
+        if (opts.length >= 2)
+          return { box: box, input: tas[i], question: q.join(' '), opts: opts };
+      }
+    }
+    return null;
+  }
+  function dbCardText447(card) {
+    return (card.question || '请选择') + '\n请选择：\n' + card.opts.map(
+      function (o) { return o.n + '. ' + o.title + (o.sub ? ' — ' + o.sub : ''); }
+    ).join('\n');
+  }
+  function dbCardSend447(text, turnId443, sendKey431) {
+    var card = dbNativeCard447();
+    if (!card) return false;
+    var norm447 = function (t) { return String(t || '').replace(/\s+/g, ' ').trim(); };
+    var want = norm447(text);
+    var hit = null;
+    card.opts.forEach(function (o) {
+      if (hit) return;
+      var full = o.n + '. ' + o.title;
+      if (want === full || want === o.title || want === String(o.n) ||
+          want.indexOf(o.title) >= 0) hit = o;
+    });
+    var done447 = function (ok, detail) {
+      dbFlight443(sendKey431, false);
+      if (!ok) daSendRelease347(sendKey431);
+      sendLog('native-card447', detail);
+      post('sendResult', { turnId: turnId443, ok: ok,
+        method: 'native-card447', detail: detail });
+      setTimeout(function () { scrapeMessages(true); }, 600);
+    };
+    var verify447 = function (what) {
+      var t0 = Date.now();
+      var tick = function () {
+        if (!dbNativeCard447() || isGenerating()) {
+          done447(true, '已选「' + what + '」，网页选项卡已提交'); return; }
+        if (Date.now() - t0 > 12000) {
+          done447(false, '点了选项但网页卡片未消失，请展开网页版确认（未重复发送）'); return; }
+        setTimeout(tick, 500);
+      };
+      setTimeout(tick, 500);
+    };
+    if (hit) {
+      /* 回点网页对应选项:找含标题的最小可点元素 */
+      var els = card.box.querySelectorAll('button, [role="button"], div, li, a');
+      var best = null;
+      for (var i = 0; i < els.length; i++) {
+        var t = txt(els[i]);
+        if (t.indexOf(hit.title) >= 0 && t.length <= hit.title.length + 90 &&
+            visible(els[i]))
+          if (!best || t.length < txt(best).length) best = els[i];
+      }
+      if (best) { best.click(); verify447(hit.title); return true; }
+    }
+    /* 自定义描述:填卡内输入+点确定/发送,无钮 Enter */
+    var inp = card.input;
+    try { inp.focus(); } catch (e) {}
+    var setter = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(inp), 'value');
+    if (setter && setter.set) setter.set.call(inp, text); else inp.value = text;
+    fireInput(inp, text);
+    setTimeout(function () {
+      var btns = card.box.querySelectorAll('button, [role="button"]');
+      var confirm = null;
+      for (var j = 0; j < btns.length; j++)
+        if (/^(确定|发送|提交|完成|确认)$/.test(txt(btns[j]).trim()))
+          confirm = btns[j];
+      if (confirm) confirm.click();
+      else {
+        try { inp.dispatchEvent(new KeyboardEvent('keydown',
+          { key: 'Enter', code: 'Enter', bubbles: true })); } catch (e) {}
+      }
+      verify447(text);
+    }, 350);
+    return true;
+  }
   function doSend(text, isRetry, sig347, gated347, turnId443, attInfo443) {
     turnId443 = turnId443 || '';
     text = String(text || '');
@@ -1937,6 +2037,8 @@
         method: 'login443', detail: blockedSend443 });
       return;
     }
+    if (dbNativeCard447() &&
+        dbCardSend447(text, turnId443, sendKey431)) return;
     var c = composer();
     if (!c) {
       daSendRelease347(sendKey431);
@@ -4714,6 +4816,16 @@
        看门狗收尾才有终局补刮(schedule没跑时旧版漏) */
     if (gen || pendingReply352()) armGenPoll333();
     /* build333 生成中看门狗轮询,不只靠变异;352 待回复同 */
+    var card447 = null;
+    try { card447 = dbNativeCard447(); } catch (e447) {}
+    if (card447) {
+      var cardTxt447 = dbCardText447(card447);
+      var lastM447 = messages[messages.length - 1];
+      if (!lastM447 || (lastM447.content || '').indexOf(cardTxt447) < 0)
+        messages.push({ role: 'assistant', content: cardTxt447,
+          messageId: 'a_card447' });
+      gen = false; /* 卡片待选=回复已到,不是生成中/无回复 */
+    }
     var payload = { list: messages, conversationId: location.pathname, generating: gen,
                     cloud: checkCloud() };
     /* build232 提速:旧版JSON.stringify整表(含封面dataURL)再逐字hash,
@@ -4969,7 +5081,7 @@
       '（' + (conv.sel || '未命中') + '）· 左侧功能 ' + side.length +
       ' · 云电脑 ' + (cloudMode() ? '开' : '关') + ' · ' + r.diag);
     /* sync native toggle buttons with actual web state on load */
-    ['thinking', 'webSearch'].forEach(function (name) {
+    ['thinking', 'webSearch', 'work'].forEach(function (name) {
       var words = (CFG.toggles || {})[name] || [];
       if (!words.length) return;
       var el = findToggle(words);
@@ -6942,7 +7054,7 @@
           }, 350);
         }
         else if (name === 'setToggle') {
-          var words = CFG.toggles[args.name] || [];
+          var words = (!args.on && CFG.toggleOffWords && CFG.toggleOffWords[args.name]) || CFG.toggles[args.name] || [];
           var applyToggle = function (btn, openedMenu352) {
             if (toggleOn(btn) !== !!args.on) clickEl(btn);
             setTimeout(function () {

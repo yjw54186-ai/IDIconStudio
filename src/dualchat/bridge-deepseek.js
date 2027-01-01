@@ -31,7 +31,7 @@
     /* DS现行标签智能搜索优先于旧联网搜索,防页面残留旧词抢先命中;
        noCollapseRepeat:fa81单节点无嵌套副本,用户真发哈哈哈哈不折叠 */
     noCollapseRepeat: true,
-    toggles: { thinking: ['深度思考', 'DeepThink'], webSearch: ['智能搜索', '联网搜索'] /* build229 去裸Search防误匹配 */ }
+    toggles: { thinking: ['深度思考', 'DeepThink'], webSearch: ['智能搜索', '联网搜索'], work: ['专家模式', 'Expert Mode', '专家'] }
   };
   var lastMsgHash = '', lastConvHash = '', lastDiag = '', wasGenerating = false, lastLoginPost = 0, lastBlockedPost = 0, lastLoggedInPost = 0, observer = null, timer = null, scheduleSince = 0;
   /* Generic (CFG-driven, all providers): sidebar mirror (sideItems),
@@ -167,10 +167,11 @@
     function isOpt443(line) {
       var t = line.trim();
       return /^([-*•]|\d{1,3}[.)、])\s+\S/.test(t) ||
-        /^(\*\*)?[A-Da-d](\*\*)?\s*[.)、:：]\s*\S/.test(t) ||
-        /^[(（][A-Da-d][)）]\s*\S/.test(t) ||
-        /^选项\s*[A-Da-d]\s*[:：.)、]?\s*\S/.test(t) ||
-        /^[A-Da-d]\s*选项\s*[:：]\s*\S/.test(t) ||
+        /^(\*\*)?[A-Ha-h](\*\*)?\s*[.)、:：]\s*\S/.test(t) ||
+        /^[(（][A-Ha-h][)）]\s*\S/.test(t) ||
+        /^选项\s*[A-Ha-h一二三四五六七八1-8]\s*[:：.)、]?\s*\S/.test(t) ||
+        /^[(（][1-8][)）]\s*\S/.test(t) ||
+        /^[A-Ha-h]\s*选项\s*[:：]\s*\S/.test(t) ||
         /^\|[^|]+\|/.test(t) ||
         (t.length >= 4 && /[？?]$/.test(t));
     }
@@ -5768,7 +5769,7 @@
      diagnostic时同步;状态没变不重复post */
   var dsToggleCache = {};
   function dsToggleSync(force) {
-    ['thinking', 'webSearch'].forEach(function (name) {
+    ['thinking', 'webSearch', 'work'].forEach(function (name) {
       var words = (CFG.toggles || {})[name] || [];
       if (!words.length) return;
       var el = findToggle(words);
@@ -6215,7 +6216,7 @@
           }, 350);
         }
         else if (name === 'setToggle') {
-          var words = CFG.toggles[args.name] || [];
+          var words = (!args.on && CFG.toggleOffWords && CFG.toggleOffWords[args.name]) || CFG.toggles[args.name] || [];
           var applyToggle = function (btn, retried) {
             var beforeOn = toggleOn(btn);
             if (beforeOn !== !!args.on) clickEl(btn);
