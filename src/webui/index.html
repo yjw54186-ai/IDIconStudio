@@ -7331,30 +7331,36 @@ let quickItems=[
  ["db","var(--acc-l)","发送ID库","sendLib"],["image","var(--acc)","图片","image"],
  ["doc","var(--acc-d)","快捷短语","phrases"],["folder","color-mix(in srgb,var(--acc) 66%,#000)","文件","file"],
  ["spark","var(--acc-l)","深度思考","deepThink"],["globe","var(--acc)","联网搜索","webSearch"],
- ["pen","var(--acc-d)","清空编辑","clearEdit"],["trash","color-mix(in srgb,var(--acc) 66%,#000)","清除对话","clearChat"]];
+ ["pen","var(--acc-d)","清空编辑","clearEdit"],["trash","color-mix(in srgb,var(--acc) 66%,#000)","清除对话","clearChat"],
+ ["spark","var(--acc)","工作模式","workMode"]];
 /* 深度思考 / 联网搜索支持情况（按各家网页版实际能力如实标注） */
-const TOGGLE_SUPPORT={muse:[false,false],doubao:[true,true],deepseek:[true,true],
-  kimi:[true,false],gemini:[false,false],chatgpt:[true,true],qianwen:[true,true]};
+/* 第三项=工作/Agent模式:豆包工作/DeepSeek专家/Kimi深度研究/
+   千问任务/Gemini Deep Research/ChatGPT Agent;Muse 无此模式不做假开关 */
+const TOGGLE_SUPPORT={muse:[false,false,false],doubao:[true,true,true],deepseek:[true,true,true],
+  kimi:[true,false,true],gemini:[false,false,true],chatgpt:[true,true,true],qianwen:[true,true,true]};
+const WORK_LABEL={doubao:"工作模式",deepseek:"专家模式",kimi:"深度研究",
+  qianwen:"任务模式",gemini:"Deep Research",chatgpt:"Agent 模式",muse:"工作模式"};
+const workLabel=()=>WORK_LABEL[state.ai]||"工作模式";
 const toggleState={}; /* idx -> {thinking,web}，以 __onNativeToggle 回读为准 */
-const curToggle=()=>toggleState[aiIdx()]||{thinking:false,web:false};
+const curToggle=()=>toggleState[aiIdx()]||{thinking:false,web:false,work:false};
 /* 开关终态等待:先乐观显示但不报已开/已关;回读与目标一致才
    报成功,回读仍是旧值就隔一会再查一次状态,超时回滚到原生
    最后回读值并明示失败。ChatGPT 与其它 AI 同走此链:
    桥侧点后回读验证,验证不到原生回滚,网页明示恢复状态。 */
 let pendingToggle=null;
 function setToggle(name,on){
-  const ai=aiIdx(),sup=TOGGLE_SUPPORT[state.ai]||[false,false];
-  const idx=name==="thinking"?0:1;
-  if(!sup[idx]){toast(curAI().name+
-    (name==="thinking"?"不支持深度思考开关":"不支持联网搜索开关"));return;}
+  const ai=aiIdx(),sup=TOGGLE_SUPPORT[state.ai]||[false,false,false];
+  const idx=name==="thinking"?0:name==="work"?2:1;
+  if(!sup[idx]){toast(curAI().name+"没有"+
+    (name==="thinking"?"深度思考":name==="work"?workLabel():"联网搜索")+"开关");return;}
   if(pendingToggle&&pendingToggle.ai===ai){
     toast("正在切换，请稍候…");return;}
-  const key=name==="thinking"?"thinking":"web";
+  const key=name==="thinking"?"thinking":name==="work"?"work":"web";
   const prev=!!curToggle()[key];
   if(!bridge({action:"chatToggle",ai,name,on},{preview:"需在 App 内切换"}))return;
   toggleState[ai]={...curToggle(),[key]:on};
   renderQuick();renderDrawerRIfOpen();
-  const label=name==="thinking"?"深度思考":"联网搜索";
+  const label=name==="thinking"?"深度思考":name==="work"?workLabel():"联网搜索";
   const rec={ai,name,key,on,prev,label,lastNative:prev,
     timer:setTimeout(()=>{
       if(pendingToggle!==rec)return;pendingToggle=null;
@@ -7370,9 +7376,10 @@ function onNativeToggleState(p){
      name 兼容 "web",requested 与本次目标对不上=旧回调忽略;
      只更新回调里真带了的字段,不拿缺省 false 盖另一开关 */
   const ai=typeof p.ai==="number"?p.ai:aiIdx();
-  const prevState=toggleState[ai]||{thinking:false,web:false};
+  const prevState=toggleState[ai]||{thinking:false,web:false,work:false};
   const reported={...prevState};
-  let hasThinking=false,hasWeb=false;
+  let hasThinking=false,hasWeb=false,hasWork=false;
+  if(p.work!=null){reported.work=!!p.work;hasWork=true;}
   if(p.thinking!=null){reported.thinking=!!p.thinking;hasThinking=true;}
   if(p.web!=null){reported.web=!!p.web;hasWeb=true;}
   else if(p.webSearch!=null){reported.web=!!p.webSearch;hasWeb=true;}
@@ -7384,7 +7391,7 @@ function onNativeToggleState(p){
     return;}
   if(rec&&rec.ai===ai){
     if(p.requested!=null&&!!p.requested!==rec.on)return;
-    const hasField=rec.key==="thinking"?hasThinking:hasWeb;
+    const hasField=rec.key==="thinking"?hasThinking:rec.key==="work"?hasWork:hasWeb;
     if(hasField)rec.lastNative=!!reported[rec.key];
     if(p.ok===false||p.error){
       clearTimeout(rec.timer);pendingToggle=null;
@@ -8716,90 +8723,103 @@ function renderBubbleText(bubble,text){
   }
   return md;
 }
-/* AI 回复末尾带选项时(结尾提问句 + 2~6 条短选项,纯文本/列表
-   两种形态),在原文下方加虚线按钮,原文一字不删,点按发送。
-   识别从严防误认普通短列表:提问必须以问号结尾或明确的
-   「请选择/选一个」类收尾;选项须短、无句读、形态一致
-   (要么全带序号/项目标记,要么全不带)。只留最新一条的按钮。 */
-function optClean(t){return String(t||"").replace(/\*\*/g,"")
-  .replace(/^\s*(?:[-*+•·]|\d+[.)、]|[A-Za-z][.)、]|选项\s*[一二三四五六\d]\s*[:：]?)\s*/,"")
-  .trim();}
-function optHasMark(t){return /^\s*(?:[-*+•·]\s|\d+[.)、]\s*|[A-Za-z][.)、]\s*|选项\s*[一二三四五六\d]\s*[:：])/.test(String(t||""));}
-function optIsQ(t){t=String(t||"").trim();
-  if(t.length<3||t.length>160)return false;
-  if(/[?？]$/.test(t))return true;
-  return /(请选择|请选|选一个|选哪[个种]|你选|回复序号|回复字母)[:：]?$/.test(t);}
-function optIsOpt(t){t=optClean(t);
-  return t.length>=1&&t.length<=36&&!/https?:\/\//.test(t)&&
-    !/[?？。！!；;：:]/.test(t)&&!/^#{1,4}\s/.test(t)&&
-    !/^(注意|说明|例如|比如|其中|另外|同时|然后|最后|首先|其次)/.test(t);}
-function optValid(rawLines){
-  const lines=rawLines.map(x=>String(x||"").trim()).filter(Boolean);
-  if(lines.length<2||lines.length>6)return null;
-  const marks=lines.map(optHasMark);
-  if(marks.some(Boolean)&&!marks.every(Boolean))return null;
-  const opts=lines.map(optClean);
-  if(!opts.every(optIsOpt))return null;
-  if(new Set(opts).size!==opts.length)return null;
-  /* 全不带标记时要求更短,普通短句列表不误认 */
-  if(!marks[0]&&opts.some(o=>o.length>18))return null;
-  return opts;}
+/* AI 回复带选项:各家形态不同,按强弱证据分层识别(原文保留,
+   下方追加虚线可点行,只留最新一条):
+   强证据=连续顺序标记组(A-H/1-8/选项X/（A）/A：),免提问句,
+   容忍冒号说明/长选项/尾随收尾句;弱证据=无标记或项目符短行,
+   仍须紧邻提问。代码围栏/表格行不认。 */
+function optStrip(t){return String(t||"").replace(/\*\*/g,"").trim();}
+function optMark(t){
+  t=optStrip(t);
+  let m=t.match(/^(?:[-*+•·]\s*)?(?:选项\s*)?([A-Ha-h])\s*[.、)）:：]\s*(\S.*)$/)||
+        t.match(/^(?:[-*+•·]\s*)?[(（]([A-Ha-h])[)）]\s*(\S.*)$/)||
+        t.match(/^(?:[-*+•·]\s*)?([A-Ha-h])\s*选项\s*[.、)）:：]?\s*(\S.*)$/);
+  if(m)return{kind:"L",seq:m[1].toUpperCase().charCodeAt(0)-65,body:m[2].trim(),mark:m[1].toUpperCase()};
+  m=t.match(/^(?:[-*+•·]\s*)?(?:选项\s*)?([1-8])\s*[.、)）:：]\s*(\S.*)$/)||
+    t.match(/^(?:[-*+•·]\s*)?[(（]([1-8])[)）]\s*(\S.*)$/)||
+    t.match(/^(?:[-*+•·]\s*)?选项\s*([一二三四五六七八])\s*[.、)）:：]?\s*(\S.*)$/);
+  if(m){const n="一二三四五六七八".indexOf(m[1]);return{kind:"N",seq:n>=0?n:+m[1]-1,body:m[2].trim(),mark:String((n>=0?n:+m[1]-1)+1)};}
+  m=t.match(/^[-*+•·]\s*(\S.*)$/);
+  if(m)return{kind:"B",seq:-1,body:m[1].trim(),mark:""};
+  return null;}
+function optClean(t){const m=optMark(t);return m?m.body:optStrip(t);}
+function optHasMark(t){return!!optMark(t);}
+function optIsQ(t){t=optStrip(t);
+  if(t.length<3||t.length>300)return false;
+  if(/[?？]/.test(t))return true;
+  return /(请选择|请选|选一个|选哪|你选|回复序号|回复字母|哪种|哪个|是否|还是|方案|如下|以下|偏好|风格|类型)[:：。！!]?$/.test(t)||
+    /(请选择|请选|选一个|选哪|你更喜欢|你希望|你想要)/.test(t);}
+function optLabel(body){
+  /* 长选项按钮取标题段,发送仍带标记+标题(上下文可指代) */
+  const t=body.replace(/[。！!；;]+$/,"");
+  const cut=t.split(/[:：—–]|（|\(/)[0].trim();
+  return (cut.length>=2&&cut.length<=40)?cut:t.slice(0,60);}
+function optGroup(lines){
+  /* lines:尾部行数组;找最后一组连续选项(容忍其后<=2行收尾) */
+  const items=lines.map(l=>({raw:l,m:optMark(l)}));
+  for(let end=items.length-1;end>=1;end--){
+    if(items.length-1-end>2)break;
+    if(!items[end].m)continue;
+    let start=end;
+    while(start>0&&items[start-1].m&&
+          items[start-1].m.kind===items[end].m.kind)start--;
+    const grp=items.slice(start,end+1);
+    if(grp.length<2||grp.length>8)continue;
+    const kind=grp[0].m.kind;
+    if(kind!=="B"){
+      const seqs=grp.map(g=>g.m.seq);
+      const ordered=seqs.every((v,i)=>i===0||v===seqs[i-1]+1);
+      if(!ordered||seqs[0]>1)continue;
+      if(grp.some(g=>g.m.body.length>120||/https?:\/\//.test(g.m.body)))continue;
+      const opts=grp.map(g=>g.m.mark+". "+optLabel(g.m.body));
+      if(new Set(opts).size!==opts.length)continue;
+      return opts;}
+    /* 项目符弱证据:须短且前一行是提问 */
+    if(grp.some(g=>g.m.body.length>60||/[?？。！!]/.test(g.m.body)))continue;
+    const prev=start>0?lines[start-1]:"";
+    if(!optIsQ(prev))continue;
+    const opts=grp.map(g=>optLabel(g.m.body));
+    if(new Set(opts).size!==opts.length)continue;
+    return opts;}
+  /* 无标记短行弱证据:末尾2-6短行+紧邻提问 */
+  for(let n=Math.min(6,lines.length-1);n>=2;n--){
+    const tail=lines.slice(-n),prev=lines[lines.length-n-1];
+    if(!optIsQ(prev))continue;
+    if(tail.some(l=>optMark(l)||l.length>24||/[?？。！!；;：:]/.test(l)))continue;
+    if(new Set(tail).size!==tail.length)continue;
+    return tail;}
+  return null;}
+function optParseText(text){
+  let lines=String(text||"").split("\n").map(x=>x.trim());
+  /* 去代码围栏内行/表格行/引用行,防误认 */
+  let fence=false;const kept=[];
+  for(const l of lines){
+    if(/^```/.test(l)){fence=!fence;continue;}
+    if(fence||/^\|/.test(l)||/^>/.test(l))continue;
+    kept.push(l);}
+  lines=kept.filter(Boolean);
+  /* 横排一行多选项 A. x B. y 拆行(Muse chip空格拼接) */
+  const expanded=[];
+  for(const l of lines){
+    const parts=l.split(/(?=(?:^|\s)(?:[A-Ha-h]|[1-8])\s*[.、)）:：]\s)/)
+      .map(x=>x.trim()).filter(Boolean);
+    if(parts.length>=2&&parts.every(x=>optMark(x)))expanded.push(...parts);
+    else expanded.push(l);}
+  return optGroup(expanded.slice(-16));}
 function optActsHTML(opts){return `<div class="optActs">${opts.map(o=>
   `<button type="button" data-opt-send="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;}
-function convertOptionActs(bubble){
+function convertOptionActs(bubble,text){
   if(!bubble)return;
   bubble.querySelectorAll(".optActs").forEach(e=>e.remove());
   const md=bubble.querySelector(".md");if(!md)return;
-  const kids=[...md.children].filter(e=>e.textContent.trim());
-  if(!kids.length)return;
-  const last=kids[kids.length-1];
-  let opts=null,replaceEl=null;
-  if(last.tagName==="UL"||last.tagName==="OL"){
-    const items=[...last.querySelectorAll(":scope > li")]
-      .map(li=>(li.innerText||li.textContent).trim());
-    const prev=kids[kids.length-2];
-    const valid=(last.tagName==="OL"||items.every(x=>x.length<=36))
-      ?optValid(items.map((x,i)=>last.tagName==="OL"?(i+1)+". "+x:x)):null;
-    if(valid&&prev&&optIsQ(prev.innerText||prev.textContent)){
-      opts=valid;replaceEl=last;}
-  }else if(last.tagName==="P"){
-    const lines=(last.innerText||last.textContent).split("\n")
-      .map(x=>x.trim()).filter(Boolean);
-    /* 同段:提问行在段内,后面全是选项行 */
-    let qi=-1;
-    for(let i=lines.length-3;i>=0;i--)if(optIsQ(lines[i])){qi=i;break;}
-    if(qi>=0){
-      const cand=optValid(lines.slice(qi+1));
-      if(cand){opts=cand;replaceEl=last;}}
-    /* 整段全是选项行,上一段是提问 */
-    if(!opts&&lines.length>=2&&lines.length<=6){
-      const cand=optValid(lines),prev=kids[kids.length-2];
-      if(cand&&prev&&optIsQ(prev.innerText||prev.textContent)){
-        opts=cand;replaceEl=last;}}
-    /* 末尾连续短段落是选项,前面一段是提问 */
-    if(!opts){
-      const tail=[];
-      for(let i=kids.length-1;i>=0&&tail.length<6;i--){
-        const el=kids[i];
-        if(el.tagName!=="P")break;
-        const t=optClean(el.innerText||el.textContent);
-        if(!optIsOpt(t)||(el.innerText||"").includes("\n"))break;
-        tail.unshift(el);}
-      const prev=kids[kids.length-tail.length-1];
-      const cand=tail.length>=2
-        ?optValid(tail.map(el=>(el.innerText||el.textContent).trim())):null;
-      if(cand&&prev&&optIsQ(prev.innerText||prev.textContent)){
-        opts=cand;replaceEl=tail[tail.length-1];}}
-  }
-  if(!opts||!replaceEl)return;
-  /* 只留最新一条的选项 */
+  const src=text||md.innerText||md.textContent||"";
+  const opts=optParseText(src);
+  if(!opts)return;
   document.querySelectorAll("#msgs .optActs").forEach(e=>{
     if(!bubble.contains(e))e.remove();});
   const wrap=document.createElement("div");
   wrap.innerHTML=optActsHTML(opts);
-  const acts=wrap.firstChild;
-  replaceEl.after(acts); /* 原文保留,按钮只追加在原文下方 */
-}
+  md.after(wrap.firstChild);}
 function sendOption(text,btn){
   text=String(text||"").trim();if(!text)return;
   if(chatSession){toast("正在回复，先等这条回完再选");return;}
@@ -8824,7 +8844,7 @@ function sendOption(text,btn){
   doSend(text);
 }
 function addCopyAct(bubble,text){
-  convertOptionActs(bubble);
+  convertOptionActs(bubble,text);
   if(!text||bubble.querySelector(".msgActs"))return;
   const acts=document.createElement("div");acts.className="msgActs";
   const b=document.createElement("button");b.type="button";b.innerHTML=ic("copy",13)+"<span>复制</span>";
@@ -9977,6 +9997,7 @@ function quickAction(x){
   if(x==="clearChat"){confirmClearChat("清除对话");return;}
   if(x==="deepThink"){setToggle("thinking",!curToggle().thinking);return;}
   if(x==="webSearch"){setToggle("webSearch",!curToggle().web);return;}
+  if(x==="workMode"){setToggle("work",!curToggle().work);return;}
   /* build408 全部面板内展开,不弹系统 sheet/原生面板 */
   if(x==="phrases"){openQuickSub("phrases");return;}
   if(x==="sendLib"||x==="image"||x==="file"){openQuickSub(x);return;}
@@ -9985,7 +10006,7 @@ function quickAction(x){
 /* build431 快捷圆图标走预览彩色(按功能固定,拖动排序不换色),
    不再用 var(--acc) 派生——黑色主题下旧路径全是黑圆。 */
 const QUICK_C={sendLib:"#34c759",image:"#ff9500",phrases:"#af52de",
-  file:"#007aff",deepThink:"#ff2d55",webSearch:"#5e5ce6",
+  file:"#007aff",deepThink:"#ff2d55",webSearch:"#5e5ce6",workMode:"#ff9500",
   clearEdit:"#64d2ff",clearChat:"#8e8e93"};
 const quickColor=q=>QUICK_C[q[3]]||
   (!q[1]||String(q[1]).includes("var(--acc")?PREVIEW_C[0]:q[1]);
@@ -9993,9 +10014,9 @@ function renderQuick(){
   const grid=$("#quickGrid");if(!grid)return;
   const sup=TOGGLE_SUPPORT[state.ai]||[false,false],tg=curToggle();
   grid.innerHTML=quickItems.map((q,i)=>{
-    const on=(q[3]==="deepThink"&&tg.thinking)||(q[3]==="webSearch"&&tg.web);
-    const unsup=(q[3]==="deepThink"&&!sup[0])||(q[3]==="webSearch"&&!sup[1]);
-    const badge=(q[3]==="deepThink"||q[3]==="webSearch")
+    const on=(q[3]==="deepThink"&&tg.thinking)||(q[3]==="webSearch"&&tg.web)||(q[3]==="workMode"&&tg.work);
+    const unsup=(q[3]==="deepThink"&&!sup[0])||(q[3]==="webSearch"&&!sup[1])||(q[3]==="workMode"&&!sup[2]);
+    const badge=(q[3]==="deepThink"||q[3]==="webSearch"||q[3]==="workMode")
       ?`<span class="qkState">${unsup?"不支持":on?"开":"关"}</span>`:"";
     return `<button class="qk${on?" on":""}${unsup?" unsupported":""}" data-i="${i}" style="--i:${i}">
       ${badge}<span class="qic" style="--c:${quickColor(q)}">${ic(q[0],20)}</span>${esc(q[2])}</button>`;}).join("");
@@ -10358,6 +10379,7 @@ function renderDrawerR(d){
         <span class="chev">${ic("chev",16)}</span></button>
       ${toggleRowHTML("thinking","深度思考",thinkSub,tg.thinking,sup[0])}
       ${toggleRowHTML("webSearch","联网搜索",webSub,tg.web,sup[1])}
+      ${toggleRowHTML("work",workLabel(),sup[2]?"切换后会回读确认，没切成自动恢复":ai.name+" 网页版没有此模式",tg.work,sup[2])}
     </div>
     <div class="card rows" style="margin-bottom:12px">
       ${rowHTML("spark","var(--acc-l)","模型","当前 AI 的网页版模型说明",'data-s="model"')}
@@ -10371,7 +10393,7 @@ function renderDrawerR(d){
     bridge({action:"chatLogin",ai:aiIdx()},{preview:"需在 App 内登录"});
   d.querySelectorAll("[data-toggle]").forEach(b=>b.onclick=()=>{
     const name=b.dataset.toggle;
-    setToggle(name,name==="thinking"?!curToggle().thinking:!curToggle().web);});
+    setToggle(name,name==="thinking"?!curToggle().thinking:name==="work"?!curToggle().work:!curToggle().web);});
   d.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{
     const k=b.dataset.s;
     if(k==="model")openModelSheet();

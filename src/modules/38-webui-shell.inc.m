@@ -4556,16 +4556,20 @@ static void wuiChatAttach(id_t body) {
 static void wuiEmitToggleVals(int idx, int thinking, int web,
                               const char *name, int requested,
                               int ok, const char *err) {
+    int work447 = 0;
+    { id_t vc447 = (idx >= 0 && idx < 7) ? g_daVC[idx] : NULL;
+      work447 = vc447 && mBool0(vc447, "hostWorkOn") ? 1 : 0; }
     char en[128], ee[700], js[1300];
     wuiJsonEscape(en, sizeof(en), name ? name : "");
     wuiJsonEscape(ee, sizeof(ee), err ? err : "");
     /* ok=false 时网页按 thinking/webSearch 真值回滚开关,不假生效 */
     snprintf(js, sizeof(js),
              "window.__onNativeToggle&&window.__onNativeToggle("
-             "{ai:%d,thinking:%s,web:%s,webSearch:%s,name:\"%s\","
+             "{ai:%d,thinking:%s,web:%s,webSearch:%s,work:%s,name:\"%s\","
              "requested:%s,ok:%s,error:\"%s\"});",
              idx, thinking ? "true" : "false",
              web ? "true" : "false", web ? "true" : "false",
+             work447 ? "true" : "false",
              en, requested ? "true" : "false",
              ok ? "true" : "false", ee);
     wuiEval(js);
@@ -4585,12 +4589,13 @@ static struct {
     int valid, idx, requested;
     char name[16];
     double at;
-} g_wuiTogglePend[14];   /* 7 AI x thinking/webSearch */
+} g_wuiTogglePend[21];   /* 7 AI x thinking/webSearch/work */
 void daHostTogglePending443(int aiIdx, const char *name, int requested) {
     if (aiIdx < 0 || aiIdx >= 7 || !name) return;
-    if (strcmp(name, "thinking") && strcmp(name, "webSearch")) return;
+    if (strcmp(name, "thinking") && strcmp(name, "webSearch") &&
+        strcmp(name, "work")) return;
     int slot = -1;
-    for (int i = 0; i < 14; i++) {
+    for (int i = 0; i < 21; i++) {
         if (g_wuiTogglePend[i].valid &&
             g_wuiTogglePend[i].idx == aiIdx &&
             !strcmp(g_wuiTogglePend[i].name, name)) { slot = i; break; }
@@ -4612,12 +4617,13 @@ void daHostTogglePending443(int aiIdx, const char *name, int requested) {
 void daHostToggleResult(int aiIdx, const char *name, int on, int found) {
     if (aiIdx < 0 || aiIdx >= 7 || !name) return;
     int isThink = !strcmp(name, "thinking");
-    if (!isThink && strcmp(name, "webSearch")) return;
+    if (!isThink && strcmp(name, "webSearch") && strcmp(name, "work"))
+        return;
     int trueOn = on ? 1 : 0;
     int requested = trueOn, ok = 1;
     const char *err = "";
     double nowT = caNow();
-    for (int i = 0; i < 14; i++) {
+    for (int i = 0; i < 21; i++) {
         if (!g_wuiTogglePend[i].valid ||
             g_wuiTogglePend[i].idx != aiIdx ||
             strcmp(g_wuiTogglePend[i].name, name)) continue;
@@ -4661,6 +4667,7 @@ static void wuiChatToggle(id_t body, int setIt) {
         if (name && !strcmp(name, "thinking")) mapped = "thinking";
         else if (name && (!strcmp(name, "webSearch") ||
                           !strcmp(name, "web"))) mapped = "webSearch";
+        else if (name && !strcmp(name, "work")) mapped = "work";
         if (!mapped || on < 0) {
             crumbLog("webui chatToggle 参数不对 name=%s on=%d webui.chat",
                      name ? name : "-", on);
@@ -4696,7 +4703,7 @@ static void wuiChatToggle(id_t body, int setIt) {
        旧值误判正在切换的终态(终态链口径不变) */
     wuiEmitToggle(idx, vc);
     int togglePend443 = 0;
-    for (int i443 = 0; i443 < 14; i443++)
+    for (int i443 = 0; i443 < 21; i443++)
         if (g_wuiTogglePend[i443].valid &&
             g_wuiTogglePend[i443].idx == idx &&
             caNow() - g_wuiTogglePend[i443].at <= 15.0)
@@ -6428,6 +6435,69 @@ static const char *kWuiDouyinJS =
 "    return d;\n"
 "  };\n"
 "\n"
+"  /* artworkStable446:网页视频默认只给系统标题「抖音」无封面;\n"
+"     把当前条文案/作者/poster 写进 Media Session,锁屏/控制中心\n"
+"     才有封面。poster 缺失用抖音 favicon 占位,不留空白方块。 */\n"
+"  let lastMediaSig446 = '';\n"
+"  let mediaYield446 = false;\n"
+"  const clearMediaSession446 = () => {\n"
+"    try {\n"
+"      if (!('mediaSession' in navigator)) return;\n"
+"      navigator.mediaSession.metadata = null;\n"
+"      navigator.mediaSession.playbackState = 'none';\n"
+"      lastMediaSig446 = '';\n"
+"    } catch (e) {}\n"
+"  };\n"
+"  const updateMediaSession446 = (video, item) => {\n"
+"    try {\n"
+"      if (!('mediaSession' in navigator) || !window.MediaMetadata) return;\n"
+"      /* 音乐在播时抖音不发布 Now Playing,不抢控制中心/锁屏 */\n"
+"      if (mediaYield446) { clearMediaSession446(); return; }\n"
+"      if (!video) return;\n"
+"      const pickText = (sel) => {\n"
+"        const el = item && item.querySelector(sel);\n"
+"        const t = el ? textOf(el).trim() : '';\n"
+"        return t && t.length <= 160 ? t : '';\n"
+"      };\n"
+"      const title = pickText('[data-e2e=\"video-desc\"],[data-e2e=\"feed-title\"],[class*=\"video-desc\"],[class*=\"desc\"]') || '抖音';\n"
+"      const artist = pickText('[data-e2e=\"feed-author-name\"],[data-e2e=\"author-name\"],[class*=\"author-name\"]') || '抖音';\n"
+"      let poster = video.poster || video.getAttribute('poster') || '';\n"
+"      if (!poster && item) {\n"
+"        const imgs = candidates(item, 'img');\n"
+"        for (const img of imgs) {\n"
+"          const src = img.currentSrc || img.src || img.getAttribute('data-src') || '';\n"
+"          if (/douyinpic\\.com|byteimg\\.com/.test(src)) { poster = src; break; }\n"
+"          if (!poster && /^https?:/.test(src)) poster = src;\n"
+"        }\n"
+"      }\n"
+"      if (!poster) {\n"
+"        const og = document.querySelector('meta[property=\"og:image\"]');\n"
+"        poster = (og && og.getAttribute('content')) || '';\n"
+"      }\n"
+"      const artwork = poster\n"
+"        ? [{ src: poster, sizes: '512x512', type: 'image/jpeg' }]\n"
+"        : [{ src: 'https://www.douyin.com/favicon.ico', sizes: '64x64', type: 'image/x-icon' }];\n"
+"      const sig = title + '|' + artist + '|' + artwork[0].src;\n"
+"      if (sig !== lastMediaSig446) {\n"
+"        lastMediaSig446 = sig;\n"
+"        navigator.mediaSession.metadata = new MediaMetadata({\n"
+"          title: title, artist: artist, album: '抖音', artwork: artwork\n"
+"        });\n"
+"      }\n"
+"      navigator.mediaSession.playbackState =\n"
+"        (!video.paused && !video.ended) ? 'playing' : 'paused';\n"
+"      if (video.duration > 0 && isFinite(video.duration) &&\n"
+"          navigator.mediaSession.setPositionState) {\n"
+"        try {\n"
+"          navigator.mediaSession.setPositionState({\n"
+"            duration: video.duration,\n"
+"            playbackRate: video.playbackRate || 1,\n"
+"            position: Math.min(video.currentTime || 0, video.duration)\n"
+"          });\n"
+"        } catch (e) {}\n"
+"      }\n"
+"    } catch (e) {}\n"
+"  };\n"
 "  let lastEmitAt = 0;\n"
 "  const emitState = (force) => {\n"
 "    const emitNow = Date.now();\n"
@@ -6446,6 +6516,7 @@ static const char *kWuiDouyinJS =
 "      videoUrl: ident.url,\n"
 "      route: location.pathname || '/'\n"
 "    };\n"
+"    updateMediaSession446(video, item);\n"
 "    const sig = JSON.stringify(state);\n"
 "    if (force || sig !== lastStateSig) {\n"
 "      lastStateSig = sig;\n"
@@ -6732,6 +6803,17 @@ static const char *kWuiDouyinJS =
 "      candidates(document, 'video').forEach((v) => {\n"
 "        try { v.pause(); } catch (e) {}\n"
 "      });\n"
+"      clearMediaSession446();\n"
+"      emitState(true);\n"
+"      return 'ok';\n"
+"    }\n"
+"    if (name === 'mediaYield') {\n"
+"      mediaYield446 = true;\n"
+"      clearMediaSession446();\n"
+"      return 'ok';\n"
+"    }\n"
+"    if (name === 'mediaResume') {\n"
+"      mediaYield446 = false;\n"
 "      emitState(true);\n"
 "      return 'ok';\n"
 "    }\n"
@@ -7090,8 +7172,12 @@ static const char *kWuiDouyinJS =
 "    loginCacheAt = 0;\n"
 "    schedule(true);\n"
 "  }, { passive: true });\n"
-"  document.addEventListener('visibilitychange',\n"
-"    () => schedule(false), { passive: true });\n"
+"  document.addEventListener('visibilitychange', () => {\n"
+"    if (document.visibilityState !== 'visible') {\n"
+"      clearMediaSession446();\n"
+"    }\n"
+"    schedule(false);\n"
+"  }, { passive: true });\n"
 "  const wrapHistory = (name) => {\n"
 "    const orig = history[name];\n"
 "    if (!orig || orig.__idDyWrapped) return;\n"
@@ -9854,6 +9940,93 @@ static void wuiMusicSession(void){
     if(respondsTo(sess,"setActive:error:"))
         ((id_t(*)(id_t,SEL_T,int,id_t*))objc_msgSend)(sess,S("setActive:error:"),1,NULL);
 }
+
+/* artworkStable446:本地/在线流此前从不发布 Now Playing,锁屏只能
+   显示上一来源或空白。播放/暂停/切歌/进度发布标题+内嵌封面,
+   无内嵌封面发占位图,不留空白。 */
+extern void *dlsym(void *, const char *);
+static id_t wuiMusicPlaceholder446(void){
+    static id_t cached;
+    if(cached) return cached;
+    void *ctx=ceBitmapBegin((CGSize_t){512,512},1,1.0);
+    if(!ctx) return NULL;
+    void CGContextSetRGBFillColor(void *,double,double,double,double);
+    void CGContextFillRect(void *,CGRect_t);
+    void CGContextFillEllipseInRect(void *,CGRect_t);
+    CGContextSetRGBFillColor(ctx,0.16,0.18,0.24,1);
+    CGContextFillRect(ctx,RECT(0,0,512,512));
+    CGContextSetRGBFillColor(ctx,1,1,1,0.92);
+    CGContextFillEllipseInRect(ctx,RECT(156,156,200,200));
+    CGContextSetRGBFillColor(ctx,0.16,0.18,0.24,1);
+    CGContextFillEllipseInRect(ctx,RECT(226,226,60,60));
+    cached=ceBitmapEnd(ctx,1.0);
+    if(cached) v0(cached,"retain");
+    return cached;
+}
+static void wuiMusicPublishNowPlaying446(void){
+    void *mp=dlopen("/System/Library/Frameworks/MediaPlayer.framework/MediaPlayer",2);
+    id_t centerCls=K("MPNowPlayingInfoCenter");
+    id_t artCls=K("MPMediaItemArtwork");
+    if(!mp||!centerCls||!artCls) return;
+    char title[256]="本地音乐",artist[160]="本地音乐";
+    double pos=0,dur=0; int playing=0; id_t image=NULL;
+    if(g_musIsStream&&g_musStream){
+        snprintf(title,sizeof(title),"%s",g_musStreamTitle);
+        snprintf(artist,sizeof(artist),"%s",g_musStreamArtist);
+        playing=mDouble(g_musStream,"rate")>0;
+        pos=wuiCMTimeSec(((WuiCMTime(*)(id_t,SEL_T))objc_msgSend)(g_musStream,S("currentTime")));
+        id_t item=respondsTo(g_musStream,"currentItem")?m0(g_musStream,"currentItem"):NULL;
+        if(item)dur=wuiCMTimeSec(((WuiCMTime(*)(id_t,SEL_T))objc_msgSend)(item,S("duration")));
+    }else if(g_musPlayer&&g_musIdx>=0&&g_musIdx<g_musN){
+        char *art=NULL;
+        wuiMusicMeta(g_musFiles[g_musIdx],title,sizeof(title),artist,sizeof(artist),&dur,&art);
+        if(art){
+            const char *b64=strstr(art,"base64,");
+            if(b64){
+                id_t data=((id_t(*)(id_t,SEL_T,id_t,unsigned long))objc_msgSend)(
+                    m0(K("NSData"),"alloc"),S("initWithBase64EncodedString:options:"),
+                    ns(b64+7),0UL);
+                if(data) image=m1(K("UIImage"),"imageWithData:",data);
+            }
+            free(art);
+        }
+        pos=mDouble(g_musPlayer,"currentTime");
+        if(!(dur>0)) dur=mDouble(g_musPlayer,"duration");
+        playing=mBool0(g_musPlayer,"isPlaying");
+    }else return;
+    if(!image) image=wuiMusicPlaceholder446();
+    if(!image) return;
+    v0(image,"retain");
+    CGSize_t is=sizeOf(image);
+    if(!(is.w>0&&is.h>0)) is=(CGSize_t){512,512};
+    id_t (^handler)(CGSize_t)=^id_t(CGSize_t sz){(void)sz;return image;};
+    id_t artwork=((id_t(*)(id_t,SEL_T,CGSize_t,void*))objc_msgSend)(
+        m0(artCls,"alloc"),S("initWithBoundsSize:requestHandler:"),is,_Block_copy(handler));
+    if(!artwork) return;
+    id_t info=m0(K("NSMutableDictionary"),"dictionary");
+    if(!info) return;
+    struct { const char *sym; id_t val; } rows[]={
+        {"MPMediaItemPropertyTitle",ns(title)},
+        {"MPMediaItemPropertyArtist",ns(artist)},
+        {"MPMediaItemPropertyAlbumTitle",ns("IDIconStudio")},
+        {"MPMediaItemPropertyArtwork",artwork},
+        {"MPMediaItemPropertyPlaybackDuration",
+            ((id_t(*)(id_t,SEL_T,double))objc_msgSend)(K("NSNumber"),S("numberWithDouble:"),dur>0?dur:0)},
+        {"MPNowPlayingInfoPropertyElapsedPlaybackTime",
+            ((id_t(*)(id_t,SEL_T,double))objc_msgSend)(K("NSNumber"),S("numberWithDouble:"),pos>0?pos:0)},
+        {"MPNowPlayingInfoPropertyPlaybackRate",
+            ((id_t(*)(id_t,SEL_T,double))objc_msgSend)(K("NSNumber"),S("numberWithDouble:"),playing?1.0:0.0)},
+        {NULL,NULL}};
+    for(int i=0;rows[i].sym;i++){
+        id_t *key=(id_t*)dlsym(mp,rows[i].sym);
+        if(key&&*key&&rows[i].val) m2(info,"setObject:forKey:",rows[i].val,*key);
+    }
+    id_t center=m0(centerCls,"defaultCenter");
+    if(!center) return;
+    v1(center,"setNowPlayingInfo:",info);
+    if(respondsTo(center,"setPlaybackState:"))
+        ((void(*)(id_t,SEL_T,long))objc_msgSend)(center,S("setPlaybackState:"),playing?1L:2L);
+}
 static void wuiMusicPlayIdx(int idx,int autoplay){
     wuiMusicScan();
     if(idx<0||idx>=g_musN){wuiToast("还没有音乐，点导入添加本地音乐");wuiMusicEmit(1);return;}
@@ -9873,6 +10046,7 @@ static void wuiMusicPlayIdx(int idx,int autoplay){
     if(respondsTo(player,"prepareToPlay"))v0(player,"prepareToPlay");
     if(autoplay&&respondsTo(player,"play"))v0(player,"play");
     crumbLog("webui music play idx=%d file=%s webui.music",idx,g_musFiles[idx]);
+    wuiMusicPublishNowPlaying446();
     wuiMusicEmit(1);
 }
 static void wuiMusicNext(int dirn){
@@ -9886,6 +10060,24 @@ static void wuiMusicNext(int dirn){
 /* build419 顶部胶囊跟随 Coda 播放状态:tick 读 IDCodaBridge.stateJSON
    推 __onNativeCoda;无曲/本地包无桥时推 null 清除。 */
 static char g_codaStateCache[2048];
+static void wuiMusicArbitrate446(int codaPlaying){
+    int localPlaying=0;
+    if(g_musIsStream&&g_musStream)
+        localPlaying=mDouble(g_musStream,"rate")>0;
+    else if(g_musPlayer&&respondsTo(g_musPlayer,"isPlaying"))
+        localPlaying=mBool0(g_musPlayer,"isPlaying");
+    int musicPlaying=(codaPlaying||localPlaying)?1:0;
+    static int lastYield=-1;
+    if(musicPlaying==lastYield) return;
+    lastYield=musicPlaying;
+    /* 音乐在播:抖音让位不发布 Now Playing;音乐停:抖音恢复。
+       本地音乐让位时重发自身 Now Playing 夺回控制中心/锁屏。 */
+    if(g_wuiDyWeb)
+        wuiDouyinCommand(musicPlaying?"mediaYield":"mediaResume",NULL);
+    if(musicPlaying&&localPlaying) wuiMusicPublishNowPlaying446();
+    crumbLog("webui musicArbitrate music=%d local=%d webui.music",
+             musicPlaying,localPlaying);
+}
 static void wuiCodaTick(void){
     id_t bridge=K("IDCodaBridge");
     const char *json=NULL;
@@ -9893,6 +10085,7 @@ static void wuiCodaTick(void){
         id_t r=m0(bridge,"stateJSON");
         json=r?utf8(r):NULL;
     }
+    wuiMusicArbitrate446(json&&strstr(json,"\"playing\":true")?1:0);
     if(!json||!json[0]){
         if(g_codaStateCache[0]){
             g_codaStateCache[0]=0;
@@ -9974,7 +10167,7 @@ static void wuiMusicTick(void){
             wuiToast("在线流连接失败，检查链接或网络");
             v0(g_musStream,"pause");v0(g_musStream,"release");
             g_musStream=NULL;g_musIsStream=0;wuiMusicEmit(1);return;}
-        if(mDouble(g_musStream,"rate")>0)wuiMusicEmit(0);
+        if(mDouble(g_musStream,"rate")>0){static int t446;if(++t446>=12){t446=0;wuiMusicPublishNowPlaying446();}wuiMusicEmit(0);}
         return;}
     if(!g_musPlayer||g_musIdx<0)return;
     int playing=respondsTo(g_musPlayer,"isPlaying")&&mBool0(g_musPlayer,"isPlaying");
@@ -9988,7 +10181,7 @@ static void wuiMusicTick(void){
         } else wuiMusicNext(1);
         return;
     }
-    if(playing) wuiMusicEmit(0);
+    if(playing){static int t446;if(++t446>=12){t446=0;wuiMusicPublishNowPlaying446();}wuiMusicEmit(0);}
 }
 static void wuiMusicPlayStream(const char *url,const char *title,const char *artist){
     if(!url||(strncmp(url,"http://",7)&&strncmp(url,"https://",8))){
@@ -10011,6 +10204,7 @@ static void wuiMusicPlayStream(const char *url,const char *title,const char *art
     v0(player,"play");
     crumbLog("webui music stream host-len=%lu webui.music",(unsigned long)strlen(url));
     wuiToast("正在连接在线流…");
+    wuiMusicPublishNowPlaying446();
     wuiMusicEmit(1);
 }
 static void wuiMusicImport(void){
@@ -10118,12 +10312,12 @@ static void wuiMusic(id_t body){
         if(g_musIsStream&&g_musStream){wuiMusicSession();
             if(mDouble(g_musStream,"rate")>0)v0(g_musStream,"pause");
             else v0(g_musStream,"play");
-            wuiMusicEmit(0);return;}
+            wuiMusicPublishNowPlaying446();wuiMusicEmit(0);return;}
         if(!g_musPlayer){wuiMusicPlayIdx(g_musIdx>=0?g_musIdx:0,1);return;}
         wuiMusicSession();
         if(mBool0(g_musPlayer,"isPlaying"))v0(g_musPlayer,"pause");
         else v0(g_musPlayer,"play");
-        wuiMusicEmit(0);
+        wuiMusicPublishNowPlaying446();wuiMusicEmit(0);
     }
     else if(!strcmp(op,"next"))wuiMusicNext(1);
     else if(!strcmp(op,"prev"))wuiMusicNext(-1);
