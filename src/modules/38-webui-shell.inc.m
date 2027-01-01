@@ -623,6 +623,14 @@ static const char *wuiThemeModeStr(void) {
     int m = ceThemeMode();
     return m == 2 ? "dark" : (m == 1 ? "light" : "system");
 }
+static int wuiDbUniqueN447(void) {
+    /* 447 统一口径:ID总数/已入库/发送清单全按库内行数,
+       不再各报一个(2269 vs 2268) */
+    if (storeReady()) { long c = ids_id_count(g_store);
+        if (c >= 0) return (int)c; }
+    loadDbEntries();
+    return g_dbN < 0 ? 0 : g_dbN;
+}
 static void wuiInjectStats(void) {
     if (!g_splash) {   /* 开屏期不抢主线程读库,报现值;退场后补注入刷新 */
         loadDbEntriesThrottled();
@@ -675,7 +683,7 @@ static void wuiInjectStats(void) {
              "themeColor:\"%s\",themeMode:\"%s\",tab:%d,seedLoaded:%d,"
              "packCount:%d,packOverflow:%d,curPack:%s,themeCustom:\"%s\","
              "themeColorIdx:%d,appVersion:\"%s\",appBuild:\"%s\"};\n",
-             g_dbN < 0 ? 0 : g_dbN, g_pendN < 0 ? 0 : g_pendN,
+             wuiDbUniqueN447(), g_pendN < 0 ? 0 : g_pendN,
              g_iconN < 0 ? 0 : g_iconN, g_missN < 0 ? 0 : g_missN,
              hex, wuiThemeModeStr(), g_newTab, g_wuiSeedLoaded,
              g_packN < 0 ? 0 : g_packN,
@@ -10086,6 +10094,20 @@ static void wuiCodaTick(void){
         json=r?utf8(r):NULL;
     }
     wuiMusicArbitrate446(json&&strstr(json,"\"playing\":true")?1:0);
+    {   /* 诊断面包屑447:封面/播放态变化记一条,日志能查岛封面与
+           Now Playing 发布(此前日志无封面/NowPlaying 记录) */
+        static unsigned long lastCoverHash; static int lastPlaying=-1;
+        const char *cv=json?strstr(json,"\"cover\":\""):NULL;
+        unsigned long h=0; int coverLen=0;
+        if(cv){ cv+=9; while(cv[coverLen]&&cv[coverLen]!='"'){
+            h=h*131+(unsigned char)cv[coverLen]; coverLen++; } }
+        int playing=(json&&strstr(json,"\"playing\":true"))?1:0;
+        if(h!=lastCoverHash||playing!=lastPlaying){
+            lastCoverHash=h; lastPlaying=playing;
+            crumbLog("webui nowPlaying coverLen=%d playing=%d webui.music",
+                     coverLen,playing);
+        }
+    }
     if(!json||!json[0]){
         if(g_codaStateCache[0]){
             g_codaStateCache[0]=0;
@@ -10929,7 +10951,7 @@ static void wuiDbList(id_t body) {
         snprintf(tail, sizeof(tail),
                  "],total:%d,totalAll:%d,offset:%d,limit:%d,"
                  "hasMore:%s,nextOffset:%d,error:\"\"});",
-                 total, c.totalAll, offset, limit,
+                 total, wuiDbUniqueN447(), offset, limit,
                  next < total ? "true" : "false", next);
         ok = wuiBufAdd(&js, &len, &cap, tail);
     }
@@ -11937,6 +11959,48 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "chatMediaList")) wuiMediaList(body);
     else if (!strcmp(action, "chatMediaAdd")) wuiMediaAdd(body);
     else if (!strcmp(action, "trayAddText")) wuiTrayAddText(body);
+    else if (!strcmp(action, "sendIdLibNative")) {
+        const char *kk[1] = { "kind" };
+        const char *kind = wuiGetStr(body, kk, 1);
+        if (kind && !strcmp(kind, "pend")) {
+            pendRestoreOnce();
+            if (g_pendN <= 0) wuiToast("未确认 ID 是空的");
+            else {
+                size_t cap = 1024 + (size_t)g_pendN * 420;
+                char *buf = (char *)malloc(cap); size_t len = 0; int wrote = 0;
+                if (buf) {
+                    int sn = snprintf(buf, cap, "%s", CE_UTF8_BOM);
+                    len = sn > 0 ? (size_t)sn : 0;
+                    for (int i = 0; i < g_pendN; i++) {
+                        if (!g_pendBid[i][0]) continue;
+                        int dup = 0;
+                        for (int j = 0; j < i; j++)
+                            if (strEqNoCase(g_pendBid[j], g_pendBid[i])) { dup = 1; break; }
+                        if (dup) continue;
+                        sn = snprintf(buf + len, cap - len, "%s\t%s\n",
+                                      pendDisplayName(i), g_pendBid[i]);
+                        if (sn < 0 || (size_t)sn >= cap - len) break;
+                        len += (size_t)sn; wrote++;
+                    }
+                    char stamp[24]; dbTimeStamp(stamp, sizeof(stamp));
+                    char name[160], path[MAX_PATH];
+                    snprintf(name, sizeof(name),
+                             "iconpack-id-list-pending-%d-%s.txt", wrote, stamp);
+                    if (wrote > 0 && daWriteIdListFile(name, buf, (long)len,
+                                                       wrote, path, sizeof(path))) {
+                        daTrayReplaceIdList(path, name, wrote);
+                        char prompt[1400];
+                        dbDefaultIdPrompt(prompt, sizeof(prompt), wrote);
+                        dbInputSetText(prompt, 1);
+                        dbTrayRefresh(); dbQuickRefresh(); wuiEmitTray();
+                        wuiToast("未确认 ID 已进附件托盘");
+                    } else wuiToast("未确认清单没生成成，再点一次");
+                    free(buf);
+                }
+            }
+        } else dbSendIdFlow();
+        wuiInjectStats();
+    }
     else if (!strcmp(action, "trayRemove")) {
         const char *ik[1] = { "index" };
         int ti = wuiGetInt(body, ik, 1, -1, NULL);

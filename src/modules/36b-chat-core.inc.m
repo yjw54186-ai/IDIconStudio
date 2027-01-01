@@ -4420,7 +4420,7 @@ static void dbSendIdFlow(void) {
     crumbLog("build325 发送ID库 生成段 开始");
     dbIdMenuClose();
     loadDbEntries();
-    int uniqN = dbUniqueBidCount();
+    int uniqN = g_dbN < 0 ? 0 : g_dbN; /* 447 与已入库计数同口径:库内行数 */
     /* build331 表空不导出快照:空表导出会把尚有条目的txt快照覆盖成空,
        回退恢复源就此丢失(0条根因之一);有条目才同步快照 */
     if (uniqN > 0 && storeReady()) storeExportIdSnapshot();
@@ -4440,7 +4440,6 @@ static void dbSendIdFlow(void) {
     len = sn > 0 ? (size_t)sn : 0;
     int wrote = 0, bad = 0;
     for (int idx = 0; idx < g_dbN && !bad; idx++) {
-        if (!dbFirstBidRow(idx)) continue;
         char nm[220], bd[180];
         ceCleanField(nm, sizeof(nm), g_dbName[idx][0] ? g_dbName[idx] : g_dbBid[idx]);
         ceCleanField(bd, sizeof(bd), g_dbBid[idx]);
