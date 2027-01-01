@@ -34,6 +34,27 @@ final class IDMusicPlayer: NSObject, ObservableObject {
     private var remoteInstalled = false
     private var consecutiveFailures = 0
     private var pendingSeek: Double = 0
+    private var fadeTask: Task<Void, Never>?
+
+    /// AVPlayer 无 setVolume(_:fadeDuration:)(那是 AVAudioPlayer 的),
+    /// 淡入淡出用 volume 步进实现:30 步线性插值,可被新淡变取消。
+    private func fadeVolume(to target: Float, duration: Double) {
+        fadeTask?.cancel()
+        guard let player else { return }
+        let start = player.volume
+        let steps = 30
+        fadeTask = Task { [weak self] in
+            for step in 1...steps {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(duration * 1_000_000_000)
+                        / UInt64(steps))
+                if Task.isCancelled { return }
+                guard let self, self.player === player else { return }
+                player.volume = start
+                    + (target - start) * Float(step) / Float(steps)
+            }
+        }
+    }
 
     override init() {
         super.init()
@@ -180,14 +201,16 @@ final class IDMusicPlayer: NSObject, ObservableObject {
             if automix {
                 player?.volume = 0
                 player?.play()
-                player?.setVolume(1, fadeDuration: 1.5)
+                fadeVolume(to: 1, duration: 1.5)
             } else {
+                fadeTask?.cancel()
                 player?.volume = 1
                 player?.play()
             }
             if pendingSeek > 1 {
                 player?.seek(to: CMTime(seconds: pendingSeek,
-                                        preferredTimescale: 600))
+                                        preferredTimescale: 600),
+                             completionHandler: nil)
                 position = pendingSeek
                 pendingSeek = 0
             }
@@ -248,7 +271,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
     private func transition(to i: Int) {
         guard queue.indices.contains(i) else { return }
         if automixOn, isPlaying, let player {
-            player.setVolume(0, fadeDuration: 0.8)
+            fadeVolume(to: 0, duration: 0.8)
             Task {
                 try? await Task.sleep(nanoseconds: 850_000_000)
                 await self.playAt(i)
@@ -293,7 +316,8 @@ final class IDMusicPlayer: NSObject, ObservableObject {
         }
     }
     func seek(_ seconds: Double) {
-        player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+                     completionHandler: nil)
         position = seconds
         publishNowPlaying()
     }
