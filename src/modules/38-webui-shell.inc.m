@@ -10807,7 +10807,7 @@ static void wuiGlassTintAction(id_t body) {
      region,developer,version,score,source,created,updated}],
      total,totalAll,offset,limit,hasMore,nextOffset})
      q 匹配 name/bid/developer(不分大小写子串);limit 缺省100
-     上限500;score 未知为 null;created/updated 为 epoch 秒。
+     上限10000(全选拉全);score 未知为 null;created/updated 为 epoch 秒。
    dbDelete{bid,region?} -> __onNativeDbDelete({ok,removed,bid,
      region,error});region 须与列表条目一致(缺省空区服),删后
      同 bid 无其他区服才解除绑定(同原生批量删口径)。
@@ -10903,7 +10903,7 @@ static void wuiDbList(id_t body) {
     int limit = body ? wuiGetInt(body, lk, 2, 100, NULL) : 100;
     if (offset < 0) offset = 0;
     if (limit <= 0) limit = 100;
-    if (limit > 500) limit = 500;
+    if (limit > 10000) limit = 10000; /* 已入库跨页全选一次拉全 */
     storeEnsureOpen();
     WuiDbCollect c; memset(&c, 0, sizeof(c)); c.q = qCopy;
     int listRc = -1;
@@ -11329,6 +11329,100 @@ static void wuiUnbindIcon(id_t body) {
     wuiRefreshPacksStats(1);
     crumbLog("webui unbindIcon bid=%s file=%s ok=%d webui.pack",
              bidCopy, fileCopy, ok);
+}
+/* 批量解除绑定(已入库全选):items:[{bid,name}] 或 bids:[...]。
+   进度 __onNativeUnbindBatch{stage:progress,done,total},
+   终态 {stage:done,ok,total,done,failed,failedList,error}。
+   失败 bid 回传,网页只清成功勾选,失败保留可重试。 */
+static void wuiUnbindBatchProgress(int done, int total) {
+    char js[220];
+    snprintf(js, sizeof(js),
+             "window.__onNativeUnbindBatch&&window.__onNativeUnbindBatch("
+             "{stage:\"progress\",done:%d,total:%d});", done, total);
+    wuiEval(js);
+}
+static void wuiUnbindBatch(id_t body) {
+    id_t items = body ? wuiGet(body, "items") : NULL;
+    if (!items && body) items = wuiGet(body, "bids");
+    unsigned long total = (items && isKindOf(items, "NSArray"))
+                          ? countOf(items) : 0;
+    if (total == 0 || total > 10000) {
+        wuiEval("window.__onNativeUnbindBatch&&window.__onNativeUnbindBatch("
+                "{stage:\"done\",ok:false,total:0,done:0,failed:0,"
+                "failedList:[],error:\"没有要解除绑定的 ID\"});");
+        return;
+    }
+    int n = (int)total;
+    char (*bids)[160] = (char (*)[160])calloc((size_t)n, sizeof(char[160]));
+    char (*names)[72] = (char (*)[72])calloc((size_t)n, sizeof(char[72]));
+    char (*failed)[160] = (char (*)[160])calloc((size_t)n, sizeof(char[160]));
+    if (!bids || !names || !failed) {
+        free(bids); free(names); free(failed);
+        wuiEval("window.__onNativeUnbindBatch&&window.__onNativeUnbindBatch("
+                "{stage:\"done\",ok:false,total:0,done:0,failed:0,"
+                "failedList:[],error:\"内存不足,绑定未改动\"});");
+        return;
+    }
+    int m = 0;
+    for (unsigned long k = 0; k < total; k++) {
+        id_t e = atIndex(items, k);
+        const char *bid = NULL, *name = NULL;
+        if (e && isKindOf(e, "NSString")) bid = utf8(e);
+        else if (e && isKindOf(e, "NSDictionary")) {
+            const char *bk[3] = { "bid", "bundleId", "id" };
+            const char *nk[2] = { "name", "title" };
+            bid = wuiGetStr(e, bk, 3);
+            name = wuiGetStr(e, nk, 2);
+        }
+        if (!bid || !bid[0]) continue;
+        snprintf(bids[m], sizeof(bids[0]), "%s", bid);
+        if (name) snprintf(names[m], sizeof(names[0]), "%s", name);
+        m++;
+    }
+    wuiUnbindBatchProgress(0, m);
+    int failedN = 0;
+    int doneN = mapCancelBidsBatch(bids, names, m, failed, &failedN,
+                                   wuiUnbindBatchProgress);
+    if (doneN < 0) {
+        wuiToast("批量解除绑定失败,绑定未改动");
+        wuiEval("window.__onNativeUnbindBatch&&window.__onNativeUnbindBatch("
+                "{stage:\"done\",ok:false,total:0,done:0,failed:0,"
+                "failedList:[],error:\"备份或落盘失败,绑定未改动\"});");
+        crumbLog("webui unbindBatch 中止 n=%d webui.pack", m);
+        free(bids); free(names); free(failed);
+        return;
+    }
+    loadManifest(-1);
+    rebuildIconList();
+    char *js = NULL; size_t len = 0, cap = 0;
+    char head[320];
+    snprintf(head, sizeof(head),
+             "window.__onNativeUnbindBatch&&window.__onNativeUnbindBatch("
+             "{stage:\"done\",ok:%s,total:%d,done:%d,failed:%d,failedList:[",
+             failedN == 0 ? "true" : "false", m, doneN, failedN);
+    int ok = wuiBufAdd(&js, &len, &cap, head);
+    for (int i = 0; ok && i < failedN; i++) {
+        char eb[1000], item[1100];
+        wuiJsonEscape(eb, sizeof(eb), failed[i]);
+        snprintf(item, sizeof(item), "%s\"%s\"", i ? "," : "", eb);
+        ok = wuiBufAdd(&js, &len, &cap, item);
+    }
+    if (ok) ok = wuiBufAdd(&js, &len, &cap, "],error:\"\"});");
+    if (ok && js) wuiEval(js);
+    free(js);
+    {
+        char msg[160];
+        if (failedN == 0)
+            snprintf(msg, sizeof(msg), "已解除绑定 %d 个", doneN);
+        else
+            snprintf(msg, sizeof(msg), "已解除 %d 个,失败 %d 个已保留",
+                     doneN, failedN);
+        wuiToast(msg);
+    }
+    wuiRefreshPacksStats(1);
+    crumbLog("webui unbindBatch n=%d done=%d failed=%d webui.pack",
+             m, doneN, failedN);
+    free(bids); free(names); free(failed);
 }
 /* ---------- 真整包导出(全部图标 zip,后台打包) ---------- */
 static volatile int g_wuiFullExportBusy;
@@ -11944,6 +12038,7 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "packRestore")) wuiPackRestore(body);
     else if (!strcmp(action, "packScope")) wuiPackScope(body);
     else if (!strcmp(action, "unbindIcon")) wuiUnbindIcon(body);
+    else if (!strcmp(action, "unbindBatch")) wuiUnbindBatch(body);
     else if (!strcmp(action, "exportPackFull"))
         wuiExportPackFull(body);
     else if (!strcmp(action, "downloadList")) wuiDownloadList();

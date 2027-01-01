@@ -283,6 +283,8 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 .check svg{opacity:0;transform:scale(.4);transition:.22s var(--dawn-spring)}
 .idrow.sel .check{background:var(--acc);border-color:var(--acc)}
 .idrow.sel .check svg{opacity:1;transform:scale(1)}
+.row.storedSel .check{background:var(--acc);border-color:var(--acc)}
+.row.storedSel .check svg{opacity:1;transform:scale(1)}
 /* build408 两面板动画统一(DawnUI tide):下滑28+淡出退出.34,
    弹簧上滑+淡入进入.42;与 Chat 快捷面板完全一致 */
 #idFoot{position:absolute;left:96px;right:14px;bottom:calc(84px + var(--sab)*.32);z-index:20;border-radius:24px;
@@ -4344,6 +4346,7 @@ function renderIdLib(opts){
     if(n&&el.contains(n)){n.focus({preventScroll:true});
       try{n.setSelectionRange(focusSel[0],focusSel[1]);}catch(e){}}}
 }
+let pendingUnbindBatch=null;
 function syncIdFoot(){
   const f=$("#idFoot");if(!f)return;
   const n=state.selected.size,onLib=state.screen==="idlib";
@@ -4351,23 +4354,32 @@ function syncIdFoot(){
   if(!onLib)return;
   f.innerHTML=`<span class="n">已选 <b>${n}</b> 个</span>
     <span class="ops">
-      <button id="idFootAll">全选本页</button>
+      <button id="idFootAll">全选</button>
       <button id="idFootInv">反选</button>
       <button id="idFootClear" ${n?"":"disabled"}>清空</button>
       <button id="idFootCopy" ${n?"":"disabled"}>复制ID</button>
       <button id="idFootSave" ${n?"":"disabled"}>保存名单</button>
+      ${state.tab.idlib==="我的库"?`<button id="idFootUnbind" ${n&&!pendingUnbindBatch?"":"disabled"}>解除绑定</button>`:""}
     </span>
     <button class="btn" id="idFootAdd" ${n?"":"disabled"}>加入未确认</button>`;
-  const pageIds=()=>currentIdApps()
-    .slice(0,renderIdLib._show||240).map(a=>a.bundleId).filter(Boolean);
+  /* 只有一个全选:跨页全部。我的库=已入库全部(搜索过滤时
+     过滤结果),其他页=当前列表全部,不再有两个全选打架 */
+  const allIds=()=>currentIdApps().map(a=>a.bundleId).filter(Boolean);
   /* 底部栏多行换行时按实际高度给列表留底距,末行不被遮挡 */
   const lst=$("#idList");
   if(lst)lst.style.paddingBottom=(f.offsetHeight+104)+"px";
   const rail=$("#idRail");
   if(rail)rail.style.paddingBottom=(f.offsetHeight+110)+"px";
-  $("#idFootAll").onclick=()=>{pageIds().forEach(id=>state.selected.add(id));renderIdLib({keepRail:true,keepScroll:true});};
-  $("#idFootInv").onclick=()=>{pageIds().forEach(id=>
-    state.selected.has(id)?state.selected.delete(id):state.selected.add(id));renderIdLib({keepRail:true,keepScroll:true});};
+  $("#idFootAll").onclick=()=>{
+    if(state.tab.idlib==="我的库"){storedSelectFetch("all");return;}
+    const ids=allIds();ids.forEach(id=>state.selected.add(id));
+    renderIdLib({keepRail:true,keepScroll:true});
+    toast(ids.length?`已全选 ${new Set(ids).size} 个`:"没有可全选的 ID");};
+  $("#idFootInv").onclick=()=>{
+    if(state.tab.idlib==="我的库"){storedSelectFetch("inv");return;}
+    allIds().forEach(id=>
+      state.selected.has(id)?state.selected.delete(id):state.selected.add(id));
+    renderIdLib({keepRail:true,keepScroll:true});};
   const c=$("#idFootClear");if(c)c.onclick=()=>{state.selected.clear();renderIdLib({keepRail:true,keepScroll:true});};
   const cp=$("#idFootCopy");if(cp)cp.onclick=async()=>{
     const txt=[...state.selected].join("\n");
@@ -4379,6 +4391,23 @@ function syncIdFoot(){
       const l=savedLists().filter(x=>x.name!==name);
       l.unshift({name,ids:[...state.selected]});storeLists(l.slice(0,20));
       toast(`已保存名单「${name}」（我的库里可勾选）`);});};
+  const ub=$("#idFootUnbind");if(ub)ub.onclick=()=>{
+    if(!n||pendingUnbindBatch)return;
+    confirmSheet("批量解除绑定",
+      `解除所选 ${n} 个 ID 的图标绑定？ID 记录保留，只解开图标，可经恢复找回。`,()=>{
+        if(!hasBridge()){toast("需在 App 内解除绑定");return;}
+        const items=[...state.selected].map(bid=>{
+          const it=(STORED.list||[]).find(x=>x.bid===bid);
+          const meta=STORED.meta&&STORED.meta.get(bid);
+          return {bid,name:(it&&it.name)||(meta&&meta.name)||""};});
+        pendingUnbindBatch={total:items.length,timer:setTimeout(()=>{
+          if(pendingUnbindBatch){pendingUnbindBatch=null;
+            toast("解除绑定结果未确认，勾选已保留，请刷新查看");
+            syncIdFoot();}},120000)};
+        if(bridge({action:"unbindBatch",items},{quiet:true})){
+          toast(`正在解除绑定 0/${items.length}…`);syncIdFoot();}
+        else{clearTimeout(pendingUnbindBatch.timer);
+          pendingUnbindBatch=null;toast("需在 App 内解除绑定");}});};
   const a=$("#idFootAdd");if(a)a.onclick=()=>{
     if(!hasBridge()){toast("需在 App 内加入未确认");return;}
     if(awaitingAdd){toast("正在提交，请稍候…");return;}
@@ -4388,6 +4417,9 @@ function syncIdFoot(){
     const pool=new Map();
     allSeedApps().concat(SYS_APPS,SEARCH_RESULTS||[])
       .forEach(x=>{if(x.bundleId&&!pool.has(x.bundleId))pool.set(x.bundleId,x);});
+    (STORED.list||[]).forEach(x=>{if(x.bid&&!pool.has(x.bid))
+      pool.set(x.bid,{bundleId:x.bid,name:x.name,region:x.region,artist:x.developer});});
+    if(STORED.meta)STORED.meta.forEach((x,bid)=>{if(!pool.has(bid))pool.set(bid,x);});
     const all=[...state.selected];
     const batch=all.slice(0,5000);
     lastAddRest=all.length-batch.length;
@@ -4777,8 +4809,21 @@ function renderPending(){
    已入库 / 图标包管理 / 整包导出 / 下载任务 / 本地音乐 / 重置:
    全部走原生 bridge,结果只认 __onNativeXxx 回调,不假成功 */
 /* ---- 已入库(ID 库真列表,与未确认分区) ---- */
-let STORED={q:"",list:[],total:null,totalAll:null,nextOffset:0,hasMore:false,
-  loading:false,loaded:false,error:"",gen:0};
+let STORED={q:"",list:[],total:null,totalAll:null,nextOffset:0,meta:new Map(),selectFetch:null,hasMore:false,
+  loading:false,loaded:false,error:"",gen:0,meta:new Map(),selectFetch:null};
+/* 已入库跨页全选/反选:一次拉全部(搜索过滤结果)再应用,
+   不动可见分页列表;失败/超时选择不变,不假报 */
+function storedSelectFetch(mode){
+  if(STORED.selectFetch){toast("正在拉取已入库 ID，请稍候…");return;}
+  const q=STORED.q.trim();
+  const rec={mode,q,timer:setTimeout(()=>{if(STORED.selectFetch===rec){
+    STORED.selectFetch=null;toast("全选拉取超时，选择未变，请重试");}},20000)};
+  STORED.selectFetch=rec;
+  const payload={action:"dbList",offset:0,limit:10000};
+  if(q)payload.q=q;
+  if(!bridge(payload,{quiet:true})){clearTimeout(rec.timer);
+    STORED.selectFetch=null;toast("需在 App 内全选已入库 ID");return;}
+  toast(q?"正在全选搜索结果…":"正在全选已入库…");}
 function loadStored(reset,limit){
   const offset=reset?0:(STORED.nextOffset||STORED.list.length);
   const gen=++STORED.gen;
@@ -4796,6 +4841,27 @@ function loadStored(reset,limit){
 }
 window.__onNativeDbList=p=>{
   if(!p||typeof p!=="object")return;
+  if(STORED.selectFetch&&Number(p.limit)>=10000){
+    const rec=STORED.selectFetch;STORED.selectFetch=null;
+    clearTimeout(rec.timer);
+    if(p.error){toast("全选失败："+String(p.error)+"，选择未变");return;}
+    const rows=(Array.isArray(p.list)?p.list:[])
+      .filter(x=>x&&typeof x==="object"&&(x.bid||x.bundleId));
+    const ids=[...new Set(rows.map(x=>String(x.bid||x.bundleId)))];
+    rows.forEach(x=>{const bid=String(x.bid||x.bundleId);
+      if(!STORED.meta.has(bid))STORED.meta.set(bid,{bundleId:bid,
+        name:String(x.name||bid),region:String(x.region||""),
+        artist:String(x.developer||"")});});
+    if(rec.mode==="all")ids.forEach(id=>state.selected.add(id));
+    else ids.forEach(id=>state.selected.has(id)
+      ?state.selected.delete(id):state.selected.add(id));
+    if(state.screen==="idlib"&&state.tab.idlib==="我的库")
+      renderIdLib({keepScroll:true});else syncIdFoot();
+    toast(rec.mode==="all"
+      ?(ids.length?`已全选${rec.q?"搜索结果":"已入库"} ${ids.length} 个`
+        :"没有可全选的已入库 ID")
+      :`已反选${rec.q?"搜索结果":"已入库"} ${ids.length} 个，现已选 ${state.selected.size} 个`);
+    return;}
   STORED.loading=false;STORED.loaded=true;
   if(p.error){STORED.error=String(p.error);
     if(state.screen==="idlib"&&state.tab.idlib==="我的库"){
@@ -4849,7 +4915,8 @@ function storedHTML(){
       :STORED.q.trim()?"没有找到已入库 ID，换个关键词试试"
       :"还没有已入库 ID<br>未确认 ID 确认入库后会出现在这里"}</div>`;
   else body=`<div class="card rows" style="margin:10px 0 0">
-    ${STORED.list.map((it,i)=>`<div class="row" style="cursor:default">
+    ${STORED.list.map((it,i)=>`<div class="row ${state.selected.has(it.bid)?"storedSel":""}" data-stored-bid="${esc(it.bid)}" style="cursor:pointer">
+      <span class="check">${ic("check",13)}</span>
       <span class="rm"><b>${esc(it.name||it.bid)}</b>
       <span>${esc(it.bid)}${it.region?" · "+esc(it.region):""}${
         it.developer?" · "+esc(it.developer):""}${
@@ -4886,6 +4953,14 @@ function bindStored(el){
   const more=el.querySelector("#storedMore");
   if(more)more.onclick=()=>{if(STORED.loading)return;
     loadStored(false);renderIdLib({keepScroll:true});};
+  el.querySelectorAll("[data-stored-bid]").forEach(r=>r.onclick=e=>{
+    if(e.target.closest("button"))return;
+    const bid=r.dataset.storedBid;if(!bid)return;
+    const it=STORED.list.find(x=>x.bid===bid);
+    if(it&&!STORED.meta.has(bid))STORED.meta.set(bid,{bundleId:bid,
+      name:it.name,region:it.region,artist:it.developer});
+    state.selected.has(bid)?state.selected.delete(bid):state.selected.add(bid);
+    r.classList.toggle("storedSel",state.selected.has(bid));syncIdFoot();});
   el.querySelectorAll("[data-stored-del]").forEach(b=>b.onclick=()=>{
     const it=STORED.list[+b.dataset.storedDel];if(!it)return;
     confirmSheet("删除已入库 ID",
@@ -4982,6 +5057,24 @@ window.__onNativePackSetCurrent=p=>{
     if(state.screen==="packs")renderPacks();}
   else toast("设为当前包失败："+String(p.error||"原生未确认")+"，当前包未变");
 };
+window.__onNativeUnbindBatch=p=>{
+  if(!p||typeof p!=="object"||!pendingUnbindBatch)return;
+  if(p.stage==="progress"){
+    toast(`正在解除绑定 ${p.done||0}/${p.total||pendingUnbindBatch.total}…`);
+    return;}
+  clearTimeout(pendingUnbindBatch.timer);pendingUnbindBatch=null;
+  const failed=new Set((p.failedList||[]).map(String));
+  if(p.done>0||p.ok){
+    [...state.selected].forEach(bid=>{
+      if(!failed.has(bid))state.selected.delete(bid);});
+    toast(failed.size
+      ?`已解除绑定 ${p.done||0} 个，失败 ${failed.size} 个已保留勾选`
+      :`已解除绑定 ${p.done||0} 个`);
+    bridge({action:"getStats"},{quiet:true});
+    if(state.tab.idlib==="我的库")loadStored(true);
+    renderIdLib({keepRail:true,keepScroll:true});}
+  else{toast("批量解除绑定失败："+String(p.error||"原生未确认")+"，勾选已保留");
+    syncIdFoot();}};
 window.__onNativeUnbind=p=>{
   if(!p||typeof p!=="object")return;
   if(!pendingUnbind)return; /* 无在途操作=旧回调,不报成功 */
@@ -5246,7 +5339,7 @@ window.__onNativeResetAll=p=>{
   if(stage==="done"){
     state.pending.clear();state.selected.clear();
     state.theme=9;state.customColor=null;state.mode="system";
-    STORED={q:"",list:[],total:null,totalAll:null,nextOffset:0,
+    STORED={q:"",list:[],total:null,totalAll:null,nextOffset:0,meta:new Map(),selectFetch:null,
       hasMore:false,loading:false,loaded:false,error:"",gen:STORED.gen+1};
     PENDING_LIST=null;pendingSel=new Set();
     save();applyTheme();
