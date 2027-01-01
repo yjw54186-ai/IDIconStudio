@@ -1370,9 +1370,12 @@ static void wuiEmitTray(void) {
         const char *kind = !strncmp(mime, "image/", 6) ? "image" :
                            !strncmp(mime, "video/", 6) ? "video" :
                            !strncmp(mime, "audio/", 6) ? "audio" : "file";
+        char es[256];
+        wuiJsonEscape(es, sizeof(es), g_dbTrayItems[i].size);
         snprintf(item, sizeof(item),
-                 "%s{kind:\"%s\",name:\"%s\",url:\"%s\"}",
-                 i ? "," : "", kind, en, mu);
+                 "%s{kind:\"%s\",name:\"%s\",url:\"%s\",size:\"%s\",bytes:%lld}",
+                 i ? "," : "", kind, en, mu, es,
+                 dbFileSize(g_dbTrayItems[i].path));
         ok = wuiBufAdd(&js, &len, &cap, item);
     }
     if (ok) ok = wuiBufAdd(&js, &len, &cap, "]});");
@@ -1381,6 +1384,20 @@ static void wuiEmitTray(void) {
     wuiTraySig(g_wuiTraySig, sizeof(g_wuiTraySig));
     g_wuiTraySigInit = 1;
     wuiTrayPersist443(); /* 托盘增删/清空/发送清后清单同步落盘 */
+}
+/* 用户删附件同步删后台:只删托盘自有副本(muse-ref 下),
+   原始文件不动;重试保留副本同路径一并摘除,防已删附件被
+   重试/队列误发。发送清托盘走 ClearInternal 不删文件。 */
+static void wuiTrayPurgeFile(const char *path) {
+    if (!path || !path[0]) return;
+    for (int a = 0; a < 7; a++)
+        for (int i = g_wuiTrayRetainN[a] - 1; i >= 0; i--)
+            if (!strcmp(g_wuiTrayRetain[a][i].path, path)) {
+                memmove(&g_wuiTrayRetain[a][i], &g_wuiTrayRetain[a][i + 1],
+                        sizeof(DbTrayItem) * (g_wuiTrayRetainN[a] - i - 1));
+                g_wuiTrayRetainN[a]--;
+            }
+    if (strstr(path, "/muse-ref/")) unlink(path);
 }
 static void wuiTrayClearInternal(void) {
     g_dbTrayN = 0;
@@ -3656,7 +3673,7 @@ static void wuiPendingCommit(id_t body) {
                  "window.__onNativePendingCommit({ok:%s,partial:%s,"
                  "selected:%d,added:%d,failed:%d,dup:%d,rolledBack:%d,"
                  "pendN:%d,failedList:[",
-                 (g_commitLastValid && fail == 0) ? "true" : "false",
+                 (g_commitLastValid && fail == 0) ? "true" : "false",   /* dup不算失败 */
                  (added > 0 && fail > 0) ? "true" : "false",
                  matched, added, fail, dup,
                  g_commitLastValid ? g_commitLastRolledBack : 0,
@@ -3677,7 +3694,10 @@ static void wuiPendingCommit(id_t body) {
                      "%s{\"name\":\"%s\",\"bid\":\"%s\","
                      "\"region\":\"%s\",\"reason\":\"%s\"}",
                      emitted ? "," : "", en, eb, er,
-                     g_failKind[i] == 1 ? "alreadyInLibrary" : "commitFailed");
+                     g_failKind[i] == 1 ? "alreadyInLibrary"
+                     : g_failKind[i] == 3 ? "invalidBid"
+                     : g_failKind[i] == 4 ? "overflow"
+                     : g_failKind[i] == 5 ? "parseFailed" : "writeFailed");
             ok = wuiBufAdd(&js, &len, &cap, item);
             if (ok) emitted++;
         }
@@ -11723,7 +11743,24 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "chatMediaList")) wuiMediaList(body);
     else if (!strcmp(action, "chatMediaAdd")) wuiMediaAdd(body);
     else if (!strcmp(action, "trayAddText")) wuiTrayAddText(body);
+    else if (!strcmp(action, "trayRemove")) {
+        const char *ik[1] = { "index" };
+        int ti = wuiGetInt(body, ik, 1, -1, NULL);
+        if (ti >= 0 && ti < g_dbTrayN) {
+            char delPath[MAX_PATH];
+            snprintf(delPath, sizeof(delPath), "%s", g_dbTrayItems[ti].path);
+            memmove(&g_dbTrayItems[ti], &g_dbTrayItems[ti + 1],
+                    sizeof(DbTrayItem) * (g_dbTrayN - ti - 1));
+            g_dbTrayN--;
+            wuiTrayPurgeFile(delPath);
+            dbTrayRefresh(); dbSendBtnRefresh();
+        }
+        wuiEmitTray();
+        crumbLog("webui trayRemove idx=%d n=%d webui.chat", ti, g_dbTrayN);
+    }
     else if (!strcmp(action, "trayClear")) {
+        for (int i = 0; i < g_dbTrayN && i < DB_TRAY_MAX; i++)
+            wuiTrayPurgeFile(g_dbTrayItems[i].path);
         wuiTrayClearInternal();
         wuiEmitTray();
         crumbLog("webui trayClear webui.chat");

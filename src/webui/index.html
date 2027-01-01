@@ -1028,6 +1028,28 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .qk.on .qic{background:var(--acc);color:var(--on-acc)}
 #sheet{max-height:calc(100dvh - 40px - var(--sat));overflow-y:auto}
 #trayBar{flex:none;margin:6px 12px 0;display:none;flex-wrap:wrap;gap:7px;align-items:center}
+#trayBar{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding:2px 2px 4px;scrollbar-width:none}
+#trayBar::-webkit-scrollbar{display:none}
+.trayCard{position:relative;flex:none;width:66px;border-radius:14px;overflow:hidden;
+  background:color-mix(in srgb,var(--acc) 10%,var(--card));border:1px solid color-mix(in srgb,var(--acc) 18%,transparent)}
+.trayCard .tThumb{width:66px;height:52px;display:block;object-fit:cover;background:color-mix(in srgb,var(--acc) 8%,transparent)}
+.trayCard .tFile{height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--acc-d);padding:0 4px}
+.trayCard .tFile b{font-size:9.5px;font-weight:600;max-width:58px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trayCard .tFile span{font-size:9px;color:var(--sub)}
+.trayCard .tMeta{padding:3px 5px 4px;font-size:9.5px;line-height:1.25;color:var(--sub);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trayCard .tDel{position:absolute;top:3px;right:3px;width:19px;height:19px;border-radius:50%;
+  background:rgba(0,0,0,.55);color:#fff;font-size:12px;line-height:19px;text-align:center;z-index:2}
+.trayCard .tPlay{position:absolute;left:50%;top:26px;transform:translate(-50%,-50%);
+  width:24px;height:24px;border-radius:50%;background:rgba(0,0,0,.5);color:#fff;
+  font-size:10px;line-height:24px;text-align:center;pointer-events:none}
+.trayCard .tDur{position:absolute;right:4px;top:38px;background:rgba(0,0,0,.55);color:#fff;
+  font-size:9px;padding:1px 4px;border-radius:5px;pointer-events:none}
+.trayCard .tProg{height:4px;background:color-mix(in srgb,var(--acc) 16%,transparent)}
+.trayCard .tProg i{display:block;height:100%;width:0;background:var(--acc);border-radius:2px;transition:width .35s ease}
+.trayCard.upFail .tProg i{background:var(--danger)}
+.trayCard .tState{font-size:9.5px;font-weight:700;color:var(--acc-d);padding:0 5px 4px}
+.trayCard.upFail .tState{color:var(--danger)}
 #trayBar.show{display:flex;animation:trayIn .38s var(--dawn-tide)}
 @keyframes trayIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .trayChip{display:flex;align-items:center;gap:6px;background:color-mix(in srgb,var(--acc) 14%,transparent);
@@ -2851,15 +2873,21 @@ window.__onNativePendingCommit=p=>{
      已入库行不在列表,勾选会被过滤,只剩真失败行) */
   if(failed>keep.size&&op&&op.kind==="commit")
     op.keys.forEach(k=>keep.add(k));
+  const reasonCN={alreadyInLibrary:"已存在",invalidBid:"Bundle ID 无效",
+    overflow:"缓冲溢出",parseFailed:"条目解析失败",writeFailed:"写入失败",
+    commitFailed:"入库失败"};
+  const reasons=[...new Set((Array.isArray(p.failedList)?p.failedList:[])
+    .map(x=>x&&reasonCN[x.reason]).filter(Boolean))];
   let msg;
-  if(!p.ok&&added<=0)
-    msg="入库失败："+String(p.error||"原生未确认入库")+"，勾选已保留";
-  else if(p.partial||failed>0)
-    msg=`部分入库：成功 ${added} 个，失败 ${failed} 个`+
-      (dup?`，重复跳过 ${dup} 个`:"")+
-      (rolled?`，回滚 ${rolled} 个`:"")+
-      (p.error?"（"+String(p.error)+"）":"")+"，失败的已保留勾选";
-  else msg=`已确认入库 ${added} 个`+(dup?`，重复跳过 ${dup} 个`:"");
+  if(failed>0)
+    msg=`入库：成功 ${added} 个 · 已存在 ${dup} 个 · 失败 ${failed} 个`+
+      (reasons.length?`（${reasons.join("、")}）`:"")+
+      (p.error?"（"+String(p.error)+"）":"")+"，失败的已保留勾选可重试";
+  else if(added>0)
+    msg=`已确认入库 ${added} 个`+(dup?` · 已存在 ${dup} 个已从未确认移除`:"");
+  else if(dup>0)
+    msg=`${dup} 个已在 ID 库里，已从未确认移除`;
+  else msg="入库失败："+String(p.error||"原生未确认入库")+"，勾选已保留";
   settlePendingTerminal("commit",p,msg,keep);
 };
 window.__onNativePendingDelete=p=>{
@@ -2899,6 +2927,30 @@ let ACCOUNT=null; /* __onNativeAccount: {ais:[{idx,known,loggedIn,unread,
 let TRAY={n:0,names:[],items:[]};
 let PENDING_LIST=null,pendingSel=new Set(),pendingLoading=false;
 let PENDING_TOTAL=null,pendingShow=200,pendingMoreLoading=false;
+let pendingFetch=null; /* {mode:all|invert,target} 全选/反选跨页拉取 */
+function pendingApplyFetch(){
+  const f=pendingFetch;pendingFetch=null;if(!f)return;
+  const keys=(PENDING_LIST||[]).slice(0,5000)
+    .map(it=>it.bid+"|"+(it.region||""));
+  if(f.mode==="all"){pendingSel=new Set(keys);
+    if(PENDING_TOTAL!=null&&PENDING_TOTAL>5000)
+      toast(`共 ${PENDING_TOTAL} 个，单批上限 5000，已选满 5000 个`);}
+  else{const next=new Set();
+    keys.forEach(k=>{if(!pendingSel.has(k))next.add(k);});
+    pendingSel=next;
+    if(PENDING_TOTAL!=null&&PENDING_TOTAL>5000)
+      toast("超过 5000 个，反选只作用于前 5000 个");}
+  renderPending();}
+function pendingFetchAll(mode){
+  const total=PENDING_TOTAL!=null?PENDING_TOTAL:(PENDING_LIST||[]).length;
+  const target=Math.min(total,5000);
+  if((PENDING_LIST||[]).length>=target){
+    pendingFetch={mode,target};pendingApplyFetch();return;}
+  pendingFetch={mode,target};
+  toast(`正在拉取全部未确认（共 ${total} 个）…`);
+  bridge({action:"pendingList",
+    offset:PENDING_NEXT_OFFSET!=null?PENDING_NEXT_OFFSET:(PENDING_LIST||[]).length,
+    limit:500},{quiet:true});}
 let PENDING_HAS_MORE=null,PENDING_NEXT_OFFSET=null;
 let PACKVIEW={pack:"",total:null,offset:0,icons:[],loading:false,bindFile:null,bindQuery:"",
   hasMore:false,nextOffset:0};
@@ -4667,7 +4719,7 @@ function renderPending(){
       <div style="position:sticky;bottom:calc(76px + var(--sab)*.32);z-index:5;margin-top:14px;padding:10px;border-radius:22px;background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 10px 30px rgba(0,0,0,.12)">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
           <b style="font-size:14px;color:var(--ink);margin-right:auto">已选 ${n} 个</b>
-          <button class="miniBtn" id="pendAll">${n===list.length?"取消全选":"全选"}</button>
+          <button class="miniBtn" id="pendAll">${n>0&&n>=Math.min(PENDING_TOTAL!=null?PENDING_TOTAL:list.length,5000)?"取消全选":"全选"}</button>
           <button class="miniBtn" id="pendInvert">反选</button>
           <button class="miniBtn" id="pendNone" ${n?"":"disabled"}>清空选择</button>
         </div>
@@ -4680,13 +4732,13 @@ function renderPending(){
   $("#pendRefresh").onclick=openPending;
   const pmore=$("#pendMore");if(pmore)pmore.onclick=loadMorePending;
   const pa=$("#pendAll");
-  if(pa)pa.onclick=()=>{const all=(PENDING_LIST||[]).map(it=>it.bid+"|"+(it.region||""));
-    if(pendingSel.size===all.length)pendingSel.clear();
-    else all.forEach(k=>pendingSel.add(k));
-    renderPending();};
+  if(pa)pa.onclick=()=>{
+    const total=PENDING_TOTAL!=null?PENDING_TOTAL:(PENDING_LIST||[]).length;
+    if(pendingSel.size>0&&pendingSel.size>=Math.min(total,5000)){
+      pendingSel.clear();renderPending();}
+    else pendingFetchAll("all");};
   const pi=$("#pendInvert");
-  if(pi)pi.onclick=()=>{(PENDING_LIST||[]).forEach(it=>{const k=it.bid+"|"+(it.region||"");
-    pendingSel.has(k)?pendingSel.delete(k):pendingSel.add(k);});renderPending();};
+  if(pi)pi.onclick=()=>pendingFetchAll("invert");
   const pn=$("#pendNone");
   if(pn)pn.onclick=()=>{pendingSel.clear();renderPending();};
   el.querySelectorAll("[data-pend]").forEach(b=>b.onclick=()=>{
@@ -7369,29 +7421,91 @@ try{PHRASES=JSON.parse(localStorage.getItem("ids27phrases")||"null");}catch(e){}
 PHRASES=Array.isArray(PHRASES)?PHRASES.filter(x=>typeof x==="string")
   :["帮我设计一个图标：","这个 Bundle ID 是哪个应用？","帮我看看这个图标哪里不好看"];
 const savePhrases=()=>{try{localStorage.setItem("ids27phrases",JSON.stringify(PHRASES));}catch(e){lsSaveFail("快捷短语");}};
+/* 待发送区预览+上传进度:图片缩略图/视频封面帧+时长/文件图标大小;
+   发送后保留 uploading 卡片,进度按阶段推进(提交→注入等待封顶90,
+   网页确认/开始回复才100,失败变红),不假满格 */
+let TRAY_UP=null; /* {items:[{...pct}],state:up|ok|fail,timer} */
+function trayCardHTML(it,i,up){
+  const kind=it.kind||"file",name=esc(it.name||"附件");
+  let media="";
+  if(kind==="image"&&it.url)
+    media=`<img class="tThumb" src="${esc(it.url)}" alt="" loading="lazy">`;
+  else if(kind==="video"&&it.url)
+    media=`<video class="tThumb" src="${esc(it.url)}#t=0.1" preload="metadata" muted playsinline></video><span class="tPlay">▶</span><span class="tDur"></span>`;
+  else
+    media=`<div class="tFile">${ic("doc",20)}<b>${name}</b><span>${esc(it.size||"")}</span></div>`;
+  const meta=(kind==="image"||kind==="video")
+    ?`<div class="tMeta">${name}${it.size?" · "+esc(it.size):""}</div>`:"";
+  const prog=up?`<div class="tProg"><i style="width:${Math.round(it.pct||0)}%"></i></div>
+    <div class="tState">${up.state==="fail"?"上传失败":up.state==="ok"?"已确认":("上传中 "+Math.round(it.pct||0)+"%")}</div>`:"";
+  const del=up?"":`<button class="tDel" data-tdel="${i}" aria-label="删除附件">×</button>`;
+  return `<div class="trayCard${up&&up.state==="fail"?" upFail":""}">${media}${del}${meta}${prog}</div>`;
+}
+function trayBindVideoDur(bar){
+  bar.querySelectorAll("video.tThumb").forEach(v=>{
+    v.addEventListener("loadedmetadata",()=>{
+      const d=v.parentElement.querySelector(".tDur");
+      if(d&&isFinite(v.duration)){const t=Math.round(v.duration);
+        d.textContent=Math.floor(t/60)+":"+String(t%60).padStart(2,"0");}
+    },{once:true});});
+}
 function renderTray(){
   const bar=$("#trayBar");if(!bar)return;
-  const names=Array.isArray(TRAY.names)?TRAY.names:[];
-  if(TRAY.n<=0&&bar.classList.contains("show")&&bar.innerHTML){
-    /* DawnUI 收起动画:高度+淡出播完才清空,不瞬间消失 */
+  const up=TRAY_UP;
+  const items=up?up.items:(Array.isArray(TRAY.items)?TRAY.items:[]);
+  const n=up?items.length:TRAY.n;
+  if(n<=0&&bar.classList.contains("show")&&bar.innerHTML){
     const h=bar.offsetHeight;
     const a=bar.animate([{height:h+"px",opacity:1,transform:"none"},
       {height:"0px",opacity:0,transform:"translateY(10px)"}],
       {duration:300,easing:DAWN_EXIT});
-    const done=()=>{if(TRAY.n<=0){bar.classList.remove("show");bar.innerHTML="";
+    const done=()=>{if(TRAY.n<=0&&!TRAY_UP){bar.classList.remove("show");bar.innerHTML="";
       placeBackBottom();}};
     a.onfinish=done;a.oncancel=done;setTimeout(done,380);
     syncSendBtn();return;
   }
-  bar.classList.toggle("show",TRAY.n>0);
-  bar.innerHTML=TRAY.n>0
-    ?names.map(n=>`<span class="trayChip">${ic("doc",13)}${esc(n)}</span>`).join("")
-      +(!names.length?`<span class="trayChip">已添加 ${TRAY.n} 个附件</span>`:"")
-      +`<button class="trayClear" id="trayClearBtn">清除附件</button>`:"";
-  const c=$("#trayClearBtn");
-  if(c)c.onclick=()=>{if(!bridge({action:"trayClear"},{preview:"需在 App 内清除附件"}))return;
-    TRAY={n:0,names:[],items:[]};renderTray();syncSendBtn();};
+  bar.classList.toggle("show",n>0);
+  if(n>0){
+    bar.innerHTML=(items.length?items.map((it,i)=>trayCardHTML(it,i,up)).join("")
+      :`<span class="trayChip">已添加 ${n} 个附件</span>`)
+      +(up?"":`<button class="trayClear" id="trayClearBtn">清除附件</button>`);
+    trayBindVideoDur(bar);
+    bar.querySelectorAll("[data-tdel]").forEach(b=>b.onclick=()=>{
+      const i=Number(b.dataset.tdel);
+      if(!bridge({action:"trayRemove",index:i},{preview:"需在 App 内删除附件"}))return;
+      TRAY.items.splice(i,1);TRAY.names.splice(i,1);TRAY.n=Math.max(0,TRAY.n-1);
+      renderTray();syncSendBtn();});
+    const c=$("#trayClearBtn");
+    if(c)c.onclick=()=>{if(!bridge({action:"trayClear"},{preview:"需在 App 内清除附件"}))return;
+      TRAY={n:0,names:[],items:[]};renderTray();syncSendBtn();};
+  }else bar.innerHTML="";
   syncSendBtn();placeBackBottom();setTimeout(placeBackBottom,420);
+}
+function trayUploadStart(items){
+  if(!items||!items.length)return;
+  trayUploadStop();
+  TRAY_UP={state:"up",at:Date.now(),
+    items:items.map(it=>({...it,pct:8}))};
+  renderTray();
+  TRAY_UP.timer=setInterval(()=>{
+    if(!TRAY_UP||TRAY_UP.state!=="up")return;
+    const el=(Date.now()-TRAY_UP.at)/1000;
+    TRAY_UP.items.forEach(it=>{
+      const mb=Math.max(.05,(Number(it.bytes)||300000)/1048576);
+      const tau=1.2+mb*1.5; /* 大文件推进慢,封顶90等确认 */
+      it.pct=Math.min(90,8+82*(1-Math.exp(-el/tau)));});
+    renderTray();
+  },400);
+}
+function trayUploadStop(){if(TRAY_UP&&TRAY_UP.timer)clearInterval(TRAY_UP.timer);}
+function trayUploadSettle(ok){
+  if(!TRAY_UP)return;
+  trayUploadStop();
+  TRAY_UP.state=ok?"ok":"fail";
+  TRAY_UP.items.forEach(it=>{if(ok)it.pct=100;});
+  renderTray();
+  const up=TRAY_UP;
+  setTimeout(()=>{if(TRAY_UP===up){TRAY_UP=null;renderTray();}},ok?900:2600);
 }
 let chatBuilt=false,expandOpen=false,chatSession=null;
 /* 对话流跟随状态(单一事实源):followMsgs=true 才允许程序滚动消息区。
@@ -7417,47 +7531,62 @@ let mediaTab="image";         /* image|video|camera */
 const MEDIA_CACHE={};         /* kind -> {auth,items} */
 const mediaSel={image:[],video:[],file:[]};
 const reducedMotion=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* 展开代次守卫:连点/动画取消时旧回调不许改新状态;终态强制落定
+   (show+height auto+opacity/transform 清除),防面板停在 height:0/
+   opacity:0 而 expandOpen=true,下次点＋变关闭、看起来打不开 */
+let quickGen=0;
+function quickSettle(qb,gen){
+  if(gen!==quickGen)return;
+  if(expandOpen){qb.classList.add("show");
+    qb.style.height="";qb.style.opacity="";qb.style.transform="";}
+  placeBackBottom();
+}
 function quickHeightAnim(qb,fromH){
-  if(reducedMotion()){qb.style.height="";return;}
+  const gen=++quickGen;
+  if(reducedMotion()||!expandOpen){quickSettle(qb,gen);return;}
   const cap=parseFloat(getComputedStyle(qb).maxHeight)||innerHeight*.56;
-  const toH=Math.min(qb.scrollHeight,cap);
+  const toH=Math.max(1,Math.min(qb.scrollHeight,cap));
+  qb.getAnimations().forEach(a=>a.cancel());
   qb.style.height=fromH+"px";
   const a=qb.animate([{height:fromH+"px"},{height:toH+"px"}],
     {duration:380,easing:SPRING});
-  const done=()=>{qb.style.height="";placeBackBottom();};
+  const done=()=>quickSettle(qb,gen);
   a.onfinish=done;a.oncancel=done;setTimeout(done,460);
   placeBackBottom();setTimeout(placeBackBottom,420);
 }
 function setExpand(v){
   const qb=$("#quickBar"),plus=$("#plusBtn");if(!qb)return;
+  const gen=++quickGen;
   expandOpen=v;plus?.classList.toggle("open",v);
   qb.getAnimations().forEach(a=>a.cancel());
+  qb.style.opacity="";qb.style.transform="";
   if(v){
-    quickSub=null;renderQuickSub();
-    qb.classList.add("show");
+    quickSub=null;renderQuickSub();renderQuick();
+    qb.classList.add("show");qb.style.height="";
     const g=$("#quickGrid");g?.classList.remove("qkIn");void g?.offsetWidth;
     g?.classList.add("qkIn");
-    if(reducedMotion()){placeBackBottom();return;}
+    if(reducedMotion()){quickSettle(qb,gen);return;}
     const cap=parseFloat(getComputedStyle(qb).maxHeight)||innerHeight*.56;
-    const toH=Math.min(qb.scrollHeight,cap);
+    const toH=Math.max(1,Math.min(qb.scrollHeight,cap));
     qb.style.height="0px";
     const a=qb.animate(
       [{height:"0px",opacity:0,transform:"translateY(28px)"},
        {height:toH+"px",opacity:1,transform:"translateY(0)"}],
       {duration:420,easing:SPRING});
-    const done=()=>{qb.style.height="";placeBackBottom();};
+    const done=()=>quickSettle(qb,gen);
     a.onfinish=done;a.oncancel=done;setTimeout(done,500);
     placeBackBottom();setTimeout(placeBackBottom,460);
   }else{
-    if(reducedMotion()){qb.classList.remove("show");quickSub=null;renderQuickSub();
-      placeBackBottom();return;}
+    if(reducedMotion()){qb.classList.remove("show");qb.style.height="";
+      quickSub=null;renderQuickSub();placeBackBottom();return;}
     const fromH=qb.offsetHeight;
     const a=qb.animate(
       [{height:fromH+"px",opacity:1,transform:"translateY(0)"},
        {height:"0px",opacity:0,transform:"translateY(28px)"}],
       {duration:340,easing:DAWN_EXIT});
-    const done=()=>{if(expandOpen)return; /* 已重开:旧关闭动画取消回调不许藏面板 */
+    const done=()=>{if(gen!==quickGen||expandOpen)return;
       qb.classList.remove("show");qb.style.height="";
+      qb.style.opacity="";qb.style.transform="";
       quickSub=null;renderQuickSub();placeBackBottom();};
     a.onfinish=done;a.oncancel=done;setTimeout(done,420);
   }
@@ -7748,7 +7877,13 @@ function renderChat(){
     e.preventDefault();};
   ["#plusBtn","#quickBar","#trayBar"].forEach(sel=>
     $(sel)?.addEventListener("pointerdown",keepKb));
-  $("#plusBtn").onclick=()=>setExpand(!expandOpen);
+  /* ＋双路去重:pointerup 与 click 任一路被吞(keepKb 防夺焦点等)
+     都能展开,同一次点按只切换一次 */
+  let plusTapAt=0;
+  const plusTap=()=>{const now=Date.now();
+    if(now-plusTapAt<400)return;plusTapAt=now;setExpand(!expandOpen);};
+  $("#plusBtn").addEventListener("pointerup",plusTap);
+  $("#plusBtn").onclick=plusTap;
   $("#quickClose").onclick=closeQuickPanel;
   $("#msgs").addEventListener("pointerdown",closeQuickPanel);
   /* 滚动意图:程序滚动带标记直接忽略;其余 scroll 都是用户在读,
@@ -9381,7 +9516,8 @@ function sendChat(){
     row.querySelector(".bubble").insertAdjacentHTML("beforeend",
       `<div class="myAtts">${names.map(n=>`<span>${ic("doc",13)}${esc(n)}</span>`).join("")}</div>`);
   }
-  if(useTray){TRAY={n:0,names:[],items:[]};renderTray();}
+  if(useTray){TRAY={n:0,names:[],items:[]};
+    if(trayItems.length)trayUploadStart(trayItems);else renderTray();}
   syncSendBtn();
   if(document.body.classList.contains("kb-open")&&document.activeElement!==input)
     input.focus({preventScroll:true}); /* 发送保持键盘 */
@@ -9392,7 +9528,8 @@ function sendChat(){
     input.style.height="auto";
     input.style.height=Math.min(input.scrollHeight,96)+"px";
     saveDraft();
-    if(useTray){TRAY=traySnap;renderTray();}
+    if(useTray){trayUploadSettle(false);TRAY=traySnap;
+      setTimeout(renderTray,2700);}
     syncSendBtn();
     toast("发送失败，内容和附件已恢复");
   });
@@ -9684,6 +9821,8 @@ function handleNativeChat(p){
   if(pTurn!=null&&chatSession.turnId&&
      String(pTurn)!==String(chatSession.turnId))return;
   const sess=chatSession,bubble=sess.bubble;sess.gotCb=true;
+  if(sess.hadTray&&TRAY_UP&&TRAY_UP.state==="up"&&
+     (st==="thinking"||st==="streaming"||st==="done"))trayUploadSettle(true);
   if(sess.stopPending&&(st==="done"||st==="error"||
       (st==="stalled"&&CHAT_ERR_TERMINAL.has(String(p.reason||""))))){
     settleStopChat(sess,true,p);return;}
@@ -9762,6 +9901,7 @@ function handleNativeChat(p){
       addRetry(sess);}
     finishSession();
   }else if(st==="error"){
+    if(sess.hadTray)trayUploadSettle(false);
     finishChatError();
   }
   pinMsgsBottom();
@@ -9904,9 +10044,17 @@ function renderQuick(){
         }
         return;
       }
-      if(!moved)quickAction(quickItems[+btn.dataset.i][3]);
+      if(!moved){btn._qkTapAt=Date.now();
+        quickAction(quickItems[+btn.dataset.i][3]);}
     };
     btn.addEventListener("pointerup",end);
+    /* click 兜底:pointerup 被吞/取消时点按仍展开子页,与
+       pointerup 同一次点按去重,拖动排序后不误触发 */
+    btn.addEventListener("click",()=>{
+      if(dragging||moved)return;
+      if(Date.now()-(btn._qkTapAt||0)<500)return;
+      btn._qkTapAt=Date.now();
+      quickAction(quickItems[+btn.dataset.i][3]);});
     btn.addEventListener("pointercancel",()=>{
       clearTimeout(timer);
       if(dragging){dragging=false;quickDragging=false;btn.classList.remove("dragging");
@@ -10647,6 +10795,12 @@ function registerCallbacks(){
           :"已刷新未确认列表");}}
     const keys=new Set(PENDING_LIST.map(x=>x.bid+"|"+x.region));
     pendingSel=new Set([...pendingSel].filter(k=>keys.has(k)));
+    if(pendingFetch){
+      if(PENDING_LIST.length>=pendingFetch.target||
+         PENDING_HAS_MORE===false)pendingApplyFetch();
+      else bridge({action:"pendingList",
+        offset:PENDING_NEXT_OFFSET!=null?PENDING_NEXT_OFFSET:PENDING_LIST.length,
+        limit:500},{quiet:true});}
     state.pending=new Set(PENDING_LIST.map(x=>x.bid));
     /* 操作终态:校验类型/结果字段+行真消失,任意列表回调
        (如刷新)不许冒充入库/删除成功 */
