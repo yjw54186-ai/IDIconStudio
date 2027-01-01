@@ -1571,21 +1571,21 @@ html[data-mode="dark"] #miniProg{
 #songRecent button{background:color-mix(in srgb,var(--acc) 11%,transparent);color:var(--acc-d);
   border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:600}
 #songRecent button:active{transform:scale(.92)}
-.ssCover{width:40px;height:40px;border-radius:11px;flex:none;object-fit:cover;
+.ssCover{width:44px;height:44px;border-radius:12px;flex:none;object-fit:cover;
   background:color-mix(in srgb,var(--acc) 16%,transparent)}
-.ssDur{font-size:11.5px;color:var(--sub);flex:none}
+.ssDur{font-size:13px;color:var(--sub);flex:none}
 .ssPlay{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;
   background:var(--acc);color:var(--on-acc)}
 .ssEmpty{text-align:center;color:var(--sub);font-size:13px;line-height:1.7;padding:20px 8px 8px}
-.ssRow{display:flex;align-items:center;gap:11px;width:100%;text-align:left;padding:11px 12px;
+.ssRow{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:11px 12px;
   border-radius:14px;background:color-mix(in srgb,var(--card) 62%,transparent);
   box-shadow:inset 0 0 0 1px var(--line);margin-top:7px;
   animation:qkRise .42s var(--dawn-tide) both;animation-delay:calc(var(--i)*45ms)}
 .ssRow:active{transform:scale(.98)}
-.ssRow .qic2{width:38px;height:38px;border-radius:12px;flex:none;display:grid;place-items:center;color:#fff;
+.ssRow .qic2{width:44px;height:44px;border-radius:12px;flex:none;display:grid;place-items:center;color:#fff;
   background:linear-gradient(150deg,color-mix(in srgb,var(--acc) 78%,#fff),var(--acc))}
-.ssRow .qm{flex:1;min-width:0}.ssRow .qm b{font-size:13.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ssRow .qm span{font-size:11.5px;color:var(--sub);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ssRow .qm{flex:1;min-width:0}.ssRow .qm b{font-size:15px;font-weight:500;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ssRow .qm span{font-size:13px;margin-top:3px;color:var(--sub);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ssHint{font-size:11.5px;color:var(--sub);line-height:1.6;margin-top:11px}
 
 /* ===== build419 开屏动画·元素飞入组合(DawnUI,批准预览) =====
@@ -11394,21 +11394,17 @@ function openSongSearch(){
       <input id="songQ" maxlength="60" enterkeyhint="search"
         placeholder="输入歌名 / 歌手">
       <button id="songGo">搜索</button></div>
-    <button id="songLocal" style="display:flex;align-items:center;gap:9px;width:100%;
-      padding:11px 4px 3px;text-align:left">
-      <span class="ric" style="--c:var(--acc)">${ic("disc",18)}</span>
-      <span style="flex:1;min-width:0"><b style="font-size:14px;display:block">本地音乐</b>
-      <span style="font-size:12px;color:var(--sub)">Documents/Music 文件夹里的歌</span></span>
+    <button id="songLocal" class="ssRow" style="--i:0">
+      <span class="qic2">${ic("disc",18)}</span>
+      <span class="qm"><b>本地音乐</b>
+      <span>Documents/Music 文件夹里的歌</span></span>
       <span class="chev">${ic("chev",16)}</span></button>
-    <div style="margin-top:8px;padding-top:9px;border-top:1px solid var(--line)">
-      <div style="font-size:11.5px;color:var(--sub);font-weight:700;
-        letter-spacing:.04em;padding:0 4px">官方网页版</div>
-      <button id="songYoutube" style="display:flex;align-items:center;gap:9px;width:100%;
-        padding:9px 4px 3px;text-align:left;opacity:.92">
-        <span class="ric" style="--c:#8e8e93">${ic("globe",18)}</span>
-        <span style="flex:1;min-width:0"><b style="font-size:14px;display:block">YouTube Music</b>
-        <span style="font-size:12px;color:var(--sub)">官方网页版 · 需登录 · 不走原生播放器</span></span>
-        <span class="chev">${ic("chev",16)}</span></button></div>
+    <div class="ssRecentHead"><span>官方网页版</span></div>
+    <button id="songYoutube" class="ssRow" style="--i:1">
+      <span class="qic2">${ic("globe",18)}</span>
+      <span class="qm"><b>YouTube Music</b>
+      <span>官方网页版 · 需登录 · 不走原生播放器</span></span>
+      <span class="chev">${ic("chev",16)}</span></button>
     ${rec.length?`<div class="ssRecentHead"><span>最近搜过</span>
       <button id="songRecClear">清空</button></div>
     <div id="songRecent">${rec.map(q=>

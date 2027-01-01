@@ -34,6 +34,9 @@
   var lastPostedCount431 = -1, lastPostedCid431 = '', lastPostAt431 = 0;
   var repostLeft431 = 0, loginEvidenceAt431 = 0, lastNeedPostAt431 = 0;
   var pendingSend431 = null;
+  var loginConfirmSince458 = 0, loginConfirmHref458 = '';
+  var loginCodeEditAt458 = 0;
+  var lastMerged458 = null, lastMergedCid458 = '';
   var fileSending443 = false; /* 附件注入/chip等待/纯附件验证在途 */
   var sendBusySince443 = 0;
 
@@ -2971,6 +2974,57 @@
     return '';
   }
   function validConv332() { return !!convId333(); }
+  /* build458 Muse收不到回复(003829日志):虚拟列表窗口抖动
+     list 9->8->9,缩表轮直接上报,原生弱对齐保留旧模型,
+     新回复被旧模型盖住永不入屏。桥侧上报前先与上轮表做
+     锚点合并:窗前/窗后保留,窗内以新刮为准,匹配对取
+     正文更长者;缩表不删已抓到的新回复。切会话(cid变)
+     整表重置,不串台。 */
+  function fp458(m) {
+    return (m.role || '') + '|' +
+      String(m.content || '').replace(/\s+/g, ' ').slice(0, 120);
+  }
+  function merge458(list, cid) {
+    if (!list.length || cid !== lastMergedCid458 || !lastMerged458 ||
+        !lastMerged458.length) {
+      if (list.length) { lastMerged458 = list; lastMergedCid458 = cid; }
+      return list;
+    }
+    var old = lastMerged458, n = old.length, m = list.length;
+    if (m >= n && fp458(list[m - 1]) !== fp458(old[n - 1])) {
+      lastMerged458 = list; return list; /* 真增长/新尾,直报 */
+    }
+    var bestK = n - m, bestScore = -1, k, j, i, score;
+    for (k = -(m - 1); k <= n - 1; k++) {
+      score = 0;
+      for (j = 0; j < m; j++) {
+        i = k + j;
+        if (i >= 0 && i < n && fp458(old[i]) === fp458(list[j])) score++;
+      }
+      if (score > bestScore ||
+          (score === bestScore && k === n - m)) {
+        bestScore = score; bestK = k;
+      }
+    }
+    var need = Math.max(1, Math.floor(Math.min(n, m) / 2));
+    if (bestScore < need) { lastMerged458 = list; return list; }
+    var out = [];
+    for (i = 0; i < bestK && i < n; i++) out.push(old[i]);
+    for (j = 0; j < m; j++) {
+      i = bestK + j;
+      if (i >= 0 && i < n && fp458(old[i]) === fp458(list[j]) &&
+          String(old[i].content || '').length >
+            String(list[j].content || '').length)
+        out.push(old[i]); /* 变体缩水取长,不回退首段 */
+      else out.push(list[j]);
+    }
+    for (i = bestK + m; i < n; i++) if (i >= 0) out.push(old[i]);
+    if (out.length !== m)
+      diag('build458 桥侧合并防吞 刮回=' + m + ' 合并=' + out.length +
+           ' k=' + bestK + ' score=' + bestScore);
+    lastMerged458 = out;
+    return out;
+  }
   function scrapeMessages(force) {
     try {
       var cid333 = convId333();
@@ -2994,6 +3048,7 @@
         if (fb.length) { core.list = fb; fallback320 = 1; }
       }
       if (IN_FRAME && !core.list.length) return; /* 子框架空表不覆盖 */
+      if (!IN_FRAME) core.list = merge458(core.list, cid333);
       lastGroups = core.groups;
       var gs = generatingState(core.list, cid333, core.thinkHint);
       var asst = core.list.filter(function (m) {
@@ -3157,6 +3212,100 @@
         return btns[j];
     }
     return null;
+  }
+  /* Muse安全码已提交但页面不跳转:只认安全码页+验证码填满+
+     「正在确认」禁用钮三证据同现。正在输入/未填满/已进聊天
+     一律清计时,持续满5秒才刷新;同页5分钟最多刷2次防循环。 */
+  function loginCodeInputs458() {
+    return all('input').filter(function (el) {
+      var cs = style(el), r = rect(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' ||
+          r.width <= 0 || r.height <= 0) return false;
+      var hint = [attr(el, 'autocomplete'), attr(el, 'inputmode'),
+        attr(el, 'name'), attr(el, 'id'), attr(el, 'aria-label'),
+        attr(el, 'placeholder')].join(' ');
+      return /one-time-code|otp|security.?code|verification.?code|安全码|验证码/i
+          .test(hint) ||
+        (String(attr(el, 'maxlength')) === '1' &&
+         /numeric|decimal|tel/i.test(hint + ' ' + (el.type || ''))) ||
+        (/^\d{1,8}$/.test(String(el.value || '')) &&
+         !/password|email|search/i.test(el.type || ''));
+    });
+  }
+  function loginConfirmStuck458() {
+    if (IN_FRAME || !document.body) return false;
+    if (composer() || clAccountEvidence443()) return false;
+    var bodyText = flat(fullText(document.body)).slice(0, 6000);
+    if (!/输入安全码并登录|安全码|securitycode|verificationcode/i
+          .test(bodyText)) return false;
+    var inputs = loginCodeInputs458();
+    if (!inputs.length) return false;
+    var filled = inputs.every(function (el) {
+      return /\d/.test(String(el.value || ''));
+    });
+    var digitCount = inputs.reduce(function (n, el) {
+      return n + String(el.value || '').replace(/\D/g, '').length;
+    }, 0);
+    if (!filled || digitCount < 4) return false;
+    return all('button, [role="button"]').some(function (el) {
+      var cs = style(el), r = rect(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' ||
+          r.width <= 0 || r.height <= 0) return false;
+      var t = flat(label(el) || directText(el) || fullText(el));
+      return /^(正在确认|确认中|正在验证|验证中|confirming|verifying|pleasewait)[.…]*$/i
+          .test(t) && btnDisabled(el);
+    });
+  }
+  function loginConfirmWatch458() {
+    try {
+      if (!loginConfirmStuck458()) {
+        loginConfirmSince458 = 0;
+        loginConfirmHref458 = '';
+        return;
+      }
+      var now = Date.now();
+      /* 用户刚改过码就重新计时,不在输入中途刷新 */
+      if (loginCodeEditAt458 &&
+          now - loginCodeEditAt458 < 5000 &&
+          loginConfirmSince458 &&
+          loginConfirmSince458 < loginCodeEditAt458) {
+        loginConfirmSince458 = loginCodeEditAt458;
+        loginConfirmHref458 = location.href;
+        return;
+      }
+      if (!loginConfirmSince458 ||
+          loginConfirmHref458 !== location.href) {
+        loginConfirmSince458 = now;
+        loginConfirmHref458 = location.href;
+        return;
+      }
+      if (now - loginConfirmSince458 < 5000) return;
+      var key = 'daClaudeLoginReload458';
+      var rec = { at: 0, n: 0 };
+      try {
+        rec = JSON.parse(sessionStorage.getItem(key) || '{}') || rec;
+      } catch (e) {}
+      if (!rec.at || now - rec.at > 300000) rec = { at: now, n: 0 };
+      if (rec.n >= 2) return;
+      rec.n += 1;
+      rec.at = now;
+      try { sessionStorage.setItem(key, JSON.stringify(rec)); }
+      catch (e2) {}
+      loginConfirmSince458 = 0;
+      diag('Muse登录确认超5秒未跳转自动刷新 n=' + rec.n);
+      location.reload();
+    } catch (e3) {}
+  }
+  function daEnsureLoginConfirmWatch458() {
+    if (IN_FRAME || window.__daLoginConfirmWatch458) return;
+    window.__daLoginConfirmWatch458 = setInterval(
+      loginConfirmWatch458, 1000);
+    document.addEventListener('input', function (e) {
+      try {
+        if (e.target && loginCodeInputs458().indexOf(e.target) >= 0)
+          loginCodeEditAt458 = Date.now();
+      } catch (err) {}
+    }, true);
   }
   function checkLogin() {
     if (IN_FRAME) return false; /* build320 登录只认主框架 */
@@ -4673,7 +4822,7 @@
   }
   function startObserver() {
     if (!document.body) return;
-    if ((observer || window.__daObserver347) && window.__daObsBody346 === document.body) { daEnsureLoginPoll347(); return; } /*347 Observer单例守卫*/
+    if ((observer || window.__daObserver347) && window.__daObsBody346 === document.body) { daEnsureLoginPoll347(); daEnsureLoginConfirmWatch458(); return; } /*347 Observer单例守卫*/
     if (observer) { try { observer.disconnect(); } catch (e346) {} observer = null; }
     if (window.__daObserver347) { try { window.__daObserver347.disconnect(); } catch (e347) {} window.__daObserver347 = null; } /*347*/
     window.__daObsBody346 = document.body;
@@ -4686,6 +4835,7 @@
       diag('build319 observer异常 ' + (e && e.message || e));
     }
     daEnsureLoginPoll347(); /*347 登录轮询单例*/
+    daEnsureLoginConfirmWatch458();
     if (!pollTimer) {
       pollTimer = setInterval(function () {
         /* 生成中force一刮即可:旧版先false再true背靠背双刮,
