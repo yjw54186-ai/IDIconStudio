@@ -210,7 +210,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
             if pendingSeek > 1 {
                 player?.seek(to: CMTime(seconds: pendingSeek,
                                         preferredTimescale: 600),
-                             completionHandler: nil)
+                             completionHandler: { _ in })
                 position = pendingSeek
                 pendingSeek = 0
             }
@@ -317,7 +317,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
     }
     func seek(_ seconds: Double) {
         player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
-                     completionHandler: nil)
+                     completionHandler: { _ in })
         position = seconds
         publishNowPlaying()
     }
