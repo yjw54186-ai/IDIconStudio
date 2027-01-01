@@ -49,7 +49,7 @@
   --chip:color-mix(in srgb,var(--acc) 10%,#ececed);
   --dock:color-mix(in srgb,var(--acc) 8%,rgba(255,255,255,.70));
   --sh:color-mix(in srgb,var(--acc) 26%,rgba(20,20,24,.07));
-  --danger:#e5484d; --warn:#f08c00;
+  --danger:#e5484d; --warn:#f08c00; --lq-t:.5; /* 首帧缺省,applyGlassTint 写 body 内联覆盖 */
 }
 html[data-mode="dark"]{
   --bg:color-mix(in srgb,var(--acc) 12%,#101012);
@@ -394,7 +394,7 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 #chatMusicBtn.playing::after{content:"";position:absolute;right:5px;top:5px;width:7px;height:7px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 2px var(--card)}
 @keyframes discSpin{to{transform:rotate(360deg)}}
 .labBtn{height:38px;border-radius:19px;display:flex;align-items:center;gap:5px;padding:0 13px;flex:none;font-size:13px;font-weight:600}
-#msgs{flex:1;min-height:0;overflow-y:auto;padding:12px 12px 10px;display:flex;flex-direction:column;gap:14px}
+#msgs{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:12px 16px 10px;display:flex;flex-direction:column;gap:14px}
 /* build435 回到底部:纯文字形态,文字在上小∨在下,居中悬浮输入框上方,只上滑离开底部出现 */
 #chatBackBottom{position:absolute;left:50%;bottom:calc(146px + var(--sab)*.32);transform:translate(-50%,10px);
   padding:6px 18px;background:none;border:none;box-shadow:none;
@@ -414,10 +414,12 @@ html[data-mode="dark"] #chatBackBottom::before{background:radial-gradient(ellips
 #chatBackBottom.show{opacity:1;visibility:visible;pointer-events:auto;transform:translate(-50%,0);
   transition:opacity .25s ease,transform .3s var(--dawn-spring)}
 body.kb-open #chatBackBottom{bottom:calc(var(--kb,0px) + 62px)}
-.msg{display:flex;gap:9px;max-width:88%;animation:msgIn .3s var(--dawn-tide)}
+.msg{display:flex;gap:9px;max-width:88%;min-width:0;animation:msgIn .3s var(--dawn-tide)}
 @keyframes msgIn{from{opacity:0}to{opacity:1}}
 .msg.me{align-self:flex-end;flex-direction:row-reverse}
-.msg .mava{width:32px;height:32px;flex:none}
+.msg .bubble{min-width:0;flex:0 1 auto}
+.msg .mava{width:32px;height:32px;flex:none;margin-left:2px}
+.msg.me .uava{margin-right:2px}
 /* build411 两气泡统一 DawnUI 主题色+液态玻璃(同底同字色,靠左右/头像区分) */
 .bubble{padding:10px 13px;border-radius:20px;font-size:14.5px;line-height:1.55;color:var(--ink);
   background:linear-gradient(160deg,rgba(255,255,255,.38),rgba(255,255,255,.06) 42%,transparent 70%),
@@ -472,9 +474,13 @@ html[data-mode="dark"] .bubble{background:linear-gradient(160deg,rgba(255,255,25
 .mdTable th,.mdTable td{padding:6px 9px;text-align:left;white-space:nowrap;
   border-bottom:1px solid color-mix(in srgb,var(--acc) 18%,transparent)}
 .mdTable th{background:color-mix(in srgb,var(--acc) 14%,transparent);font-weight:700}
-.msgActs{display:flex;gap:6px;margin-top:7px}
-.msgActs button{font-size:11.5px;font-weight:700;color:var(--acc-d);
-  background:color-mix(in srgb,var(--acc) 13%,transparent);padding:4px 11px;border-radius:9px}
+.msgActs{display:flex;gap:6px;margin-top:6px}
+.msgActs button{position:relative;display:inline-flex;align-items:center;gap:4px;
+  height:28px;min-height:28px;padding:0 10px;border-radius:999px;
+  font-size:11.5px;font-weight:600;line-height:1;color:var(--sub);
+  background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.msgActs button svg{flex:none;opacity:.75}
+.msgActs button::after{content:"";position:absolute;inset:-8px -4px}
 .thinkLine{color:var(--sub);font-size:12.5px;margin-bottom:6px;white-space:pre-wrap}
 .errLine{color:var(--danger);font-size:13px;margin-top:8px;white-space:pre-wrap}
 .attAudio{width:100%;margin-top:8px;height:38px}
@@ -610,8 +616,10 @@ body.kb-open #kbDownBtn{width:36px;opacity:1;transform:none;pointer-events:auto;
 .chatEmpty{text-align:center;color:var(--sub);font-size:13px;line-height:1.75;padding:38px 26px}
 .chatNotice{align-self:center;background:var(--chip);color:var(--sub);font-size:12.5px;font-weight:500;
   padding:8px 14px;border-radius:14px;text-align:center;max-width:88%;line-height:1.55}
-.retryBtn{display:block;margin-top:9px;font-size:12.5px;font-weight:700;color:var(--acc);
-  background:color-mix(in srgb,var(--acc) 13%,transparent);padding:6px 14px;border-radius:10px}
+.retryBtn{position:relative;display:inline-flex;align-items:center;height:30px;min-height:30px;
+  margin-top:8px;font-size:12px;font-weight:600;color:var(--acc-d);
+  background:color-mix(in srgb,var(--acc) 12%,transparent);padding:0 12px;border-radius:999px}
+.retryBtn::after{content:"";position:absolute;inset:-7px -4px}
 
 /* build421 代码块对话内运行(DawnUI code-answer 适配):复制/运行在代码块上,
    输出在代码下方展开;展开模拟器为手机框预览,展开/关闭都有动画 */
@@ -625,8 +633,8 @@ body.kb-open #kbDownBtn{width:36px;opacity:1;transform:none;pointer-events:auto;
   background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.02))}
 .codeHead .cl{flex:1;min-width:0;font-size:11.5px;font-weight:800;letter-spacing:.08em;
   text-transform:uppercase;color:#9fe8bb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.codeBtn{flex:none;display:flex;align-items:center;gap:4px;font-size:12px;font-weight:700;
-  color:#e8ecf1;background:rgba(255,255,255,.10);padding:6px 11px;border-radius:999px;
+.codeBtn{position:relative;flex:none;display:flex;align-items:center;gap:4px;height:28px;min-height:28px;
+  font-size:11.5px;font-weight:600;color:#e8ecf1;background:rgba(255,255,255,.10);padding:0 10px;border-radius:999px;
   transition:transform .3s var(--dawn-squash),background .2s}
 .codeBtn:active{transform:scale(.9)}
 .codeBtn.run{background:var(--acc);color:var(--on-acc);box-shadow:0 4px 12px color-mix(in srgb,var(--acc) 55%,transparent)}
@@ -645,8 +653,9 @@ body.kb-open #kbDownBtn{width:36px;opacity:1;transform:none;pointer-events:auto;
 .codeOutHead{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:800;
   letter-spacing:.1em;color:#9fe8bb;margin-bottom:6px}
 .codeOutHead .sp{flex:1}
-.codeOutHead button{color:#c8d0da;font-size:11.5px;font-weight:700;padding:3px 8px;
-  border-radius:999px;background:rgba(255,255,255,.09)}
+.codeOutHead button{position:relative;height:26px;min-height:26px;color:#c8d0da;font-size:11px;
+  font-weight:600;padding:0 9px;border-radius:999px;background:rgba(255,255,255,.09)}
+.codeOutHead button::after{content:"";position:absolute;inset:-9px -4px}
 .codeLog{font:12px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;
   max-height:220px;overflow:auto;-webkit-user-select:text;user-select:text}
 .codeLog .lg-err{color:#ff9d9d}.codeLog .lg-warn{color:#ffd479}
@@ -1665,12 +1674,13 @@ body.kb-open #inputBar{border-radius:30px 30px 0 0;--gr:30px 30px 0 0}
 #tabPill{top:4px;height:58px;margin-top:0;border-radius:29px;
   background:rgba(255,255,255,.48);box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
 html[data-mode="dark"] #tabPill{background:rgba(255,255,255,.14)}
-.tab{flex:1;height:58px;padding:0;gap:1px;font-size:10px;border-radius:29px;
+.tab{flex:1;height:58px;padding:0;gap:1px;font-size:10px;line-height:1.15;border-radius:29px;
+  justify-content:center;align-items:center;text-align:center;
   transition:color .3s,transform .3s var(--dawn-spring)}
-.tab svg{transition:transform .38s var(--dawn-spring)}
+.tab svg{display:block;flex:none;transition:transform .38s var(--dawn-spring)}
 .tab.on{color:var(--ink)}
 html[data-mode="dark"] .tab.on{color:var(--ink)}
-.tab.on svg{transform:translateY(-1.5px) scale(1.1)}
+.tab.on svg{transform:scale(1.1)}
 #tabCenter{flex:none;width:56px;height:56px;border-radius:50%;
   transition:transform .38s var(--dawn-spring),box-shadow .3s}
 #tabCenter.on{transform:scale(1.06);box-shadow:0 0 0 3px var(--acc),
@@ -1782,12 +1792,10 @@ html[data-mode="dark"] .srcForm input{background:rgba(255,255,255,.12)}
 #quickClose,#songClose,.drawerClose,.ssPlay{width:44px;height:44px}
 .miniBtn,.recHead button,.hotwords button,.grpChips button,
 #idFoot .ops button,.pack .pfoot button,.qseg button,.seg button,
-.codeBtn,.codeOutHead button,.msgActs button,.trayClear,.qsubBack,
+.trayClear,.qsubBack,
 .ssRecentHead button,#songRecent button,#songGo,.codeInputRow button,
 .histRow button{min-height:44px}
-.codeBtn{padding:6px 14px}
-.codeOutHead button{padding:3px 12px}
-.msgActs button{padding:4px 14px}
+/* 气泡/代码操作钮视觉小胶囊,命中区靠::after扩,不撑气泡 */
 .srcChip{min-height:44px;padding:6px 14px}
 .thinkBox .thHead{min-height:44px}
 .histDel{width:44px;min-height:44px}
@@ -2080,7 +2088,7 @@ body.no-glass #toast{background:rgba(28,28,30,.88)}
    (0=透明端 1=色调端,原生推 __onNativeGlass;读不到用 App 内
    滑杆手动),全部参数线性插值,不写死通透档。浅/深/白色主题 --- */
 body.liquid{
-  --lq-t:.5;
+  /* --lq-t 由 applyGlassTint 写在 body 内联,此处不再定义默认值盖住跟随值 */
   --lq-blur:calc(8px + var(--lq-t)*10px);
   --lq-blur-strong:calc(12px + var(--lq-t)*12px);
   --lq-sat:calc(2.1 - var(--lq-t)*.45);
@@ -2097,7 +2105,7 @@ body.liquid{
   --lq-sh:0 14px 38px rgba(20,20,24,.16),0 2px 8px rgba(20,20,24,.08),
     inset 0 1px 0 rgba(255,255,255,.98),inset 0 -1px 0 rgba(255,255,255,.42),
     inset 1px 0 0 rgba(255,255,255,.50),inset -1px 0 0 rgba(255,255,255,.28),
-    inset 0 0 0 .5px rgba(255,255,255,.35),inset 0 2px 6px rgba(255,255,255,.28),inset 0 -2px 6px rgba(255,255,255,.18);
+    inset 0 0 0 .5px rgba(255,255,255,.35),inset 0 2px 6px rgba(255,255,255,.28),inset 0 -2px 6px rgba(255,255,255,.18),inset 0 0 0 1px rgba(60,60,67,.10);
   --lq-sh-sm:0 6px 18px rgba(20,20,24,.12),
     inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(255,255,255,.38),
     inset 1px 0 0 rgba(255,255,255,.42),inset -1px 0 0 rgba(255,255,255,.22)}
@@ -2156,6 +2164,9 @@ body.liquid .qsubBack,body.liquid .retryBtn,body.liquid .sqBtn,body.liquid .draw
 body.liquid .histClear,body.liquid .deskWallBtn,body.liquid .whBtns button{
   background:var(--lq-nested);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm);
   color:var(--ink);-webkit-backdrop-filter:none;backdrop-filter:none}
+body.liquid .msgActs button{background:color-mix(in srgb,var(--ink) 5%,transparent);
+  border:.5px solid var(--lq-brd);box-shadow:none;color:var(--sub)}
+body.liquid .codeBtn{box-shadow:none}
 body.liquid .miniBtn{color:var(--acc-d)}
 body.liquid .miniBtn.dangerBtn{color:var(--danger)}
 /* 填充型主按钮/发送/选中片:主题色染色液态,文字 --on-acc 保对比 */
@@ -2244,7 +2255,46 @@ body.theming .chip,body.theming input,body.theming textarea{
   transition:background .38s var(--dawn-tide),color .38s var(--dawn-tide),
   border-color .38s var(--dawn-tide),box-shadow .38s var(--dawn-tide)}
 /* 白色主题浅色:液态边改中性发丝,白底上轮廓不糊(按钮底仍 ink) */
-html[data-theme="white"][data-mode="light"] body.liquid{--lq-brd:rgba(60,60,67,.20)}
+html[data-theme="white"][data-mode="light"] body.liquid{--lq-brd:rgba(60,60,67,.28)}
+/* 开档环境光:底色给可折射的内容(主题色光晕),否则白主题白玻璃
+   压白底完全看不见通透;关档恢复原淡底。壁纸背景时不叠 */
+body.liquid:not(.wall-bg) #app{background:
+  radial-gradient(520px 380px at 12% 8%,color-mix(in srgb,var(--acc) 20%,transparent),transparent 70%),
+  radial-gradient(560px 420px at 88% 30%,color-mix(in srgb,var(--acc) 14%,#7fb2ff 10%),transparent 72%),
+  radial-gradient(620px 460px at 50% 96%,color-mix(in srgb,var(--acc) 18%,transparent),transparent 72%),
+  linear-gradient(180deg,color-mix(in srgb,var(--acc) 8%,transparent),transparent 34%,transparent 70%,color-mix(in srgb,var(--acc) 9%,transparent)),var(--bg)}
+html[data-mode="dark"] body.liquid:not(.wall-bg) #app{background:
+  radial-gradient(520px 380px at 12% 8%,color-mix(in srgb,var(--acc) 26%,transparent),transparent 70%),
+  radial-gradient(560px 420px at 88% 30%,color-mix(in srgb,var(--acc) 18%,#3a5a8c 12%),transparent 72%),
+  radial-gradient(620px 460px at 50% 96%,color-mix(in srgb,var(--acc) 22%,transparent),transparent 72%),var(--bg)}
+/* 方框边框根治(两档):液态通用按钮规则曾给无圆角的 #miniPlay
+   (.sqBtn 44x44 纯图标钮)套上边框+阴影,顶部播放钮露方框;
+   同类无圆角却被套液态面/按压底的控件一并收口。嵌套在胶囊
+   内的纯图标钮两档都透明无边无影,命中区保留;其余补胶囊/
+   圆角,壁纸卡与代码头不叠矩形面(缩略图/代码卡已有圆角)。 */
+body.liquid button,body.no-glass button,
+body.liquid input,body.no-glass input,
+body.liquid textarea,body.no-glass textarea,
+body.liquid select,body.no-glass select{outline:none}
+body.liquid button,body.no-glass button{
+  -webkit-appearance:none;appearance:none}
+body.liquid #searchPill #miniPlay,body.no-glass #searchPill #miniPlay,
+body.liquid #searchPill #miniNext,body.no-glass #searchPill #miniNext{
+  background:none;border:none;box-shadow:none;outline:none;border-radius:50%}
+body.liquid #searchPill #miniSearch,body.no-glass #searchPill #miniSearch{
+  border:none;box-shadow:none;outline:none;border-radius:50%}
+#miniPlay .sqFace{border:none;box-shadow:none;border-radius:50%}
+body.liquid .trayClear,body.liquid .chip{border-radius:999px}
+body.liquid .profile,body.liquid .stats,body.liquid .grid4{
+  border-radius:var(--r-card)}
+body.liquid .wallCard,body.liquid .codeOutHead{
+  background:none;border:none;box-shadow:none}
+body.liquid .srcForm input,body.liquid #idQ,body.liquid #bindQ,
+body.liquid #srcUrl,body.liquid #colorHex,body.liquid #promptSheetInput,
+body.liquid #qPhraseNew,body.liquid .phraseAdd input{border-radius:999px}
+body.liquid #batchBox,body.liquid #promptText{border-radius:24px}
+body.liquid .codeInputRow{border-radius:18px}
+.idrow,.srcPkg,.certLine,.signStep{border-radius:16px}
 /* 降低透明度:开档也整层实色回退 */
 @media (prefers-reduced-transparency:reduce){
   body.liquid .glass,body.liquid #sheet,body.liquid .drawer,body.liquid #songSearch,
@@ -2351,6 +2401,7 @@ const P={
  next:'<path d="M6 6l8 6-8 6z" fill="currentColor" stroke="none"/><rect x="16" y="6" width="2.6" height="12" rx="1" fill="currentColor" stroke="none"/>',
  prev:'<path d="M18 6l-8 6 8 6z" fill="currentColor" stroke="none"/><rect x="5.4" y="6" width="2.6" height="12" rx="1" fill="currentColor" stroke="none"/>',
  disc:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.6"/>',
+ copy:'<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/>',
  info:'<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="8" r="1.1" fill="currentColor"/>',
 };
 const ic=(n,s=20)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${P[n]||""}</svg>`;
@@ -2603,6 +2654,7 @@ function glassTintLabel(){
   const t=state.glassTint;
   return t<=.02?"透明":t>=.98?"色调":Math.round(t*100)+"%";}
 function applyGlassTint(){
+  document.body.style.setProperty("--lq-t",String(state.glassTint));
   document.documentElement.style.setProperty("--lq-t",String(state.glassTint));
   const sl=$("#glassTintRange"),lab=$("#glassTintLab"),fol=$("#glassFollowBtn");
   if(sl&&document.activeElement!==sl)sl.value=String(Math.round(state.glassTint*100));
@@ -4399,7 +4451,7 @@ function openSignSheet(app,keep){
    检查 GitHub Release 最新版 -> 下载后用自己的证书签名安装
    (openSignSheet 原生 signInstall 流程)。
    仓库私密时未授权请求会 404,如实提示,不假装无更新。 */
-const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=437;
+const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=438;
 let _updChecking=false,_updInfo=null;
 function updParseBuild(rel){
   /* 旧 workflow 标签/标题写死 build415-日期 前缀,不是真版本号
@@ -6174,6 +6226,9 @@ let followMsgs=true,followRaf=0;
 const chatScrollByAi={},chatScrollByConv={},chatConvKey={};
 let chatProgTop=-1,chatProgAt=0,chatTouching=false,pendingConvRestore=null;
 const ignoreChatAi=new Set(),chatCache={},lastStopAt={};
+/* 清除/新建代次守卫:gen 每次清除+1,guard 期间原生迟推的旧消息
+   列表一律丢弃防复活;用户主动切历史/发新消息才解除 */
+let chatClearGen=0,chatHistKey="",chatClearGuard=null;
 
 /* ===== build408 快捷面板:菜单 ⇄ 子页(面板内展开,不弹系统界面) =====
    关子页只回快捷菜单,不全关;全关只走 ＋ / 点聊天区 / 面板下滑 / 收起钮。
@@ -6539,8 +6594,8 @@ function renderChat(){
      自动收起(日志实测四次),非用户操作。记录聚焦时刻与主动收起
      意图,__onKeyboard 收键盘时若聚焦后2.5s内且非主动收起,
      自动恢复焦点一次(每分钟最多2次,不与用户手势打架)。 */
-  input.addEventListener("focus",()=>{window.__kbFocusAt=Date.now();
-    window.__kbExplicitHide=false;});
+  input.addEventListener("focus",()=>{if(window.__kbRefocusing)return;
+    window.__kbFocusAt=Date.now();window.__kbExplicitHide=false;});
   const hideKb=()=>{window.__kbExplicitHide=true;input.blur();if(document.activeElement===input)
     document.activeElement.blur();};
   $("#kbDownBtn").onclick=hideKb;
@@ -7095,7 +7150,7 @@ function renderBubbleText(bubble,text){
 function addCopyAct(bubble,text){
   if(!text||bubble.querySelector(".msgActs"))return;
   const acts=document.createElement("div");acts.className="msgActs";
-  const b=document.createElement("button");b.type="button";b.textContent="复制";
+  const b=document.createElement("button");b.type="button";b.innerHTML=ic("copy",13)+"<span>复制</span>";
   b.dataset.copyMsg="1";acts.appendChild(b);
   bubble.appendChild(acts);
 }
@@ -7571,15 +7626,60 @@ function showChatEmpty(){
     hasBridge()?"":"<br>浏览器预览无法发送，请在 App 内使用 Chat"}</div>`;
 }
 function clearChatView(){
+  /* 同步清 DOM:旧版先播淡出、收尾守卫查 .msg 必然查到旧消息
+     而自我否决,永远不清。现立即清空,空状态淡入。 */
   resetChatScroll(); /* 新/清空对话:回底跟随,旧未读计数清零 */
-  const box=$("#msgs");if(!box){showChatEmpty();return;}
-  if(matchMedia("(prefers-reduced-motion: reduce)").matches||!box.children.length||!box.animate){box.innerHTML="";showChatEmpty();return;}
-  const a=box.animate([{opacity:1,transform:"none"},
-    {opacity:0,transform:"translateY(14px)"}],{duration:260,easing:DAWN_EXIT});
-  let done=false;const fin=()=>{if(done)return;done=true;
-    if(box.querySelector(".msg"))return; /* 历史已回填,动画收尾不许抹掉 */
-    box.innerHTML="";showChatEmpty();};
-  a.onfinish=fin;a.oncancel=fin;setTimeout(fin,340);}
+  const box=$("#msgs");if(!box){showChatEmpty();return true;}
+  box.getAnimations?.().forEach(a=>a.cancel());
+  box.innerHTML="";showChatEmpty();
+  const empty=box.querySelector("#chatEmpty");
+  if(empty&&empty.animate&&
+     !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    empty.animate([{opacity:0,transform:"translateY(10px)"},
+      {opacity:1,transform:"none"}],{duration:300,easing:DAWN_TIDE});
+  return !box.querySelector(".msg");}
+function curConvInfo(ai){
+  const cid=chatConvKey[ai]||"";
+  const act=(HIST[ai]||[]).find(h=>h.active)||
+    (cid?(HIST[ai]||[]).find(h=>h.cid===cid):null);
+  const id=cid||(act?act.cid:""),title=act?act.title:"";
+  /* 主聊天(账号侧无可删对话):muse-main/*-main/根路径/标题主聊天;
+     Muse 未知 cid 默认主聊天,只新建不承诺删除 */
+  const main=id==="muse-main"||id==="/"||id==="main"||
+    (/^[^-/]+-main$/.test(id))||title==="主聊天"||
+    (!id&&state.ai==="muse");
+  return {cid:id,title,main};}
+function resetChatClearState(ai,gen){
+  delete chatCache[state.ai];delete chatConvKey[ai];
+  delete chatScrollByAi[state.ai];
+  pendingConvRestore=null;chatHistKey="";
+  chatClearGuard={ai,gen,until:Date.now()+8000};
+  ignoreChatAi.delete(ai);}
+/* 统一清除/新建:mode=clear 清除对话,new 新建对话。
+   主聊天清除=清屏+新建(记录保留历史);非主有 cid 真删当前再
+   新建(原生 hostDelete 当前自动 hostNew);无 cid 只新建,不假报
+   已删除。toast 只在 DOM 真空后弹。 */
+function startChatClear(mode){
+  if(chatSession){toast(mode==="clear"
+    ?"正在回复，先停止再清除对话":"正在回复，先停止再新建对话");
+    return false;}
+  const ai=aiIdx(),info=curConvInfo(ai),gen=++chatClearGen;
+  const del=mode==="clear"&&!info.main&&!!info.cid;
+  const ok=del
+    ?bridge({action:"chatDelete",ai,cid:info.cid,gen,clearCurrent:1},
+        {preview:"需在 App 内清除对话"})
+    :bridge({action:"chatNew",ai,gen,main:info.main?1:0},
+        {preview:mode==="clear"?"需在 App 内清除对话":"需在 App 内新建对话"});
+  if(!ok)return false;
+  if(HIST[ai])HIST[ai]=del?HIST[ai].filter(h=>h.cid!==info.cid)
+    :HIST[ai].map(h=>({...h,active:false}));
+  resetChatClearState(ai,gen);
+  if(!clearChatView()){toast("清除失败，消息还在，请重试");return false;}
+  toast(mode==="clear"
+    ?(info.main?"主聊天不能删除，已新建对话，记录保留在历史里"
+      :del?"对话已删除，已新建对话":"已新建对话")
+    :(info.main?"已新建对话，主聊天记录保留在历史里":"已新建对话"));
+  return true;}
 function addNotice(text){
   const box=$("#msgs");if(!box)return;
   box.querySelector("#chatEmpty")?.remove();
@@ -7628,6 +7728,7 @@ function sendChat(){
   /* build431 假成功修复:桥不存在时不清空输入/附件、不落
      已发送气泡,内容原样留着。桥发送失败走 rollback 同理。 */
   if(!hasBridge()){toast("需在 App 内使用 Chat，内容已保留");return;}
+  if(chatClearGuard&&chatClearGuard.ai===aiIdx())chatClearGuard=null;
   const trayNames=[...(TRAY.names||[])];
   const traySnap={n:TRAY.n,names:[...(TRAY.names||[])],
     items:Array.isArray(TRAY.items)?[...TRAY.items]:[]};
@@ -8014,11 +8115,7 @@ function reviveRetry(btn){
 function quickAction(x){
   const input=$("#chatInput");if(!input)return;
   if(x==="clearEdit"){input.value="";input.dispatchEvent(new Event("input"));toast("已清空编辑");return;}
-  if(x==="clearChat"){
-    if(chatSession){toast("正在回复，先停止再清除对话");return;}
-    if(!bridge({action:"chatNew",ai:aiIdx()},{preview:"需在 App 内清除对话"}))return;
-    clearChatView();delete chatCache[state.ai];
-    toast("对话已清除");return;}
+  if(x==="clearChat"){startChatClear("clear");return;}
   if(x==="deepThink"){setToggle("thinking",!curToggle().thinking);return;}
   if(x==="webSearch"){setToggle("webSearch",!curToggle().web);return;}
   /* build408 全部面板内展开,不弹系统 sheet/原生面板 */
@@ -8268,6 +8365,7 @@ function renderHistList(d,ai,name){
     delete chatCache[state.ai];
     if(bridge({action:"chatSwitch",ai,cid:b.dataset.cid},
         {preview:"需在 App 内切换历史对话"})){
+      chatClearGen++;chatClearGuard=null;chatHistKey="";
       chatConvKey[ai]=b.dataset.cid;
       pendingConvRestore={ai,cid:b.dataset.cid};
       clearChatView();addNotice("正在加载历史对话…");
@@ -8305,18 +8403,17 @@ function renderHistDrawer(d){
     drawerConfirm(d,`清除 ${name} 全部历史`,
       `只清除 ${name} 的 ${cids.length} 条历史？其他 AI 不受影响，此操作不可恢复。`,()=>{
       if(chatSession){toast("正在回复，先停止再清除历史");return;}
-      if(!bridge({action:"chatDelete",ai,cids},{preview:"需在 App 内清除历史"}))return;
+      const gen=++chatClearGen;
+      if(!bridge({action:"chatDelete",ai,cids,gen,clearCurrent:1},
+          {preview:"需在 App 内清除历史"}))return;
       HIST[ai]=[];histQuery="";
-      delete chatCache[state.ai];clearChatView();
-      renderHistDrawer(d);toast(name+" 历史已清除");},
+      resetChatClearState(ai,gen);
+      const empty=clearChatView();
+      renderHistDrawer(d);
+      toast(empty?name+" 历史已清除":"历史已清除，当前消息还在，请重试");},
       "只清 "+name);};
   d.querySelector("#newChat").onclick=()=>{
-    closeOverlays();
-    if(chatSession){toast("正在回复，先停止再新建对话");return;}
-    if(!bridge({action:"chatNew",ai},{preview:"需在 App 内新建对话"}))return;
-    ignoreChatAi.delete(ai);
-    delete chatCache[state.ai];
-    clearChatView();};
+    closeOverlays();startChatClear("new");};
   d.scrollTop=_dst;
 }
 function accountOf(idx){
@@ -8368,12 +8465,7 @@ function renderDrawerR(d){
     else if(k==="prompt")openPromptSheet();
     else openQuotaSheet();});
   d.querySelector("#clearChat").onclick=()=>{
-    closeOverlays();
-    if(chatSession){toast("正在回复，先停止再清空");return;}
-    if(!bridge({action:"chatNew",ai:aiIdx()},{preview:"需在 App 内新建对话"}))return;
-    ignoreChatAi.delete(aiIdx());
-    delete chatCache[state.ai];
-    clearChatView();};
+    closeOverlays();startChatClear("clear");};
   d.scrollTop=_dst;
 }
 function renderDrawerRIfOpen(){
@@ -8615,18 +8707,27 @@ function registerCallbacks(){
   window.__onNativeChat=handleNativeChat;
   /* 历史对话回填:原生切对话后分三次推消息列表,内容不变不重绘,
      进行中会话/别的 AI 不覆盖当前视图 */
-  let lastHistKey="";
   window.__onNativeChatMessages=p=>{
     if(!p||typeof p!=="object"||chatSession)return;
     const ai=typeof p.ai==="number"?p.ai:aiIdx();
     if(ai!==aiIdx())return;
     const list=(Array.isArray(p.list)?p.list:[]).slice(-300); /* 超长历史只渲染最近300条防卡死 */
+    /* 原生清除确认(空列表+gen):只认当前代次;用户已发新消息
+       (.msg 存在)不许抹掉。守卫保留到过期,防迟推旧表复活 */
+    if(p.cleared){
+      if(chatClearGuard&&chatClearGuard.ai===ai&&
+         (typeof p.gen!=="number"||p.gen===chatClearGuard.gen)&&
+         !$("#msgs")?.querySelector(".msg"))clearChatView();
+      return;}
+    if(chatClearGuard&&chatClearGuard.ai===ai&&list.length&&
+       Date.now()<chatClearGuard.until&&!pendingConvRestore)
+      return; /* 清除后迟推旧列表丢弃 */
     let _h=0;const _raw=JSON.stringify(list);
     for(let i=0;i<_raw.length;i++)_h=(Math.imul(_h,31)+_raw.charCodeAt(i))|0;
     const key=ai+":"+list.length+":"+_raw.length+":"+_h;
     const box=$("#msgs");if(!box)return;
-    if(key===lastHistKey&&box.querySelector(".msg"))return;
-    lastHistKey=key;
+    if(key===chatHistKey&&box.querySelector(".msg"))return;
+    chatHistKey=key;
     /* build433 回填不拽人:原生分多次推同一对话,旧版每次重建+
        逐条 followAgain,用户已上翻读历史也被拽回底部。现:切对话
        首推恢复该对话阅读位(无记录=新对话回底);同对话后续推送
@@ -8815,7 +8916,7 @@ let kbOpen=false,baseIH=window.innerHeight,baseIW=window.innerWidth;
    键盘顶边,输入栏完整露出;高度过渡用键盘同款时长同步动画。
    原生高度有效期间 visualViewport 更新一律不覆盖。 */
 let nativeKb=-1; /* -1=未收到原生值,走 vv 兜底;>0 键盘开;=0 已收 */
-let kbPendingTimer=0;
+let kbPendingTimer=0,kbNativeSeen=false,kbLastH=0,kbHideTimer=0,vvRaf=0;
 window.__onKeyboard=(h,dur,topY,screenH)=>{
   h=Number(h);if(!isFinite(h)||h<0)return;
   dur=Number(dur);if(!isFinite(dur)||dur<=0||dur>2)dur=.25;
@@ -8825,11 +8926,30 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
   if(h>40&&h<140&&!kbOpen){clearTimeout(kbPendingTimer);
     kbPendingTimer=setTimeout(()=>window.__onKeyboard(h,dur,topY,screenH),130);return;}
   clearTimeout(kbPendingTimer);
+  if(h>40)clearTimeout(kbHideTimer);
+  /* 闪屏根治1:第三方键盘/焦点被抢时先报 h=0 又立刻报回大帧,
+     立即应用收起会让 Dock/输入栏来回跳(录屏连闪)。非主动收起
+     且在聊天页时,收起帧先等 220ms,有大帧来就取消,只动画一次。 */
+  if(h<=40&&kbOpen&&!window.__kbExplicitHide&&
+     document.querySelector("#scr-chat.on")&&!window.__kbHideBypass){
+    clearTimeout(kbHideTimer);
+    kbHideTimer=setTimeout(()=>{window.__kbHideBypass=true;
+      window.__onKeyboard(h,dur,topY,screenH);
+      window.__kbHideBypass=false;},220);return;}
+  /* 重复帧(双事件同高度)直接丢,不重启动画/自愈计时 */
+  if(kbOpen&&h>40&&Math.abs(h-kbLastH)<2)return;
   wlog("键盘",`原生 h=${h} topY=${topY} screenH=${screenH} inner=${innerWidth}x${innerHeight} vv=${window.visualViewport?Math.round(visualViewport.height)+"/"+Math.round(visualViewport.offsetTop):"-"} baseIH=${baseIH}`);
   const app=$("#app");if(!app)return;
-  nativeKb=h;
+  nativeKb=h;kbNativeSeen=true;
   const root=document.documentElement.style;
-  root.setProperty("--kbdur",(dur||.25)+"s"); /* 全界面与键盘同速 */
+  /* 闪屏根治2:日志 h=341→358 两段帧,第二段若再走 .25s 过渡
+     输入栏就重复跳一次。已开状态下小幅修正(<=40px)瞬时贴合,
+     只有开/收与大跳变才走键盘同速动画。 */
+  const kbSnap=kbOpen&&h>40&&Math.abs(h-kbLastH)<=40;
+  root.setProperty("--kbdur",kbSnap?"0s":(dur||.25)+"s");
+  if(kbSnap)requestAnimationFrame(()=>requestAnimationFrame(
+    ()=>root.setProperty("--kbdur",(dur||.25)+"s")));
+  kbLastH=h;
   /* build404:全高基线只增不减——收键盘动画期 innerHeight 仍矮,
      旧代码拿它覆盖 baseIH,下次 baseIH-键盘高重复扣减,输入栏
      悬空大片空白。优先用原生键盘顶边绝对 Y 换算可见高。 */
@@ -8873,8 +8993,11 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
       wlog("键盘校准",`输入栏底=${Math.round(bottom)} 键盘顶=${Math.round(target)} 差=${Math.round(diff)} scrollY=${Math.round(window.scrollY||0)}`);
       if(Math.abs(diff)>6&&Math.abs(diff)<120&&target>0){
         const nv=Math.max(220,Math.min(fullH,target+diff));
+        root.setProperty("--kbdur","0s"); /* 校准瞬时贴合,不再跳一次 */
         root.setProperty("--vvh",nv+"px");
-        root.setProperty("--kb",Math.max(0,fullH-nv)+"px");}
+        root.setProperty("--kb",Math.max(0,fullH-nv)+"px");
+        requestAnimationFrame(()=>requestAnimationFrame(
+          ()=>root.setProperty("--kbdur",(dur||.25)+"s")));}
     },(dur||.25)*1000+120);
   }else{
     root.setProperty("--vvh",fullH+"px");
@@ -8888,10 +9011,10 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
          一次聚焦最多恢复一次、最多占一次配额,重复事件
          直接跳过,不再把每分钟2次配额烧在同一事件上。 */
       const focusAt=window.__kbFocusAt||0;
-      window.__kbRefocusLog=(window.__kbRefocusLog||[]).filter(t=>now-t<60000);
+      window.__kbRefocusLog=(window.__kbRefocusLog||[]).filter(t=>now-t<30000);
       if(inp&&!window.__kbExplicitHide&&focusAt&&
          window.__kbRefocusFor!==focusAt&&
-         now-focusAt<2500&&window.__kbRefocusLog.length<2&&
+         now-focusAt<2500&&window.__kbRefocusLog.length<1&&
          document.querySelector("#scr-chat.on")){
         window.__kbRefocusFor=focusAt;
         window.__kbRefocusLog.push(now);
@@ -8901,8 +9024,10 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
           if(document.querySelector("#scr-chat.on")&&
              !window.__kbExplicitHide&&
              window.__kbRefocusFor===focusAt&&
-             document.activeElement!==inp)
-            inp.focus({preventScroll:true});},380);
+             document.activeElement!==inp){
+            window.__kbRefocusing=true; /* 不刷新 focusAt,防恢复→再收→再恢复循环闪 */
+            inp.focus({preventScroll:true});
+            setTimeout(()=>{window.__kbRefocusing=false;},800);}},380);
       } }
     setTimeout(()=>{baseIH=Math.max(baseIH,window.innerHeight);},500);
   }
@@ -8911,10 +9036,21 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
 function updateViewport(){
   const vv=window.visualViewport,ih=window.innerHeight;
   if(window.innerWidth!==baseIW){baseIW=window.innerWidth;
-    if(!kbOpen){baseIH=ih;nativeKb=-1;}} /* 键盘开着旋转:等原生新帧,不让 vv 覆盖 */
+    if(!kbOpen){baseIH=ih;
+      if(kbNativeSeen){const r=document.documentElement.style;
+        r.setProperty("--kbdur","0s");r.setProperty("--vvh",ih+"px");
+        r.setProperty("--vvtop","0px");r.setProperty("--kb","0px");}}}
   else if(!kbOpen)baseIH=Math.max(baseIH,ih);
-  if(nativeKb>40)return; /* build409:键盘几何只听原生 topY,vv 不覆盖 */
-  if(nativeKb===0&&Date.now()-(window.__kbHideAt||0)<1400)return; /* build416 vv滞后不重开,Dock不闪 */ /* 收键盘动画期 vv 滞后不重开 */
+  /* 闪屏根治3:原生帧到过一次后 vv 永不参与几何。旧版收键盘
+     1400ms 守卫过期后 vv 滞后值会重开 kb-open,Dock 闪回又闪走;
+     vv resize/scroll 高频跳变逐个带过渡也是重复跳的来源。 */
+  if(kbNativeSeen)return;
+  if(vvRaf)return; /* vv 兜底合并到动画帧,只应用最新值 */
+  vvRaf=requestAnimationFrame(()=>{vvRaf=0;updateViewportNow();});
+}
+function updateViewportNow(){
+  const vv=window.visualViewport,ih=window.innerHeight;
+  if(kbNativeSeen)return;
   let vvh=ih,top=0,kb=0;
   if(vv){vvh=vv.height;top=vv.offsetTop||0;
     kb=Math.max(0,ih-vv.height-top);}
@@ -8923,6 +9059,7 @@ function updateViewport(){
   const shrunk=Math.max(0,baseIH-ih);
   const kbSignal=Math.max(kb,shrunk);
   const root=document.documentElement.style;
+  root.setProperty("--kbdur","0s"); /* vv 本身逐帧变,跟随不叠过渡 */
   root.setProperty("--vvh",vvh+"px");
   root.setProperty("--vvtop",top+"px");
   root.setProperty("--kb",kb+"px");

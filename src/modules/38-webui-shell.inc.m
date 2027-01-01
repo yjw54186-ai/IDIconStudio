@@ -200,6 +200,8 @@ static int g_wuiMusicWebPlaying, g_wuiMusicWebMinimized, g_wuiMusicWebPollN;    
 static int  g_wuiLoginAI = -1;  /* 容器里当前 AI,-1=未展开 */
 static id_t wuiBridgeEnsure(void);
 static id_t g_wuiDyBox, g_wuiDyWeb; /* build433 网页抖音层(纯视频+手势子界面) */
+static int g_wuiDyVisible; /* 抖音层在场:压原生 Dock/Muse 头像,防透出 */
+static int g_wuiDyGen;     /* 收起/重开代次,防迟到动画藏掉新层 */
 static id_t g_wuiScanBox;       /* scanQR 覆盖层 */
 static id_t g_wuiScanSession;   /* AVCaptureSession(retain,关层释放) */
 static int  g_wuiScanDone;      /* 本轮已扫到/已关,防重复回调 */
@@ -589,6 +591,14 @@ static void wuiZOrder(void) {
         v1(g_rootView, "bringSubviewToFront:", g_wuiScanBox);
     if (g_wuiMusicWebBox && m0(g_wuiMusicWebBox, "superview") == g_rootView)
         v1(g_rootView, "bringSubviewToFront:", g_wuiMusicWebBox);
+    /* 抖音纯视频恒盖网页 Dock 与原生 Muse 头像:头像上报/自愈
+       提层后 tick 再把抖音层提回,底部中间头像不透出 */
+    if (g_wuiDyVisible && g_wuiDyBox &&
+        m0(g_wuiDyBox, "superview") == g_rootView) {
+        if (g_dockBar) vBool(g_dockBar, "setHidden:", 1);
+        if (g_dbTitleAvatar) mD(g_dbTitleAvatar, "setAlpha:", 0.01);
+        v1(g_rootView, "bringSubviewToFront:", g_wuiDyBox);
+    }
     /* 开屏恒在最前:webview 不盖开屏动画与圆洞退场 */
     if (g_splash && m0(g_splash, "superview") == g_rootView)
         v1(g_rootView, "bringSubviewToFront:", g_splash);
@@ -1420,6 +1430,16 @@ static void wuiChatSwitch(id_t body) {
     }
     free(copy);
 }
+/* 清除/新建确认:回推空列表+gen,网页层只认当前代次清屏,
+   守卫期内迟推旧表被丢弃防复活 */
+static void wuiChatClearedInject(int idx, int gen) {
+    char js[192];
+    snprintf(js, sizeof(js),
+             "window.__onNativeChatMessages&&"
+             "window.__onNativeChatMessages({ai:%d,list:[],"
+             "cleared:1,gen:%d});", idx, gen);
+    wuiEval(js);
+}
 /* build415 历史对话删除/清除:单删 hostDeleteConversation,全清逐个删 */
 static void wuiChatDelete(id_t body) {
     int valid = 0;
@@ -1444,7 +1464,17 @@ static void wuiChatDelete(id_t body) {
         }
     }
     crumbLog("webui chatDelete ai=%s n=%d webui.chat", daKeyOf(idx), n);
-    if (n) wuiToast(n > 1 ? "历史对话已清除" : "对话已删除");
+    const char *gk[1] = { "gen" };
+    int gen = wuiGetInt(body, gk, 1, 0, NULL);
+    const char *cck[1] = { "clearCurrent" };
+    int clearCur = wuiGetBool(body, cck, 1, 0);
+    if (clearCur) {
+        /* 清当前/全清:网页层已同步清屏并在真空后 toast,
+           原生只回推空列表确认,不重复弹假成功 */
+        wuiChatClearPoll(idx);
+        wuiChatClearedInject(idx, gen);
+        wuiChatMessagesLater(idx, 1.4); /* 删当前自动新建后补推空表 */
+    } else if (n) wuiToast(n > 1 ? "历史对话已清除" : "对话已删除");
     wuiChatHistoryLater(idx, 1.2);
 }
 static void wuiChatNew(id_t body) {
@@ -1454,9 +1484,14 @@ static void wuiChatNew(id_t body) {
     id_t vc = wuiChatEnsureAI(idx);
     if (vc) {
         wuiChatClearPoll(idx);
-        v0(vc, "hostNewConversation");
-        crumbLog("webui chatNew ai=%s webui.chat", daKeyOf(idx));
+        v0(vc, "hostNewConversation"); /* 模型已同步清 */
+        const char *gk[1] = { "gen" };
+        int gen = wuiGetInt(body, gk, 1, 0, NULL);
+        wuiChatClearedInject(idx, gen); /* 回推空列表确认 */
+        crumbLog("webui chatNew ai=%s gen=%d webui.chat",
+                 daKeyOf(idx), gen);
         wuiChatHistoryLater(idx, 1.2);
+        wuiChatMessagesLater(idx, 1.4);
     }
 }
 /* build422 回复轮询(生成期 tick 150ms):思考/正文/附件/搜索任一
@@ -4067,13 +4102,47 @@ static const char *kDyScript =
 "\"html.dyPure header,html.dyPure nav,html.dyPure aside,\",\n"
 "\"html.dyPure [class*='right-container'],html.dyPure [class*='video-info'],\",\n"
 "\"html.dyPure [class*='author-card'],html.dyPure [class*='bottom-bar'],\",\n"
-"\"html.dyPure [class*='tab-bar'],html.dyPure [data-e2e='feed-active-video'] [class*='action']\",\n"
+"\"html.dyPure [class*='tab-bar'],html.dyPure [data-e2e='feed-active-video'] [class*='action'],\",\n"
+"\"html.dyPure [class*='sidebar'],html.dyPure [class*='side-bar'],\",\n"
+"\"html.dyPure [class*='left-nav'],html.dyPure [class*='xgplayer-controls'],\",\n"
+"\"html.dyPure [class*='player-controls'],html.dyPure [class*='control-bar']\",\n"
 "\"{opacity:0!important;pointer-events:none!important}\",\n"
-"\"html.dyPure{overflow:hidden!important}\",\n"
+"\"html.dyPure{overflow:hidden!important;background:#000!important}\",\n"
+/* build438:www.douyin.com 不认手机 UA,仍下发桌面侧栏+横屏
+   letterbox;纯视频时把当前 video 钉满屏 cover,上下黑边和
+   侧栏/底栏全盖掉(自绘子屏 z 更高,不受影响) */
+"\"html.dyPure video.dyStage{position:fixed!important;inset:0!important;\",\n"
+"\"width:100vw!important;height:100vh!important;height:100dvh!important;\",\n"
+"\"object-fit:cover!important;z-index:2147482998!important;background:#000!important;\",\n"
+"\"margin:0!important;padding:0!important;max-width:none!important;max-height:none!important}\",\n"
+/* 祖先 transform/filter 会让 fixed 相对祖先定位,清掉才真满屏 */
+"\"html.dyPure .dyChain{transform:none!important;filter:none!important;\",\n"
+"\"will-change:auto!important;contain:none!important}\",\n"
 "\"#dyHeart{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.4);\",\n"
 "\"font-size:96px;color:#FE2C55;z-index:2147483001;pointer-events:none;opacity:0;\",\n"
 "\"text-shadow:0 8px 32px rgba(0,0,0,.35);transition:all .45s cubic-bezier(.2,1.4,.4,1)}\",\n"
 "\"#dyHeart.on{opacity:1;transform:translate(-50%,-50%) scale(1.15)}\",\n"
+/* 未登录登录胶囊:右上角小胶囊,不挡视频主体 */
+"\"#dyLoginBtn{position:fixed;right:14px;top:calc(env(safe-area-inset-top,0px) + 14px);\",\n"
+"\"z-index:2147483001;height:38px;padding:0 18px;border-radius:999px;border:.5px solid rgba(255,255,255,.55);\",\n"
+"\"background:linear-gradient(160deg,rgba(255,255,255,.42),rgba(255,255,255,.18) 55%,rgba(255,255,255,.30));\",\n"
+"\"-webkit-backdrop-filter:blur(22px) saturate(1.9) brightness(1.08);backdrop-filter:blur(22px) saturate(1.9) brightness(1.08);\",\n"
+"\"box-shadow:0 10px 28px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(255,255,255,.3);\",\n"
+"\"color:#fff;font:700 15px -apple-system,'PingFang SC',sans-serif;text-shadow:0 1px 6px rgba(0,0,0,.45);\",\n"
+"\"display:none;cursor:pointer;transition:transform .18s cubic-bezier(.2,1.4,.4,1)}\",\n"
+"\"#dyLoginBtn.on{display:block}\",\n"
+"\"#dyLoginBtn:active{transform:scale(.94)}\",\n"
+/* 返回/AI 切换钮:纯视频左上角,与右上登录胶囊同高同玻璃 */
+"\"#dyBackBtn{position:fixed;left:14px;top:calc(env(safe-area-inset-top,0px) + 14px);\",\n"
+"\"z-index:2147483001;height:38px;padding:0 14px 0 10px;border-radius:999px;border:.5px solid rgba(255,255,255,.55);\",\n"
+"\"background:linear-gradient(160deg,rgba(255,255,255,.42),rgba(255,255,255,.18) 55%,rgba(255,255,255,.30));\",\n"
+"\"-webkit-backdrop-filter:blur(22px) saturate(1.9) brightness(1.08);backdrop-filter:blur(22px) saturate(1.9) brightness(1.08);\",\n"
+"\"box-shadow:0 10px 28px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(255,255,255,.3);\",\n"
+"\"color:#fff;font:700 15px -apple-system,'PingFang SC',sans-serif;text-shadow:0 1px 6px rgba(0,0,0,.45);\",\n"
+"\"display:none;align-items:center;gap:2px;cursor:pointer;transition:transform .18s cubic-bezier(.2,1.4,.4,1)}\",\n"
+"\"#dyBackBtn.on{display:flex}\",\n"
+"\"#dyBackBtn:active{transform:scale(.94)}\",\n"
+"\"#dyBackBtn svg{filter:drop-shadow(0 1px 4px rgba(0,0,0,.45))}\",\n"
 "\"#dyUI{--dyAcc:#34c759;\",\n"
 "\"--dyBg:color-mix(in srgb,var(--dyAcc) 7%,#f5f5f6);\",\n"
 "\"--dyCard:color-mix(in srgb,var(--dyAcc) 3%,#ffffff);\",\n"
@@ -4216,15 +4285,86 @@ static const char *kDyScript =
 "  if(ui){if(hex)ui.style.setProperty(\"--dyAcc\",hex);\n"
 "    ui.classList.toggle(\"dyDark\",mode===\"dark\"||\n"
 "      (mode===\"system\"&&matchMedia(\"(prefers-color-scheme: dark)\").matches));}};\n"
-"function pure(on){document.documentElement.classList.toggle(\"dyPure\",!!on);}\n"
+"function pure(on){document.documentElement.classList.toggle(\"dyPure\",!!on);\n"
+"  if(on)stage();else unstage();dyBackBtn();}\n"
 "function hasVideo(){var v=document.querySelector(\"video\");return !!(v&&v.readyState>1);}\n"
+/* 当前视频满屏 cover:选正在播/面积最大的 video 钉住,换视频时
+   interval 反复校准;子屏/原页面 pure(false) 时还原 */
+"function stage(){\n"
+"  var vs=document.querySelectorAll(\"video\"),best=null,bs=-1;\n"
+"  vs.forEach(function(v){if(v.closest(\"#dyUI\"))return;\n"
+"    var r=v.getBoundingClientRect();\n"
+"    var s=r.width*r.height+(!v.paused&&!v.ended?1e12:0);\n"
+"    if(s>bs){bs=s;best=v;}});\n"
+"  if(!best)return;\n"
+"  vs.forEach(function(v){if(v!==best)v.classList.remove(\"dyStage\");});\n"
+"  document.querySelectorAll(\".dyChain\").forEach(function(e){\n"
+"    e.classList.remove(\"dyChain\");});\n"
+"  best.classList.add(\"dyStage\");\n"
+"  for(var p=best.parentElement;p&&p!==document.body;p=p.parentElement)\n"
+"    p.classList.add(\"dyChain\");}\n"
+"function unstage(){\n"
+"  document.querySelectorAll(\"video.dyStage,.dyChain\").forEach(function(e){\n"
+"    e.classList.remove(\"dyStage\");e.classList.remove(\"dyChain\");});}\n"
 "function loginShown(){return !!document.querySelector(\n"
 "  \"[class*='login'],[class*='Login'],[id*='login']\")&&\n"
 "  !/\\/video\\//.test(location.pathname)&&!hasVideo();}\n"
+"/* 登录入口:纯视频隐藏顶栏,未登录右上角出登录胶囊;\n"
+"   点开原页面触发抖音登录弹窗,成功/取消后自动回纯视频 */\n"
+"function dyLoginEl(){var all=document.querySelectorAll(\"button,a,[role=button]\");\n"
+"  for(var i=0;i<all.length;i++){if(all[i].id===\"dyLoginBtn\"||all[i].closest(\"#dyUI\"))continue;\n"
+"    var t=(all[i].getAttribute(\"aria-label\")||txt(all[i])).trim();\n"
+"    if(t===\"登录\"&&vis(all[i]))return all[i];}return null;}\n"
+"function dyLoggedIn(){if(dyLoginEl())return false;\n"
+"  return !!document.querySelector(\"header a[href*='/user/'] img,nav a[href*='/user/'] img,\"\n"
+"    +\"[data-e2e='user-avatar'],header [class*='avatar'] img,nav [class*='avatar'] img\");}\n"
+"function dyLoginModal(){var els=document.querySelectorAll(\n"
+"    \"[class*='login'],[class*='Login'],[id*='login'],[role=dialog]\");\n"
+"  for(var i=0;i<els.length;i++){if(!vis(els[i])||els[i].closest(\"#dyUI\"))continue;\n"
+"    if(/手机号登录|扫码登录|获取验证码|登录抖音|验证码登录/.test(txt(els[i])))return true;}\n"
+"  return false;}\n"
+"var dyLoginWait=0,dyLoginSeen=0,dyLoginAt=0;\n"
+"/* 返回/AI 切换:纯视频左上角小钮,点按暂停全部视频后交原生\n"
+"   收起抖音层并打开 AI 切换器;子屏/原页面/登录时隐藏 */\n"
+"function dyBackBtn(){var b=document.getElementById(\"dyBackBtn\");\n"
+"  if(!b){if(!document.body)return;b=document.createElement(\"button\");b.id=\"dyBackBtn\";\n"
+"    b.setAttribute(\"aria-label\",\"返回切换 AI\");\n"
+"    b.innerHTML='<svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\"><path d=\"M15 5L8 12l7 7\" stroke=\"currentColor\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span>AI</span>';\n"
+"    var stop=function(ev){ev.stopPropagation();};\n"
+"    b.addEventListener(\"touchstart\",stop,{passive:true});\n"
+"    b.addEventListener(\"touchend\",stop,{passive:true});\n"
+"    b.onclick=function(ev){ev.stopPropagation();post(\"douyinHaptic\");\n"
+"      document.querySelectorAll(\"video\").forEach(function(v){\n"
+"        try{v.pause();}catch(e){}});\n"
+"      b.classList.remove(\"on\");\n"
+"      var lb=document.getElementById(\"dyLoginBtn\");\n"
+"      if(lb)lb.classList.remove(\"on\");\n"
+"      post(\"douyinSwitchAI\");};\n"
+"    document.body.appendChild(b);}\n"
+"  var show=!window.__dySub&&!dyLoginWait&&\n"
+"    document.documentElement.classList.contains(\"dyPure\");\n"
+"  b.classList.toggle(\"on\",!!show);}\n"
+"function dyLoginBtn(){var b=document.getElementById(\"dyLoginBtn\");\n"
+"  if(!b){b=document.createElement(\"button\");b.id=\"dyLoginBtn\";\n"
+"    b.textContent=\"登录\";b.setAttribute(\"aria-label\",\"登录抖音\");\n"
+"    b.onclick=function(ev){ev.stopPropagation();post(\"douyinHaptic\");\n"
+"      dyLoginWait=1;dyLoginSeen=0;dyLoginAt=Date.now();\n"
+"      b.classList.remove(\"on\");pure(false);\n"
+"      setTimeout(function(){var e=dyLoginEl();\n"
+"        if(e)e.click();else toast(\"已打开抖音原页面,点右上角登录\");},350);};\n"
+"    document.body.appendChild(b);}\n"
+"  var show=!window.__dySub&&!dyLoginWait&&\n"
+"    document.documentElement.classList.contains(\"dyPure\")&&!!dyLoginEl();\n"
+"  b.classList.toggle(\"on\",!!show);dyBackBtn();}\n"
 "var dyFeedTries=0;\n"
-"setInterval(function(){if(window.__dySub)return;\n"
-"  if(loginShown()){pure(false);return;}\n"
-"  if(hasVideo()){pure(true);return;}\n"
+"setInterval(function(){if(window.__dySub){dyLoginBtn();return;}\n"
+"  if(dyLoginWait){if(dyLoginModal()){dyLoginSeen=1;pure(false);return;}\n"
+"    if(Date.now()-dyLoginAt>2500&&(dyLoggedIn()||dyLoginSeen)){\n"
+"      var ok=dyLoggedIn();dyLoginWait=0;pure(true);dyLoginBtn();\n"
+"      if(ok)toast(\"登录成功\");return;}\n"
+"    pure(false);return;}\n"
+"  if(loginShown()){pure(false);dyLoginBtn();return;}\n"
+"  if(hasVideo()){pure(true);dyLoginBtn();return;}\n"
 "  /* 精选/发现双列网格:自动进推荐流,别停在桌面布局 */\n"
 "  if(dyFeedTries<8&&/^\\/(jingxuan|discover)?$/.test(location.pathname)){\n"
 "    dyFeedTries++;\n"
@@ -4775,6 +4915,7 @@ static const char *kDyScript =
 static void wuiDouyinClose(void){
     if(!g_wuiDyBox)return;
     id_t box=g_wuiDyBox;g_wuiDyBox=NULL;g_wuiDyWeb=NULL;
+    g_wuiDyVisible=0;g_wuiDyGen++;
     vBool(box,"setUserInteractionEnabled:",0);
     CGAffine_t tr={0.98,0,0,0.98,0,28.0};
     wuiAnimView(box,0.34,1.0,tr,0.0,^{
@@ -4793,6 +4934,27 @@ static void wuiDyEval(const char *js){
     if(!respondsTo(g_wuiDyWeb,"evaluateJavaScript:completionHandler:"))return;
     ((void (*)(id_t, SEL_T, id_t, void *))objc_msgSend)(
         g_wuiDyWeb,S("evaluateJavaScript:completionHandler:"),ns(js),NULL);
+}
+/* 返回切换 AI:暂停视频,收起抖音层(保活登录态/播放位供切回),
+   回聊天屏打开现有 AI 切换器选其他 AI */
+static void wuiDouyinSwitchAI(void){
+    wuiDyEval("document.querySelectorAll('video').forEach(function(v){"
+              "try{v.pause();}catch(e){}});");
+    g_wuiDyVisible=0;
+    int gen=++g_wuiDyGen;
+    id_t box=g_wuiDyBox;
+    if(box){
+        vBool(box,"setUserInteractionEnabled:",0);
+        CGAffine_t tr={0.98,0,0,0.98,0,28.0};
+        wuiAnimView(box,0.34,1.0,tr,0.0,^{
+            if(gen==g_wuiDyGen&&box==g_wuiDyBox&&!g_wuiDyVisible)
+                vBool(box,"setHidden:",1);});
+    }
+    dispatch_after(dispatch_time(0,200LL*1000000LL),
+                   (void *)&_dispatch_main_q,^{
+        if(gen!=g_wuiDyGen||g_wuiDyVisible)return;
+        wuiEval("go('chat');openAISheet();");});
+    crumbLog("webui douyin 返回切换AI webui.douyin");
 }
 static void wuiDyToast(const char *msg){
     char esc[512],js[640];
@@ -4899,6 +5061,9 @@ static void wuiDouyin(id_t body){
     (void)body;
     if(!g_rootView){wuiToast("界面还没就绪,稍后再试");return;}
     if(g_wuiDyBox){ /* 复用保登录态 */
+        g_wuiDyVisible=1;g_wuiDyGen++;
+        if(g_dockBar)vBool(g_dockBar,"setHidden:",1);
+        if(g_dbTitleAvatar)mD(g_dbTitleAvatar,"setAlpha:",0.01);
         vBool(g_wuiDyBox,"setHidden:",0);
         vBool(g_wuiDyBox,"setUserInteractionEnabled:",1);
         v1(g_rootView,"bringSubviewToFront:",g_wuiDyBox);
@@ -4908,13 +5073,17 @@ static void wuiDouyin(id_t body){
         mD(g_wuiDyBox,"setAlpha:",0.0);
         wuiAnimView(g_wuiDyBox,0.42,CE_DAWN_DAMPING,to,1.0,NULL);
         wuiDyTheme();
+        wuiDyEval("var v=document.querySelector('video.dyStage');"
+                  "if(v){var p=v.play();if(p&&p.catch)p.catch(function(){});}");
         crumbLog("webui douyin 复用 webui.douyin");return;
     }
     CGRect_t sb=screenBounds();double W=sb.size.w,H=sb.size.h;
     id_t box=initFrame(C("UIView"),RECT(0,0,W,H));
     if(!box){wuiToast("抖音层没能打开");return;}
     v1(box,"setBackgroundColor:",m0(K("UIColor"),"blackColor"));
-    v0(box,"retain");g_wuiDyBox=box;
+    v0(box,"retain");g_wuiDyBox=box;g_wuiDyVisible=1;g_wuiDyGen++;
+    if(g_dockBar)vBool(g_dockBar,"setHidden:",1);
+    if(g_dbTitleAvatar)mD(g_dbTitleAvatar,"setAlpha:",0.01);
     dlopen("/System/Library/Frameworks/WebKit.framework/WebKit",2);
     id_t cfg=m0(m0(K("WKWebViewConfiguration"),"alloc"),"init");
     id_t ucc=cfg?m0(cfg,"userContentController"):NULL;
@@ -4957,7 +5126,7 @@ static void wuiDouyin(id_t body){
     id_t req=u?m1(K("NSURLRequest"),"requestWithURL:",u):NULL;
     if(req)v1(web,"loadRequest:",req);
     wuiDyTheme();
-    wuiToast("抖音:双击点赞,边缘滑动进评论/私信/转发/拍,左上角色下滑退出");
+    wuiToast("抖音:双击点赞,边缘滑动进评论/私信/转发/拍,左上角返回切换 AI");
     crumbLog("webui douyin 打开 webui.douyin");
 }
 /* ---------- tool / mine 按 name 真分发 ---------- */
@@ -6135,6 +6304,10 @@ static void wuiMuseAvatar(id_t body){
  double prevAlpha422=(g_dbTitleAvatar&&respondsTo(g_dbTitleAvatar,"alpha"))
    ?mDouble(g_dbTitleAvatar,"alpha"):0.01;
  g_wuiAvatarVisible=vis?1:0;
+ if(g_wuiDyVisible){ /* 抖音在场:只记上报位,不显头像不提层 */
+  if(vis){g_wuiAvatarX=x;g_wuiAvatarY=y;g_wuiAvatarSize=size;}
+  if(g_dbTitleAvatar)mD(g_dbTitleAvatar,"setAlpha:",0.01);
+  return; }
  if(!vis){
   if(g_dbTitleAvatar){
    /* DawnUI 头像隐藏:dawn-exit 缩小淡出(模型alpha先落0.01防回弹,
@@ -6168,7 +6341,7 @@ static void wuiMuseAvatar(id_t body){
     一次,提层会让头像闪到开屏/面板之上);它们addSubview本就在其上 */
  /* build431 逐帧上报期只在不在最前时提层,每帧bringToFront
     会打断层动画致抽动 */
- if(!g_splash&&!g_wuiLoginBox&&!g_wuiScanBox&&!g_wuiMusicWebBox){
+ if(!g_splash&&!g_wuiLoginBox&&!g_wuiScanBox&&!g_wuiMusicWebBox&&!g_wuiDyVisible){
   id_t subs431=m0(root,"subviews");
   if(!subs431||m0(subs431,"lastObject")!=g_dbTitleAvatar)
    v1(root,"bringSubviewToFront:",g_dbTitleAvatar);}
@@ -6241,6 +6414,9 @@ static void wuiMusePosterTick(void){
 }
 static void wuiMuseAvatarHeal(void){
  wuiMusePosterTick();
+ if(g_wuiDyVisible){ /* 抖音在场不自愈显头像,切回后 tick 恢复 */
+  if(g_dbTitleAvatar)mD(g_dbTitleAvatar,"setAlpha:",0.01);
+  return; }
  if(!g_wuiAvatarOn||!g_wuiAvatarVisible||g_splash)return;
  /* build425 未ready节流重载:旧版重载只挂在静态刷新里,rect不变网页
     不重报就永不重试(节点恢复/登录后头像仍蓝M)。tick里25s一试。 */
@@ -6256,7 +6432,7 @@ static void wuiMuseAvatarHeal(void){
   ||(respondsTo(g_dbTitleAvatar,"isHidden")&&mBool0(g_dbTitleAvatar,"isHidden"));
  if(!bad)return;
  if(m0(g_dbTitleAvatar,"superview")!=root)v1(root,"addSubview:",g_dbTitleAvatar);
- if(!g_wuiLoginBox&&!g_wuiScanBox&&!g_wuiMusicWebBox)
+ if(!g_wuiLoginBox&&!g_wuiScanBox&&!g_wuiMusicWebBox&&!g_wuiDyVisible)
   v1(root,"bringSubviewToFront:",g_dbTitleAvatar);
  { id_t layer=m0(g_dbTitleAvatar,"layer");
    if(layer&&respondsTo(layer,"removeAnimationForKey:")){
@@ -6464,6 +6640,7 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "musicWebRestore")) wuiMusicWebRestore();
     else if (!strcmp(action, "douyinOpen")) wuiDouyin(body);
     else if (!strcmp(action, "douyinClose")) wuiDouyinClose();
+    else if (!strcmp(action, "douyinSwitchAI")) wuiDouyinSwitchAI();
     else if (!strcmp(action, "douyinHaptic")) wuiDouyinHaptic();
     else if (!strcmp(action, "douyinCopy")) wuiDouyinCopy(body);
     else if (!strcmp(action, "douyinShare")) wuiDouyinShare(body);
