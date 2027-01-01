@@ -2988,6 +2988,7 @@ function applyStats(raw){
     toast(`未确认已清空（${n} 个）`);
     if(state.screen==="pending")renderPending();}
   if(state.screen==="home")renderHome();
+  else if(state.screen==="idlib")renderIdLib({keepScroll:true});
   else if(state.screen==="mine")renderMine();
   else if(state.screen==="maintain")renderSub("maintain");
   else if(state.screen==="notify")renderNotify();
@@ -4171,14 +4172,14 @@ function renderIdLib(opts){
       setTimeout(()=>{if(state.screen==="idlib"&&state.tab.idlib==="我的库"
         &&!STORED.loaded&&!STORED.loading)loadStored(true);},0);
     head=`<div class="recHead" style="margin-top:12px"><span><b>我的库</b>
-      <span>已加入未确认 ${state.pending.size} 个</span></span><span class="sp"></span>
+      <span>已加入未确认 ${statText("pendN")} 个</span></span><span class="sp"></span>
       <button id="goPending">去未确认处理</button></div>
       ${lists.length?`<div class="secLab" style="padding-left:14px">保存的名单</div>`+
         lists.map((l,i)=>`<div class="listCard"><span style="flex:1;min-width:0"><b>${esc(l.name)}</b>
           <span>${l.ids.length} 个 ID</span></span>
           <button data-listapply="${i}">勾选</button><button data-listdel="${i}">删除</button></div>`).join(""):""}
       <div class="recHead" style="margin-top:16px"><span><b>未确认</b>
-      <span>还没确认入库 ${state.pending.size} 个</span></span></div>`;
+      <span>还没确认入库 ${statText("pendN")} 个</span></span></div>`;
     if(!apps.length)emptyHTML=`<div class="empty">还没有加入的 ID<br>在「推荐」勾选后点底部「加入未确认」，或在「搜索」批量添加</div>`;
   }
   const mainInner=`${head}
@@ -7635,35 +7636,20 @@ const fmtSize=n=>{n=Number(n)||0;return n>1048576?(n/1048576).toFixed(1)+" MB":
   n>1024?Math.round(n/1024)+" KB":n+" B";};
 const fmtDur=d=>{d=Math.max(0,Math.round(Number(d)||0));return Math.floor(d/60)+":"+
   String(d%60).padStart(2,"0");};
-/* 发送ID库子页:已选/未确认/已保存名单,点按进附件托盘 */
+/* 发送ID库子页:只留已入库/未确认,点按进附件托盘 */
 function renderSendLibSub(){
   const sub=$("#quickSub");if(!sub)return;
-  const lists=savedLists();
   const row=(key,title,sub2,n)=>`<button class="qrow" data-lib="${key}" ${n?"":"disabled"}>
     <span class="qic2">${ic("db",18)}</span>
     <span class="qm"><b>${esc(title)}</b><span>${esc(sub2)}</span></span>
     <span class="miniTag">${n} 个</span></button>`;
   sub.innerHTML=qsubHead("发送 ID 库","点按加入附件")
-    +row("sel","已选 ID","ID 库里勾选的应用",state.selected.size)
-    +row("pend","未确认 ID","还没确认入库的应用",state.pending.size)
-    +(lists.length?lists.map((l,i)=>
-      row("list"+i,l.name||("名单 "+(i+1)),"已保存名单",(l.ids||[]).length)).join("")
-      :`<div class="qempty">还没有已保存名单<br>在 ID 库底部「保存名单」后会出现在这里</div>`);
+    +row("stored","已入库 ID","ID 库全部",Number(STATS&&STATS.dbN||0))
+    +row("pend","未确认 ID","还没确认入库的应用",Number(STATS&&STATS.pendN||0));
   bindQBack(sub);
   sub.querySelectorAll("[data-lib]").forEach(b=>b.onclick=()=>{
-    const k=b.dataset.lib;let ids=[],name="iconpack-id-list.txt";
-    if(k==="sel")ids=[...state.selected];
-    else if(k==="pend")ids=[...state.pending];
-    else{const l=savedLists()[+k.slice(4)];if(!l)return;
-      ids=l.ids||[];name="iconpack-id-list-"+(l.name||"list")+".txt";}
-    if(!ids.length){toast("这份名单是空的");return;}
-    /* build431 只有真 ID 库清单才标 idlib(原生可按清单附件
-       展示);混入非 Bundle ID 的名单按普通文本附件发,内容
-       原样保留。聊天里粘贴的长代码不走这条路,永不标 idlib。 */
-    const genuine=ids.every(id=>
-      /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(String(id).trim()));
-    if(bridge({action:"trayAddText",name,text:ids.join("\n")+"\n",
-        kind:genuine?"idlib":"text",isIdList:genuine?1:0},
+    const k=b.dataset.lib;
+    if(bridge({action:"sendIdLibNative",kind:k},
       {preview:"需在 App 内添加附件"}))quickBack();
   });
 }
