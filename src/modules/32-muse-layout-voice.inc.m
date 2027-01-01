@@ -2423,7 +2423,9 @@ static void dbVoiceFail(const char *title, const char *body) {
     free(g_dbVoiceText); g_dbVoiceText = NULL;
     dbVoiceTeardown(1);
     dbVoicePauseRelease();   /* 清理完才恢复容器计时,不提前放行整合 */
-    if (title) showNotice(title, body ? body : "", 2);
+    if (g_wuiVoiceOn) { g_wuiVoiceOn = 0;
+        wuiVoiceResult("", 0, title ? title : "录音失败"); }
+    else if (title) showNotice(title, body ? body : "", 2);
     dbSendBtnRefresh(); dbChatLayoutAnimated();
 }
 static void dbVoiceApply(void) {
@@ -2462,6 +2464,10 @@ static void dbVoiceApply(void) {
         dbNote("没听清，再点麦克风说一次"); /* db115 空转写不误发旧内容 */
         /* beta1死规矩:没听清不自动弹键盘 */
     }
+    if (g_wuiVoiceOn) { g_wuiVoiceOn = 0;
+        dbVoicePauseRelease();
+        wuiVoiceResult(has ? t : "", sendAfter, has ? NULL : "没听清，再说一次");
+        free(text); return; }
     free(text);
     dbSendBtnRefresh(); dbChatLayoutAnimated();
     dbVoicePauseRelease();   /* 文字已落框,此刻才恢复容器计时/发送整合 */
@@ -2534,6 +2540,7 @@ static void dbVoiceCancel(int note) {
     free(g_dbVoiceText); g_dbVoiceText = NULL;
     dbVoiceTeardown(1);
     dbVoicePauseRelease();   /* 取消清理完才恢复容器计时,不提前放行 */
+    if (g_wuiVoiceOn) g_wuiVoiceOn = 0; /* 网页取消不回结果 */
     appLog("语音录音已取消");
     if (note) dbNote("已取消录音");
     dbSendBtnRefresh(); dbChatLayoutAnimated();

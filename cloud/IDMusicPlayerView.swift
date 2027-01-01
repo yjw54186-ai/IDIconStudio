@@ -586,7 +586,8 @@ struct IDMusicPlayerView: View {
 
     var body: some View {
         ZStack {
-            bg.ignoresSafeArea()
+            bg.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
             coverBackgroundLayer
                 .animation(reduceMotion ? .easeOut(duration: 0.2)
                                         : DawnMotion.tide, value: page)
@@ -612,6 +613,7 @@ struct IDMusicPlayerView: View {
                                         : DawnMotion.spring, value: page)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(ink)
         .preferredColorScheme(theme.mode == 2 ? .dark
                               : theme.mode == 1 ? .light : nil)
@@ -819,9 +821,13 @@ struct IDMusicPlayerView: View {
                 ForEach(bgLayers) { art in
                     coverArtLayer(art)
                         .drawingGroup()
-                        .scaleEffect(bgDrift ? 1.10 : 1.04)
-                        .offset(x: bgDrift ? 14 : -14,
-                                y: bgDrift ? -8 : 8)
+                        // 缩放余量必须大于漂移偏移,否则右边/顶部
+                        // 露出白边(462 真机)。1.08 起步半宽余量
+                        // 约 18pt > 偏移 10pt,全程铺满。
+                        .scaleEffect(bgDrift ? 1.16 : 1.08)
+                        .offset(x: bgDrift ? 10 : -10,
+                                y: bgDrift ? -6 : 6)
+                        .ignoresSafeArea()
                         .transition(.opacity)
                 }
             }

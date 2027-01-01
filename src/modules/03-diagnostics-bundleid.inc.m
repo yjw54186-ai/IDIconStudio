@@ -575,6 +575,8 @@ static void dbScrapeSoon(double delay);   /* Muse 后台同步 */
 static int g_dbWebVisible;
 static int g_dbVoiceState;        /* build263 前移:0空闲 1录音中 2收尾转写 3请求权限(原24) */
 static int g_dbHoldPress254;      /* build263 前移:按住说话手指按住中(原24) */
+static int g_wuiVoiceOn; /* 网页微信输入栏录音:结果回网页不落原生框 */
+static void wuiVoiceResult(const char *text,int send,const char *err);
 static int dbRecordingLock263(void) { /* build263 录音中禁左右滑三卡 */
     return g_dbHoldPress254 || g_dbVoiceState == 1 || g_dbVoiceState == 2 || g_dbVoiceState == 3;
 }   /* 网页层显示中才不 resign webview 输入法；原生聊天要能收键盘 */

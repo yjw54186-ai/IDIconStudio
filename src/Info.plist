@@ -204,11 +204,11 @@
 	<key>MinimumOSVersion</key>
 	<string>26.0</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>用于上传参考图、图标素材，以及在抖音发布作品时选择照片或视频。</string>
+	<string>用于上传参考图、图标素材。</string>
 	<key>NSCameraUsageDescription</key>
-	<string>用于拍照上传参考图、网页扫码登录，以及在抖音发布作品时拍摄。</string>
+	<string>用于拍照上传参考图、网页扫码登录。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>用于语音输入，以及在抖音发布作品时录制声音。</string>
+	<string>用于语音输入。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>用于把你在 Muse 页录的语音转成文字，填入输入框或直接发送。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
