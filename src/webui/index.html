@@ -140,13 +140,17 @@ body.subpage.singleTab #topTabs{display:none}
 .screen{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
   padding:12px var(--pad) calc(92px + var(--sab)*.32);display:none;background:transparent} /* build421 屏透明露 #app 整块渐变,入场不露矩形边 */ /* Dock 顶边约 86+sab，留 16 间距 */
 .screen.on{display:block;animation:scrIn .38s var(--dawn-tide)}
-@keyframes scrIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
-@keyframes scrInFwd{from{opacity:0;transform:translateX(26px)}to{opacity:1;transform:none}}
-@keyframes scrInBack{from{opacity:0;transform:translateX(-26px)}to{opacity:1;transform:none}}
+/* build443 重影修复:切屏入场只位移不淡入。屏本身透明、底下是
+   壁纸/渐变,整屏 opacity 0->1 会让壁纸人物与卡片半透明叠透,
+   像旧页残影;旧屏本已 display:none 同帧退场,不需要淡入遮。 */
+@keyframes scrIn{from{transform:translateY(14px)}to{transform:none}}
+@keyframes scrInFwd{from{transform:translateX(26px)}to{transform:none}}
+@keyframes scrInBack{from{transform:translateX(-26px)}to{transform:none}}
 body[data-nav="fwd"] .screen.on{animation:scrInFwd .38s var(--dawn-tide)}
 body[data-nav="back"] .screen.on{animation:scrInBack .38s var(--dawn-tide)} /* build421 不透明入场防重影 DawnUI */
 /* DawnUI stagger:屏内卡片依次潮汐升起(仅入场,内容不位移常驻) */
-.screen.on>*{animation:dawnRise .45s var(--dawn-tide) both}
+.screen.on>*{animation:scrRise .45s var(--dawn-tide) both}
+@keyframes scrRise{from{transform:translateY(10px)}to{transform:none}} /* build443 同上:错峰只升不淡,both+延迟期间不再 opacity:0 透壁纸 */
 .screen.on>*:nth-child(2){animation-delay:.04s}
 .screen.on>*:nth-child(3){animation-delay:.08s}
 .screen.on>*:nth-child(4){animation-delay:.12s}
@@ -1735,8 +1739,8 @@ html[data-mode="dark"] .tab.on{color:var(--ink)}
 #tabCenter:active{transform:scale(.94)}
 /* 切屏方向动画(旧屏立即退场不重叠) */
 .screen.on{animation-duration:.42s}
-@keyframes scrInFwd{from{opacity:0;transform:translateX(38px) scale(.985)}to{opacity:1;transform:none}}
-@keyframes scrInBack{from{opacity:0;transform:translateX(-38px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes scrInFwd{from{transform:translateX(38px) scale(.985)}to{transform:none}}
+@keyframes scrInBack{from{transform:translateX(-38px) scale(.985)}to{transform:none}}
 /* 按钮圆形/胶囊统一 */
 button:active{transform:scale(.96)}
 .btn{border-radius:999px;min-height:48px;padding:12px 18px;
@@ -2043,7 +2047,7 @@ body.no-glass .drawerConfirm .dcCard{background:var(--card);
 #appWall{position:absolute;left:0;right:0;top:0;height:100dvh;z-index:0;overflow:hidden;
   /* 壁纸铺满全屏高:键盘压缩 #app 时壁纸不跟着截断,键盘空白/收起
      状态卡住时底下不再露 body 白块;键盘真开时被键盘盖住无影响 */
-  pointer-events:none;opacity:0;transition:opacity .45s var(--dawn-tide)}
+  pointer-events:none;opacity:0} /* build443 壁纸层不淡入:开 App 时与内容同帧到位,不再多层半透明叠加 */
 #appWall i{position:absolute;display:block;
   /* 模糊时按模糊量外扩,防边缘透底;0 模糊时 inset 为 0,原图原比例 */
   inset:calc(var(--wallBlur,0px) * -1.5);
@@ -9020,8 +9024,10 @@ function openMediaView(kind,url,name,cover,dims){
     stage=`<iframe sandbox="allow-scripts${/^https?:/i.test(url)?" allow-same-origin":""}"
       title="${esc(name||tag)}" src="${esc(url)}"></iframe>`;
   else
-    stage=`<div class="mvEmpty"><div class="mvDoc">${ic("doc",34)}</div>
-      ${esc(name||tag)}<br>${kind==="video"?"视频地址还没就绪，稍后再点":
+    stage=kind==="video"&&cover
+      ?`<div class="mvEmpty"><img src="${esc(cover)}" alt="" style="max-width:100%;max-height:62vh;border-radius:16px;object-fit:contain"><br>${esc(name||tag)}<br>正在向页面补抓视频地址…</div>`
+      :`<div class="mvEmpty"><div class="mvDoc">${ic("doc",34)}</div>
+      ${esc(name||tag)}<br>${kind==="video"?"视频地址还没抓到，关掉再点一次会自动重试":
       url?"这个附件没法在界面内预览，点右上角下载保存":"这个附件暂时没法在界面内预览"}</div>`;
   /* 长按下载:舞台(图/视频本体)与标题栏都可长按;文件/链接是 iframe,
      内部触摸不回父页,靠标题栏长按+下载钮打开同一菜单,不挡 iframe 滚动 */
@@ -9136,9 +9142,9 @@ function bindMsgDelegation(box){
       return;}
     const b=e.target.closest("[data-att]");
     if(b){const kind=b.dataset.kind||(b.dataset.video?"video":"file");
-      if(kind==="video"&&!b.dataset.att&&b.dataset.link){
-        /* build433 抖音卡只有封面+分享链,真流在后台页:交原生
-           点卡提取真流弹窗播,不再开空预览报地址未就绪 */
+      if(kind==="video"&&!b.dataset.att){
+        /* 只有封面没真流(豆包抖音卡/blob):交原生按链接/封面/标题
+           去后台页补抓真流弹窗播,不开空预览报地址未就绪 */
         if(bridge({action:"chatPlayVideo",ai:aiIdx(),
           link:b.dataset.link||"",name:b.dataset.name||"抖音视频",
           cover:b.dataset.cover||""},{preview:"需在 App 内播放视频"}))
