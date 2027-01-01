@@ -412,7 +412,7 @@ static void dockJump352(int tab, int animate) {
         roundView(circ, 22.0); vBool(circ, "setClipsToBounds:", 0);
         g_ceLiquidFloat = 1; /* 选中圆浮层液态,不走白卡扁平分支 */
         applyGlassEx(circ, 22.0, rgbd(0.62, 0.78, 1.0, 0.16), 0.0, 1,
-                     rgbd(0.78, 0.88, 1.0, 0.28), CE_GLASS_STYLE_CLEAR); /* build353 冷色折射液态玻璃保留 */
+                     rgbd(0.78, 0.88, 1.0, 0.28), CE_GLASS_STYLE_REGULAR); /* regular 跟随系统滑杆强度,不写死 clear */
         g_ceLiquidFloat = 0;
         id_t cl = m0(circ, "layer");
         if (cl) { /* build353 极轻冷阴影 */

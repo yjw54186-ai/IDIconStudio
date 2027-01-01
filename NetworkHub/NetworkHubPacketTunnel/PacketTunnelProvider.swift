@@ -105,6 +105,7 @@ private final class PacketSession: @unchecked Sendable {
     private let monitor = NWPathMonitor()
     private let measurementQueue = DispatchQueue(label: "LilaShift.PacketFlow.measurement", qos: .utility)
     private var lastMeasurement: ContinuousClock.Instant?
+    private var lastMeasurementResult: Data?
     private var active = true
     private var upload: UInt64 = 0
     private var download: UInt64 = 0
@@ -175,14 +176,18 @@ private final class PacketSession: @unchecked Sendable {
     func measureProxy(_ complete: ((Data?) -> Void)?) {
         measurementQueue.async {
             let now = ContinuousClock.now
-            guard self.isActive,
-                  self.lastMeasurement.map({ $0.duration(to: now) >= .seconds(15) }) ?? true else {
-                complete?(nil)
+            guard self.isActive else { complete?(nil); return }
+            // 节流期内回上次成功结果,不回 nil:回 nil 会被上层
+            // 当成出口不通误报(状态自动验 + 启动盯守会连测)。
+            if let last = self.lastMeasurement, last.duration(to: now) < .seconds(15) {
+                complete?(self.lastMeasurementResult)
                 return
             }
             self.lastMeasurement = now
             let result = self.core.measureProxy()
-            complete?(result.isEmpty ? nil : Data(result.utf8))
+            let data = result.isEmpty ? nil : Data(result.utf8)
+            if data != nil { self.lastMeasurementResult = data }
+            complete?(data)
         }
     }
 

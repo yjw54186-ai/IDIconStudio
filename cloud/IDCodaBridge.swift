@@ -54,6 +54,13 @@ public final class IDCodaBridge: NSObject {
         }
     }
 
+    // 锁屏系统 Now Playing 卡点按是普通激活、不带 URL(日志无
+    // openURL 记录证实),widgetURL 只覆盖自绘胶囊/灵动岛。区分
+    // 锁屏卡点按与桌面图标打开:点卡时 App 在设备仍锁定时就开始
+    // 回前台(isProtectedDataAvailable=false,等 FaceID),图标打开
+    // 时已解锁。锁定时回前台且有曲目 -> 标记,解锁/激活后跳播放页。
+    @MainActor private static var pendingLockScreenTap = false
+
     @MainActor
     private static func installLifecycleObservers() {
         guard !lifecycleObserversInstalled else { return }
@@ -64,7 +71,32 @@ public final class IDCodaBridge: NSObject {
             MainActor.assumeIsolated {
                 presentRetryGeneration += 1
                 presentRetryScheduled = false
+                pendingLockScreenTap = false
                 IDLiveActivityManager.sync(stateJSON: IDDawnPlayerBridge.stateJSON())
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if !UIApplication.shared.isProtectedDataAvailable,
+                   !IDDawnPlayerBridge.stateJSON().isEmpty {
+                    pendingLockScreenTap = true
+                }
+            }
+        }
+        for name in [UIApplication.didBecomeActiveNotification,
+                     UIApplication.protectedDataDidBecomeAvailableNotification] {
+            NotificationCenter.default.addObserver(
+                forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    guard pendingLockScreenTap,
+                          UIApplication.shared.isProtectedDataAvailable,
+                          UIApplication.shared.applicationState == .active
+                    else { return }
+                    pendingLockScreenTap = false
+                    presentMain(attempt: 0, maxAttempts: 25)
+                }
             }
         }
     }
@@ -137,6 +169,7 @@ public final class IDCodaBridge: NSObject {
         // 万一被后台线程调到,宁可回空串也不能崩。
         guard Thread.isMainThread else { return "" }
         return MainActor.assumeIsolated {
+            installLifecycleObservers()
             let json = IDDawnPlayerBridge.stateJSON()
             // build431:播放中持续同步 Live Activity(管理器内节流),
             // 岛上是带 widgetURL 的活动而非系统 Now Playing。

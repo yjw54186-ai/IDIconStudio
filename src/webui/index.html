@@ -23,7 +23,7 @@
 <title>IDIconStudio</title>
 <style>
 :root{
-  --acc:#34c759; --acc-d:color-mix(in srgb,var(--acc) 78%,#000);
+  --acc:#1d1d1f; /* 默认白色主题,applyTheme 前首帧 */ --acc-d:color-mix(in srgb,var(--acc) 78%,#000);
   --dawn-spring:cubic-bezier(.34,1.56,.64,1);
   --dawn-exit:cubic-bezier(.5,0,.8,.4); /* DawnUI 关闭/退出:加速离场,所有展开界面的关闭动画统一 */
   --kb-curve:cubic-bezier(.32,.72,0,1); /* 豁免:贴系统键盘曲线,非 DawnUI,须与键盘同速 */
@@ -198,6 +198,13 @@ html[data-mode="dark"] .card{box-shadow:none}
 .row .ric{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;color:#fff;
   background:linear-gradient(145deg,color-mix(in srgb,var(--c,var(--acc)) 82%,#fff),var(--c,var(--acc)));
   box-shadow:0 4px 10px color-mix(in srgb,var(--c,var(--acc)) 38%,transparent),inset 0 1px 0 rgba(255,255,255,.55)}
+/* ink 档图标圆底:渐变顶不再混白(ink混白=浅灰,白图标糊),混中灰保层次 */
+html[data-accink="1"] .row .ric,html[data-accink="1"] .task .tic,
+html[data-accink="1"] .qk .qic{
+  background:linear-gradient(145deg,color-mix(in srgb,var(--c,var(--acc)) 82%,#6e6e73),var(--c,var(--acc)))}
+html[data-accink="1"] .qrow .qic2,html[data-accink="1"] .qcamBtns .qic2,
+html[data-accink="1"] .ssRow .qic2{
+  background:linear-gradient(150deg,color-mix(in srgb,var(--acc) 82%,#6e6e73),var(--acc))}
 .row .rm{flex:1;min-width:0}
 .row .rm b{font-size:14.5px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .rm span{font-size:12px;color:var(--sub);display:block;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -354,7 +361,10 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 .pack .collage .slot{background:var(--chip);border-radius:22%;aspect-ratio:1}
 .pack .collage img{object-fit:cover}
 /* ---------- chat ---------- */
-#scr-chat{padding:0;display:none;flex-direction:column;overflow:hidden;min-height:0;position:relative}
+/* 输入栏定位:聊天屏必须 absolute inset:0 撑满 #screens(继承 .screen),
+   relative 时高度随内容收缩,空/短对话输入栏飘到上三分之一、下方大片空白;
+   absolute 本身即回到底部按钮的定位参照。键盘弹起 #app 压缩,输入栏随之贴键盘。 */
+#scr-chat{padding:0;display:none;flex-direction:column;overflow:hidden;min-height:0;position:absolute;inset:0}
 #scr-chat.on{display:flex}
 /* build415 Chat 顶部对称排版(DawnUI):左 AI / 中唱片 / 右历史+工具,三段等分 */
 #chatHead{flex:none;padding:calc(var(--sat) + 8px) 12px 8px;display:grid;
@@ -372,12 +382,15 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 #chatMusicBtn{color:var(--acc-d);position:relative;transition:transform .3s var(--dawn-squash)}
 #chatMusicBtn:active{transform:scale(.88)}
 #chatMusicBtn.playing{color:var(--acc)}
-#chatMusicBtn.playing svg{animation:discSpin 3.2s linear infinite}
+/* 旋转常驻动画+暂停冻结角度(旧版摘类即跳回0度);transform 走合成层 */
+#chatMusicBtn svg{animation:discSpin 3.2s linear infinite paused}
+#chatMusicBtn.playing svg{animation-play-state:running;will-change:transform}
 #chatMusicBtn .chatCover{width:34px;height:34px;border-radius:50%;object-fit:cover;display:none;
-  box-shadow:0 2px 8px rgba(0,0,0,.28),inset 0 0 0 1px rgba(255,255,255,.25)}
+  box-shadow:0 2px 8px rgba(0,0,0,.28),inset 0 0 0 1px rgba(255,255,255,.25);
+  animation:discSpin 8s linear infinite paused}
 #chatMusicBtn.hasCover .chatCover{display:block}
 #chatMusicBtn.hasCover svg{display:none}
-#chatMusicBtn.playing .chatCover{animation:discSpin 8s linear infinite}
+#chatMusicBtn.playing .chatCover{animation-play-state:running;will-change:transform}
 #chatMusicBtn.playing::after{content:"";position:absolute;right:5px;top:5px;width:7px;height:7px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 2px var(--card)}
 @keyframes discSpin{to{transform:rotate(360deg)}}
 .labBtn{height:38px;border-radius:19px;display:flex;align-items:center;gap:5px;padding:0 13px;flex:none;font-size:13px;font-weight:600}
@@ -1798,7 +1811,7 @@ html[data-mode="dark"] .srcForm input{background:rgba(255,255,255,.12)}
 /* build431 减弱动态:封面/唱片/呼吸/律动一律停转。上面全局
    .01s 时长会让 infinite 旋转变成高速闪转,必须 animation:none */
 @media (prefers-reduced-motion:reduce){
-  #chatMusicBtn.playing svg,#chatMusicBtn.playing .chatCover,
+  #chatMusicBtn svg,#chatMusicBtn .chatCover,
   .museLive img,.museLive::after,#msgBtn.playing .eq i,.typing i{
     animation:none!important}
   #miniCover{transform:none!important}}
@@ -2063,38 +2076,45 @@ body.no-glass .btn.ghost{background:var(--mat);color:var(--ink);
   border:.5px solid var(--mat-brd);box-shadow:var(--glass-sh);
   -webkit-backdrop-filter:none;backdrop-filter:none}
 body.no-glass #toast{background:rgba(28,28,30,.88)}
-/* --- 开档令牌:浅/深/白色主题(白色 --acc 已钳制为 ink,微染自动中性) --- */
+/* --- 开档令牌:强度 --lq-t 跟随系统 Liquid Glass 滑杆同步
+   (0=透明端 1=色调端,原生推 __onNativeGlass;读不到用 App 内
+   滑杆手动),全部参数线性插值,不写死通透档。浅/深/白色主题 --- */
 body.liquid{
-  --lq:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.55),transparent 55%),
-    linear-gradient(160deg,rgba(255,255,255,.34),rgba(255,255,255,.08) 42%,rgba(255,255,255,.02) 68%,rgba(255,255,255,.16)),
-    color-mix(in srgb,var(--acc) 5%,rgba(255,255,255,.30));
-  --lq-strong:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.62),transparent 55%),
-    linear-gradient(165deg,rgba(255,255,255,.42),rgba(255,255,255,.12) 46%,rgba(255,255,255,.20)),
-    color-mix(in srgb,var(--acc) 6%,rgba(255,255,255,.38));
-  --lq-nested:linear-gradient(160deg,rgba(255,255,255,.40),rgba(255,255,255,.10) 55%,rgba(255,255,255,.18)),
-    color-mix(in srgb,var(--acc) 4%,rgba(255,255,255,.26));
-  --lq-brd:rgba(255,255,255,.68);
+  --lq-t:.5;
+  --lq-blur:calc(8px + var(--lq-t)*10px);
+  --lq-blur-strong:calc(12px + var(--lq-t)*12px);
+  --lq-sat:calc(2.1 - var(--lq-t)*.45);
+  --lq-bri:calc(1.08 - var(--lq-t)*.06);
+  --lq:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,calc(.38 - var(--lq-t)*.16)),transparent 52%),
+    linear-gradient(160deg,rgba(255,255,255,calc(.20 - var(--lq-t)*.08)),rgba(255,255,255,.03) 42%,transparent 68%,rgba(255,255,255,.12)),
+    color-mix(in srgb,var(--acc) calc(4% + var(--lq-t)*4%),rgba(255,255,255,calc(.12 + var(--lq-t)*.34)));
+  --lq-strong:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,calc(.44 - var(--lq-t)*.18)),transparent 52%),
+    linear-gradient(165deg,rgba(255,255,255,calc(.26 - var(--lq-t)*.10)),rgba(255,255,255,.05) 46%,rgba(255,255,255,.14)),
+    color-mix(in srgb,var(--acc) calc(5% + var(--lq-t)*4%),rgba(255,255,255,calc(.20 + var(--lq-t)*.38)));
+  --lq-nested:linear-gradient(160deg,rgba(255,255,255,calc(.26 - var(--lq-t)*.10)),rgba(255,255,255,.04) 55%,rgba(255,255,255,.13)),
+    color-mix(in srgb,var(--acc) 3%,rgba(255,255,255,calc(.10 + var(--lq-t)*.26)));
+  --lq-brd:rgba(255,255,255,calc(.82 - var(--lq-t)*.27));
   --lq-sh:0 14px 38px rgba(20,20,24,.16),0 2px 8px rgba(20,20,24,.08),
     inset 0 1px 0 rgba(255,255,255,.98),inset 0 -1px 0 rgba(255,255,255,.42),
     inset 1px 0 0 rgba(255,255,255,.50),inset -1px 0 0 rgba(255,255,255,.28),
-    inset 0 0 0 .5px rgba(255,255,255,.22);
+    inset 0 0 0 .5px rgba(255,255,255,.35),inset 0 2px 6px rgba(255,255,255,.28),inset 0 -2px 6px rgba(255,255,255,.18);
   --lq-sh-sm:0 6px 18px rgba(20,20,24,.12),
     inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(255,255,255,.38),
     inset 1px 0 0 rgba(255,255,255,.42),inset -1px 0 0 rgba(255,255,255,.22)}
 html[data-mode="dark"] body.liquid{
   --lq:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.20),transparent 55%),
     linear-gradient(160deg,rgba(255,255,255,.12),rgba(255,255,255,.03) 42%,transparent 68%,rgba(255,255,255,.07)),
-    color-mix(in srgb,var(--acc) 8%,rgba(28,28,32,.34));
+    color-mix(in srgb,var(--acc) calc(6% + var(--lq-t)*4%),rgba(28,28,32,calc(.18 + var(--lq-t)*.34)));
   --lq-strong:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.24),transparent 55%),
     linear-gradient(165deg,rgba(255,255,255,.15),rgba(255,255,255,.04) 46%,rgba(255,255,255,.09)),
-    color-mix(in srgb,var(--acc) 9%,rgba(28,28,32,.44));
+    color-mix(in srgb,var(--acc) calc(7% + var(--lq-t)*4%),rgba(28,28,32,calc(.26 + var(--lq-t)*.36)));
   --lq-nested:linear-gradient(160deg,rgba(255,255,255,.14),rgba(255,255,255,.04) 55%,rgba(255,255,255,.08)),
-    color-mix(in srgb,var(--acc) 6%,rgba(255,255,255,.07));
-  --lq-brd:rgba(255,255,255,.30);
+    color-mix(in srgb,var(--acc) 4%,rgba(255,255,255,calc(.04 + var(--lq-t)*.14)));
+  --lq-brd:rgba(255,255,255,calc(.42 - var(--lq-t)*.14));
   --lq-sh:0 14px 38px rgba(0,0,0,.48),0 2px 8px rgba(0,0,0,.30),
     inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.14),
     inset 1px 0 0 rgba(255,255,255,.22),inset -1px 0 0 rgba(255,255,255,.10),
-    inset 0 0 0 .5px rgba(255,255,255,.10);
+    inset 0 0 0 .5px rgba(255,255,255,.20),inset 0 2px 6px rgba(255,255,255,.16),inset 0 -2px 6px rgba(255,255,255,.10);
   --lq-sh-sm:0 6px 18px rgba(0,0,0,.40),
     inset 0 1px 0 rgba(255,255,255,.38),inset 0 -1px 0 rgba(255,255,255,.12),
     inset 1px 0 0 rgba(255,255,255,.18),inset -1px 0 0 rgba(255,255,255,.08)}
@@ -2102,31 +2122,31 @@ html[data-mode="dark"] body.liquid{
 body.liquid .glass,body.liquid #searchPill,body.liquid #msgBtn,body.liquid #tabbar,
 body.liquid #inputBar,body.liquid #idFoot,body.liquid #toast,body.liquid .deskDock{
   background:var(--lq);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh);
-  -webkit-backdrop-filter:blur(14px) saturate(1.95) brightness(1.06) contrast(1.02);
-  backdrop-filter:blur(14px) saturate(1.95) brightness(1.06) contrast(1.02)}
+  -webkit-backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri)) contrast(1.03);
+  backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri)) contrast(1.03)}
 /* 抽屉/弹层/搜歌/快捷栏/长按菜单/媒体与代码面板/确认卡:强液态 */
 body.liquid #sheet,body.liquid .drawer,body.liquid #songSearch,body.liquid #quickBar,
 body.liquid .lpMenu,body.liquid #mediaView .mvPanel,body.liquid #codeSim .simPanel,
 body.liquid .drawerConfirm .dcCard{
   background:var(--lq-strong);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh);
-  -webkit-backdrop-filter:blur(20px) saturate(2) brightness(1.06) contrast(1.02);
-  backdrop-filter:blur(20px) saturate(2) brightness(1.06) contrast(1.02)}
+  -webkit-backdrop-filter:blur(var(--lq-blur-strong)) saturate(var(--lq-sat)) brightness(var(--lq-bri)) contrast(1.03);
+  backdrop-filter:blur(var(--lq-blur-strong)) saturate(var(--lq-sat)) brightness(var(--lq-bri)) contrast(1.03)}
 /* 卡片/图标包/壁纸行与卡/列表卡/代码卡/思考框/停滞框:液态面不叠模糊 */
 body.liquid .card,body.liquid .pack,body.liquid .deskWallRow,body.liquid .wallCard,
 body.liquid .listCard,body.liquid .codeCard,body.liquid .thinkBox,body.liquid .stallBox,
 body.liquid .deskWidgetL,body.liquid .deskWidgetM,body.liquid .deskZoomCard,
 body.liquid .profile,body.liquid .stats,body.liquid .grid4{
   background:var(--lq);border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm);
-  -webkit-backdrop-filter:none;backdrop-filter:none}
+  -webkit-backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri));backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri))}
 /* 气泡:主题微染液态,同底同字色不变 */
 body.liquid .bubble{background:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.45),transparent 55%),
     linear-gradient(160deg,rgba(255,255,255,.26),rgba(255,255,255,.05) 48%,rgba(255,255,255,.14)),
-    color-mix(in srgb,var(--acc) 15%,rgba(255,255,255,.30));
+    color-mix(in srgb,var(--acc) calc(12% + var(--lq-t)*6%),rgba(255,255,255,calc(.14 + var(--lq-t)*.30)));
   border:.5px solid var(--lq-brd);box-shadow:var(--lq-sh-sm);
   -webkit-backdrop-filter:none;backdrop-filter:none}
 html[data-mode="dark"] body.liquid .bubble{background:radial-gradient(120% 90% at 18% 0%,rgba(255,255,255,.16),transparent 55%),
     linear-gradient(160deg,rgba(255,255,255,.09),transparent 48%,rgba(255,255,255,.06)),
-    color-mix(in srgb,var(--acc) 18%,rgba(28,28,32,.40))}
+    color-mix(in srgb,var(--acc) calc(15% + var(--lq-t)*6%),rgba(28,28,32,calc(.24 + var(--lq-t)*.28)))}
 /* 按钮:幽灵/小钮/圆钮/标签钮/返回/迷你/代码钮/消息操作/热词/分组片 */
 body.liquid .btn.ghost,body.liquid .miniBtn,body.liquid .iconBtn,body.liquid .labBtn,
 body.liquid .backBtn,body.liquid #navBack,body.liquid .codeBtn,body.liquid .msgActs button,
@@ -2145,7 +2165,7 @@ body.liquid .codeBtn.run,body.liquid .wallSaveBtn,body.liquid .histCur,
 body.liquid .lpItem.primary .lpIc{
   background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.38),transparent 55%),
     linear-gradient(160deg,rgba(255,255,255,.20),transparent 50%,rgba(255,255,255,.10)),
-    color-mix(in srgb,var(--acc) 88%,transparent);
+    color-mix(in srgb,var(--acc) calc(84% + var(--lq-t)*12%),transparent);
   border:.5px solid color-mix(in srgb,var(--acc) 55%,rgba(255,255,255,.65));
   box-shadow:0 10px 26px color-mix(in srgb,var(--acc) 34%,transparent),
     inset 0 1px 0 rgba(255,255,255,.75),inset 0 -1px 0 rgba(255,255,255,.28),
@@ -2211,12 +2231,12 @@ body.liquid #quickBar .qk.on{background:color-mix(in srgb,var(--acc) 18%,transpa
 /* toast:深色液态,文字白保可读 */
 body.liquid #toast{background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.28),transparent 55%),
     linear-gradient(160deg,rgba(255,255,255,.14),transparent 55%,rgba(255,255,255,.08)),
-    rgba(28,28,32,.52);color:#fff;border:.5px solid rgba(255,255,255,.38)}
+    rgba(28,28,32,calc(.52 + var(--lq-t)*.26));color:#fff;border:.5px solid rgba(255,255,255,.38)}
 /* 按压形变+高光跟随(减弱动态时由全局规则压时长) */
 body.liquid button{transition:transform .32s var(--dawn-squash),background .35s var(--dawn-tide),
   box-shadow .35s var(--dawn-tide),filter .25s}
-body.liquid button:active{transform:scale(.965);filter:brightness(1.07) saturate(1.06)}
-body.liquid .btn:active,body.liquid #sendBtn:active{transform:scale(.94)}
+body.liquid button:active{transform:scale(.955);filter:brightness(1.12) saturate(1.10)}
+body.liquid .btn:active,body.liquid #sendBtn:active{transform:scale(.93)}
 /* 两档切换平滑过渡 */
 body.theming .card,body.theming .pack,body.theming .bubble,body.theming .seg,
 body.theming .sw,body.theming #sheet,body.theming .drawer,body.theming #toast,
@@ -2516,22 +2536,22 @@ const statPhrase=(label,key,unit="个")=>{const v=statVal([key]);
 /* build402 九色与原生色板 g_cePaletteSolid 逐值对齐(名+色值),
    网页/原生面板同一色,不再最近色近似出两档橙 */
 const THEMES=[
- ["预览绿","#34c759"],["葡萄紫","#6d4ac8"],["海盐青","#0e7c86"],["珊瑚橙","#b45309"],
+ ["翠绿","#34c759"],["葡萄紫","#6d4ac8"],["海盐青","#0e7c86"],["珊瑚橙","#b45309"],
  ["玫瑰红","#c2185b"],["石墨灰","#3a3a3c"],["黑色","#050505"],["经典蓝","#377af6"],["青柠绿","#79b31b"],
  ["白色","#1d1d1f"]]; /* build433 白色=索引9,强调色中性深灰(深色模式 applyTheme 换浅灰) */
 const state={screen:"home",tab:{home:"推荐",idlib:"推荐",packs:"全部",mine:"外观",maintain:"扫描",tunnel:"网络中心",sources:"软件源",pending:"未确认",packicons:"图标",notify:"通知",compress:"压缩",desktop:"预览",wallpaper:"壁纸",rules:"规则",logs:"日志"},
-  ai:"muse",theme:0,mode:"light",region:"CN",idCat:null,idQuery:"",recMode:"精选",randSeed:1,searchGroup:null,batchOpen:false,
-  selected:new Set(),pending:new Set(),thinking:false,customColor:null,glass:true,chatSound:true};
+  ai:"muse",theme:9,mode:"system",region:"CN",idCat:null,idQuery:"",recMode:"精选",randSeed:1,searchGroup:null,batchOpen:false,
+  selected:new Set(),pending:new Set(),thinking:false,customColor:null,glass:true,chatSound:true,
+  glassTint:.5,glassFollow:true,glassSystem:null,glassKnown:false};
 let _screenGen=0; /* 切屏代次:胶囊轻点跨屏作废,防切界面误进播放器 */
-/* build431 主题迁移只给从未选过主题的用户默认预览绿:
-   已存 theme/customColor(哪怕选的是黑色)一律保留,不强刷。
-   旧版无条件 theme=0 会把用户选的黑色冲成预览绿。 */
+/* 默认主题白色:只给从未选过主题的用户;
+   已存 theme/customColor(哪怕选的是黑色)一律保留,不强刷。 */
 try{if(!localStorage.getItem("ids27preview431")){
   const raw0=localStorage.getItem("ids27");
   const s0=raw0?JSON.parse(raw0):{};
   if(s0&&typeof s0==="object"&&!Array.isArray(s0)&&
      s0.theme==null&&s0.customColor==null){
-    s0.theme=0;
+    s0.theme=9;if(s0.mode==null)s0.mode="system";
     localStorage.setItem("ids27",JSON.stringify(s0));}
   localStorage.setItem("ids27preview431","1");}}catch(e){}
 try{const s0=JSON.parse(localStorage.getItem("ids27")||"{}");
@@ -2540,6 +2560,8 @@ try{const s0=JSON.parse(localStorage.getItem("ids27")||"{}");
   if(Number.isInteger(s.theme)&&THEMES[s.theme])state.theme=s.theme;
   if(["light","dark","system"].includes(s.mode))state.mode=s.mode;
   if(typeof s.glass==="boolean")state.glass=s.glass;
+  if(typeof s.glassTint==="number"&&s.glassTint>=0&&s.glassTint<=1)state.glassTint=s.glassTint;
+  if(typeof s.glassFollow==="boolean")state.glassFollow=s.glassFollow;
   if(typeof s.chatSound==="boolean")state.chatSound=s.chatSound;
   if(typeof s.customColor==="string"&&/^#[0-9a-f]{6}$/i.test(s.customColor)){
     const LEGACY={"#0da35c":0,"#1e88e5":7,"#7c4dff":1,"#ec5f92":4,"#f57c00":3,
@@ -2548,7 +2570,7 @@ try{const s0=JSON.parse(localStorage.getItem("ids27")||"{}");
     if(li!=null)state.theme=li;else state.customColor=s.customColor;}
 }catch(e){}
 const save=()=>{try{localStorage.setItem("ids27",JSON.stringify(
-  {ai:state.ai,theme:state.theme,mode:state.mode,customColor:state.customColor,glass:state.glass,chatSound:state.chatSound}));}catch(e){}};
+  {ai:state.ai,theme:state.theme,mode:state.mode,customColor:state.customColor,glass:state.glass,chatSound:state.chatSound,glassTint:state.glassTint,glassFollow:state.glassFollow}));}catch(e){}};
 const curAI=()=>AIS.find(a=>a.key===state.ai)||AIS[0];
 const aiIdx=()=>Math.max(0,AIS.findIndex(a=>a.key===state.ai));
 function openChatWithPrompt(text){
@@ -2574,6 +2596,31 @@ const mqDark=matchMedia("(prefers-color-scheme: dark)");
 function hexLum(hex){const m=/^#([0-9a-f]{6})$/i.exec(hex||"");if(!m)return 0;
   const n=parseInt(m[1],16),f=v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4);};
   return .2126*f(n>>16&255)+.7152*f(n>>8&255)+.0722*f(n&255);}
+/* 液态玻璃强度:跟随系统滑杆同步(原生读系统偏好推 __onNativeGlass,
+   0透明↔1色调),CSS --lq-t 全参数插值;读不到系统值时 App 内
+   滑杆手动同步同一强度。手动拖动即切手动,点「跟随系统」恢复。 */
+function glassTintLabel(){
+  const t=state.glassTint;
+  return t<=.02?"透明":t>=.98?"色调":Math.round(t*100)+"%";}
+function applyGlassTint(){
+  document.documentElement.style.setProperty("--lq-t",String(state.glassTint));
+  const sl=$("#glassTintRange"),lab=$("#glassTintLab"),fol=$("#glassFollowBtn");
+  if(sl&&document.activeElement!==sl)sl.value=String(Math.round(state.glassTint*100));
+  if(lab)lab.textContent=(state.glassFollow
+    ?(state.glassKnown?"跟随系统 · ":"跟随系统(未读到系统值,手动同步) · ")
+    :"手动 · ")+glassTintLabel();
+  if(fol)fol.classList.toggle("on",state.glassFollow);
+}
+function requestGlassTint(){
+  bridge({action:"glassTint",follow:state.glassFollow,
+    amount:state.glassTint},{quiet:true});}
+window.__onNativeGlass=g=>{
+  if(!g||typeof g!=="object")return;
+  state.glassKnown=!!g.known;
+  if(g.known&&typeof g.amount==="number"){
+    state.glassSystem=Math.max(0,Math.min(1,g.amount));
+    if(state.glassFollow){state.glassTint=state.glassSystem;save();}}
+  applyGlassTint();};
 function applyTheme(notify=true){
   const dark=state.mode==="dark"||(state.mode==="system"&&mqDark.matches);
   const isWhite=!state.customColor&&state.theme===9;
@@ -2583,16 +2630,17 @@ function applyTheme(notify=true){
     :(state.customColor||THEMES[state.theme][1]);
   /* 对比度钳制(build435):白色/极浅自定义色直接作强调色会白底白字
      (按钮/发送钮/选中态/歌词当前行全糊)。按相对亮度自动压暗保色相:
-     亮度>0.55 直接换成文字色 ink 作按钮底(浅色 #17181c/深色 #f2f2f4,
-     白图标;深色 ink 近白则图标转深,见 --on-acc),普通主题色不动;深色下极暗色
+     亮度>0.55 直接换成文字色 ink #17181c 作按钮底配白图标(深浅同口径,
+     深色不再换近白底——白圆白图标/白按钮全糊,用户 2027-01-01 实测),
+     普通主题色不动;深色下极暗色
      提亮到 0.06 防黑钮融进深底。原生播放器 IDDawnTheme 同口径。 */
+  let accInk=false;
   const color=(()=>{const m=/^#([0-9a-f]{6})$/i.exec(rawColor||"");if(!m)return rawColor;
     let n=parseInt(m[1],16),r=n>>16&255,g=n>>8&255,b=n&255;
     const lum=(r,g,b)=>{const f=v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4);};
       return .2126*f(r)+.7152*f(g)+.0722*f(b);};
     let L=lum(r,g,b);
-    if(L>.55){const ink=dark?[242,242,244]:[23,24,28];
-      r=ink[0];g=ink[1];b=ink[2];L=lum(r,g,b);}
+    if(L>.55){accInk=true;r=23;g=24;b=28;L=lum(r,g,b);}
     if(dark&&L<.06){let lo=0,hi=1;for(let i=0;i<24;i++){const t=(lo+hi)/2;
         if(lum(r+(255-r)*t,g+(255-g)*t,b+(255-b)*t)<.06)lo=t;else hi=t;}
       r+=(255-r)*hi;g+=(255-g)*hi;b+=(255-b)*hi;}
@@ -2604,10 +2652,15 @@ function applyTheme(notify=true){
     ?`color-mix(in srgb, ${color} 72%, #fff)`
     :`color-mix(in srgb, ${color} 78%, #000)`);
   root.style.setProperty("--on-acc",hexLum(color)>.42?"#1d1d1f":"#ffffff");
+  /* 极浅色行图标浅档:普通色=acc82%混白,ink 档直接用 acc 本身,
+     否则 ink 混白成浅灰圆底白图标看不见(网络中心/未确认ID等13处) */
+  root.style.setProperty("--acc-l",accInk?color:`color-mix(in srgb, ${color} 82%, #fff)`);
+  if(accInk)root.dataset.accink="1";else delete root.dataset.accink;
   root.dataset.mode=dark?"dark":"light";
   root.dataset.theme=isWhite?"white":(state.customColor?"custom":"color");
   document.body.classList.toggle("no-glass",!state.glass);
   document.body.classList.toggle("liquid",!!state.glass);
+  applyGlassTint();
   document.body.classList.add("theming");
   clearTimeout(applyTheme._t);applyTheme._t=setTimeout(()=>document.body.classList.remove("theming"),420);
   if(notify){
@@ -2639,7 +2692,9 @@ function applyNativeTheme(t){
     const LEGACY={"#0da35c":0,"#1e88e5":7,"#7c4dff":1,"#ec5f92":4,"#f57c00":3,
       "#e53935":4,"#00897b":2,"#3949ab":7,"#455a64":5};
     const li=LEGACY[color.toLowerCase()];
-    const i=li!=null?li:THEMES.findIndex(x=>x[1].toLowerCase()===color.toLowerCase());
+    /* 原生白色主题落盘 hex=#ffffff,认回白色索引9,不当自定义色 */
+    const i=color.toLowerCase()==="#ffffff"?9
+      :li!=null?li:THEMES.findIndex(x=>x[1].toLowerCase()===color.toLowerCase());
     if(i>=0){state.theme=i;state.customColor=null;}
     else state.customColor=color;
     changed=true;
@@ -3067,7 +3122,8 @@ function go(id,opts={}){
   hydrateIcons();
   if(id==="packs")bridge({action:"getPacks"},{quiet:true});
   if(id==="home")bridge({action:"getStats"},{quiet:true});
-  if(id==="chat"){bridge({action:"chatToggleState",ai:aiIdx()},{quiet:true});
+  if(id==="chat"){updateViewport(); /* 切回聊天校准键盘高度残留,输入栏贴 Dock/键盘上方 */
+    bridge({action:"chatToggleState",ai:aiIdx()},{quiet:true});
     bridge({action:"accountInfo"},{quiet:true});}
   if(id==="notify"||id==="mine")bridge({action:"accountInfo"},{quiet:true});
   if(id==="tunnel"||id==="rules"||id==="logs")requestSubInfo();
@@ -3109,7 +3165,7 @@ function renderHome(){
       ${rowHTML("clock","var(--acc)","未确认 ID 待处理",statPhrase("待确认","pendN")+" · 点按查看",'data-act="pending"')}
       ${rowHTML("shield","var(--acc-d)","失效 ID 扫描","在维护页发起扫描",'data-act="scan"')}
       ${rowHTML("refresh","color-mix(in srgb,var(--acc) 66%,#000)","官方图标缓存","在维护页清理后重新拉取",'data-act="cache"')}
-      ${rowHTML("wifi","color-mix(in srgb,var(--acc) 82%,#fff)","网络中心",
+      ${rowHTML("wifi","var(--acc-l)","网络中心",
         statVal(["vpnN"])==null?"点按打开网络中心":statPhrase("节点","vpnN")+" · 点按打开",'data-act="tunnel"')}
     </div>`;
   }
@@ -3734,7 +3790,7 @@ function renderPacks(){
   }
   h+=`<div class="sec-t">绑定与导出</div>
     <div class="card rows">
-      ${rowHTML("link","color-mix(in srgb,var(--acc) 82%,#fff)","手动绑定图标","在当前包里选图标，再选要绑定的应用",'data-act="bind"')}
+      ${rowHTML("link","var(--acc-l)","手动绑定图标","在当前包里选图标，再选要绑定的应用",'data-act="bind"')}
       ${rowHTML("wand","var(--acc)","AI 设计缺失图标","用当前 AI 补齐没有的图标",'data-act="aidesign"')}
       ${rowHTML("eye","var(--acc-d)","桌面预览","预览当前包图标排到桌面上的效果",'data-act="desktop"')}
       ${rowHTML("image","var(--acc)","壁纸库",`当前「${curWall().name}」· ${WALLPREF.appBg?"App 背景已开":"换壁纸并同步桌面预览"}`,'data-act="wallpaper"')}
@@ -3927,20 +3983,20 @@ function renderSub(id){
   const _st=el.scrollTop;
   if(id==="maintain"){
     el.innerHTML=`<div class="sec-t" data-sec="扫描">失效与体检</div><div class="card rows">
-      ${rowHTML("shield","color-mix(in srgb,var(--acc) 82%,#fff)","失效 ID 扫描","检测已下架 / 改名 / Bundle ID 变更",'data-m="scan"')}
+      ${rowHTML("shield","var(--acc-l)","失效 ID 扫描","检测已下架 / 改名 / Bundle ID 变更",'data-m="scan"')}
       ${rowHTML("db","var(--acc)","图标包体检","检查图标包完整性、缺失与冲突",'data-m="health"')}
       ${rowHTML("image","var(--acc-d)","官方图标缓存","清理官方图标缓存后重新拉取",'data-m="cache"')}
       </div>
       <div class="sec-t" data-sec="备份">清单与备份</div><div class="card rows">
       ${rowHTML("save","color-mix(in srgb,var(--acc) 66%,#000)","导出 ID 清单","导出 ID 库名单为文件",'data-m="backup"')}
-      ${rowHTML("download","color-mix(in srgb,var(--acc) 82%,#fff)","导入名单","从名单文件导入 ID",'data-m="restore"')}
+      ${rowHTML("download","var(--acc-l)","导入名单","从名单文件导入 ID",'data-m="restore"')}
       ${rowHTML("upload","var(--acc)","导出全部","依次导出 ID 清单、当前图标包与登录态",'data-m="exportAll"')}
       </div>
       <div class="sec-t" data-sec="工具">图标工具</div><div class="card rows">
       ${rowHTML("download","var(--acc)","下载管理","图片 / 视频 / 图标包 / 文件下载记录",'data-tool="dlmgr"')}
       ${rowHTML("download","var(--acc-d)","补齐官方图标缓存","按 Bundle ID 拉取缺失的官方图标",'data-tool="download"')}
       ${rowHTML("scissors","color-mix(in srgb,var(--acc) 66%,#000)","抠图去底","去除图标背景 / 白边",'data-tool="cutout"')}
-      ${rowHTML("image","color-mix(in srgb,var(--acc) 82%,#fff)","图标压缩","选图或选当前包图标，调整尺寸与质量",'data-tool="compress"')}
+      ${rowHTML("image","var(--acc-l)","图标压缩","选图或选当前包图标，调整尺寸与质量",'data-tool="compress"')}
       ${rowHTML("qr","var(--acc)","扫码导入","扫描 Bundle ID / 名单 / 链接二维码",'data-tool="scan"')}
       ${rowHTML("link","var(--acc-d)","软件源","添加 / 加载软件源 URL，启用停用与刷新",'data-tool="sources"')}
       </div>
@@ -3948,7 +4004,7 @@ function renderSub(id){
       ${rowHTML("star","var(--acc-d)","每日推荐","今日精选图标与应用",'data-tool="daily"')}
       ${rowHTML("spark","color-mix(in srgb,var(--acc) 66%,#000)","AI 设计图标","描述一句话生成图标",'data-tool="aidesign"')}
       ${rowHTML("image","var(--acc)","壁纸库",`当前「${curWall().name}」· ${WALLPREF.appBg?"App 背景已开":"内置渐变与自定义图片，点选即换"}`,'data-tool="wallpaper"')}
-      ${rowHTML("eye","color-mix(in srgb,var(--acc) 82%,#fff)","桌面预览","预览图标排到桌面上的效果",'data-tool="desktop"')}
+      ${rowHTML("eye","var(--acc-l)","桌面预览","预览图标排到桌面上的效果",'data-tool="desktop"')}
       </div>
       <div class="sec-t" data-sec="危险" style="color:var(--danger)">危险操作</div><div class="card rows">
       <button class="row danger" data-m="clearPending"><span class="ric" style="--c:var(--danger)">${ic("trash",18)}</span>
@@ -3966,11 +4022,11 @@ function renderSub(id){
             setPendingOp("clear");},true);}
       else if(m==="resetAll"){
         confirmSheet("重置全部",
-          "将清空 ID 库和未确认 ID，并把主题恢复为默认（预览绿 · 浅色）。图标包文件与 AI 登录态不在此范围内。此操作不可恢复。",
+          "将清空 ID 库和未确认 ID，并把主题恢复为默认（白色 · 跟随系统）。图标包文件与 AI 登录态不在此范围内。此操作不可恢复。",
           ()=>{
             if(!bridge({action:"tool",name:"resetDb"},{preview:"需在 App 内重置"}))return;
             bridge({action:"clearPending"},{quiet:true});
-            state.theme=0;state.customColor=null;state.mode="light";
+            state.theme=9;state.customColor=null;state.mode="system";
             state.pending.clear();state.selected.clear();save();applyTheme();
             toast("正在重置…");},true);}
       else if(m==="exportAll"){
@@ -4007,7 +4063,7 @@ function renderSub(id){
       <div class="sec-t">订阅与规则</div><div class="card rows">
       ${rowHTML("link","var(--acc-d)","订阅管理","添加 / 查看已保存的订阅",'data-t="submanage"')}
       ${rowHTML("refresh","color-mix(in srgb,var(--acc) 66%,#000)","更新订阅","拉取最新节点与规则",'data-t="updateSub"')}
-      ${rowHTML("sliders","color-mix(in srgb,var(--acc) 82%,#fff)","分流规则","查看当前分流规则",'data-t="rules"')}
+      ${rowHTML("sliders","var(--acc-l)","分流规则","查看当前分流规则",'data-t="rules"')}
       ${rowHTML("doc","var(--acc)","网络日志","查看日志并导出诊断日志",'data-t="logs"')}
       </div>
       <div class="sec-t">节点</div>
@@ -4343,7 +4399,7 @@ function openSignSheet(app,keep){
    检查 GitHub Release 最新版 -> 下载后用自己的证书签名安装
    (openSignSheet 原生 signInstall 流程)。
    仓库私密时未授权请求会 404,如实提示,不假装无更新。 */
-const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=436;
+const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=437;
 let _updChecking=false,_updInfo=null;
 function updParseBuild(rel){
   /* 旧 workflow 标签/标题写死 build415-日期 前缀,不是真版本号
@@ -4363,17 +4419,12 @@ async function updRealBuild(rel,fallback){
     const m=t.match(/CURRENT_PROJECT_VERSION:\s*"?(\d+)"?/);
     return m?+m[1]:fallback;
   }catch(e){return fallback;}}
-async function checkOnlineUpdate(){
-  if(_updChecking)return;_updChecking=true;
-  const sheet=showSheet(`<h3>在线更新</h3>
-    <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0">
-    当前版本 1.0（build${UPD_BUILD}），正在检查 GitHub 最新版…</p>`,"onlineupdate");
+async function updFetchLatest(){
+  const ctl=("AbortController" in window)?new AbortController():null;
+  const timer=ctl?setTimeout(()=>ctl.abort(),15000):0;
   try{
-    const ctl=("AbortController" in window)?new AbortController():null;
-    const timer=ctl?setTimeout(()=>ctl.abort(),15000):0;
     const r=await fetch("https://api.github.com/repos/"+UPD_REPO+"/releases/latest",
       {headers:{Accept:"application/vnd.github+json"},signal:ctl?ctl.signal:undefined});
-    if(timer)clearTimeout(timer);
     if(r.status===404)throw new Error("仓库当前为私密，未授权查不到新版；转公开编译期间可查，或稍后再试");
     if(!r.ok)throw new Error("HTTP "+r.status);
     const rel=await r.json(),build=await updRealBuild(rel,updParseBuild(rel));
@@ -4382,6 +4433,19 @@ async function checkOnlineUpdate(){
       notes:String(rel.body||"").slice(0,600),
       url:asset?asset.browser_download_url:"",size:asset?asset.size:0,
       assetName:asset?asset.name:""};
+    return _updInfo;
+  }finally{if(timer)clearTimeout(timer);}
+}
+async function checkOnlineUpdate(tries){
+  if(_updChecking){ /* 启动自动检测进行中,等它完再手动查,不吞点按 */
+    if((tries||0)<10)setTimeout(()=>checkOnlineUpdate((tries||0)+1),1000);
+    return;}
+  _updChecking=true;
+  const sheet=showSheet(`<h3>在线更新</h3>
+    <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0">
+    当前版本 1.0（build${UPD_BUILD}），正在检查 GitHub 最新版…</p>`,"onlineupdate");
+  try{
+    const {build}=await updFetchLatest();
     const has=build>UPD_BUILD&&_updInfo.url;
     sheet.innerHTML=`<h3>在线更新</h3>
       <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0 0 12px">
@@ -4413,6 +4477,50 @@ async function checkOnlineUpdate(){
   _updChecking=false;
 }
 function openOnlineUpdate(){checkOnlineUpdate();}
+/* 启动自动检测:只在第一次打开软件(init)后台查一次,不挂切前台/
+   进我的;无新版/查失败静默不弹,有新版自动弹提示。点稍后同版
+   24 小时内不再弹,更新到新版或出更新的版后恢复。 */
+let _updAutoDone=false;
+function updSnoozed(build){
+  try{const v=JSON.parse(localStorage.getItem("ids27updSnooze")||"null");
+    return !!(v&&v.build===build&&Date.now()<v.until);}catch(e){return false;}}
+function showUpdatePrompt(tries){
+  if(!_updInfo||_updInfo.build<=UPD_BUILD||!_updInfo.url)return;
+  if(updSnoozed(_updInfo.build))return;
+  if(overlayOpen()){ /* 用户正操作别的弹层,稍等再弹,不打断 */
+    if((tries||0)<5)setTimeout(()=>showUpdatePrompt((tries||0)+1),4000);
+    return;}
+  const sheet=showSheet(`<h3>发现新版本</h3>
+    <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0 0 12px">
+    当前 build${UPD_BUILD} · 最新 build${_updInfo.build}${_updInfo.size?" · "+srcFmtSize(_updInfo.size):""}<br>
+    点「下载后签名安装」用你自己的证书签名并安装；也可以仅下载 IPA，
+    在「我的 · 下载管理」里查看进度和安装。</p>
+    ${_updInfo.notes?`<div class="card" style="white-space:pre-wrap;font-size:13px;line-height:1.65;color:var(--sub);margin-bottom:12px">${esc(_updInfo.notes)}</div>`:""}
+    <div class="confirmBtns" style="flex-wrap:wrap">
+      <button class="btn" id="updAutoSign">下载后签名安装</button>
+      <button class="btn ghost" id="updAutoDl">仅下载 IPA</button>
+      <button class="btn ghost" id="updAutoLater">稍后</button>
+    </div>`,"onlineupdate");
+  sheet.querySelector("#updAutoSign").onclick=()=>openSignSheet(
+    {name:"IDIconStudio",version:"build"+_updInfo.build,
+     downloadURL:_updInfo.url});
+  sheet.querySelector("#updAutoDl").onclick=()=>{closeOverlays();
+    lpSave(_updInfo.url,"file",_updInfo.assetName||"idstudio-unsigned.ipa",
+      "download","onlineupdate");};
+  sheet.querySelector("#updAutoLater").onclick=()=>{
+    try{localStorage.setItem("ids27updSnooze",JSON.stringify(
+      {build:_updInfo.build,until:Date.now()+24*3600*1000}));}catch(e){}
+    closeOverlays();};
+}
+function autoCheckUpdateOnLaunch(){
+  if(_updAutoDone||_updChecking)return;_updAutoDone=true;
+  setTimeout(async()=>{ /* 开屏后后台查,不挡启动 */
+    if(_updChecking)return;_updChecking=true;
+    try{await updFetchLatest();showUpdatePrompt(0);}
+    catch(e){/* 启动检测失败静默,我的页可手动查 */}
+    _updChecking=false;
+  },3500);
+}
 function renderSources(){
   const el=$("#scr-sources");if(!el)return;
   const _st=el.scrollTop,list=loadSources();
@@ -4604,7 +4712,7 @@ function renderNotify(){
   if(miss!=null&&Number(miss)>0)
     rows+=rowHTML("layers","color-mix(in srgb,var(--acc) 66%,#000)",`当前包缺失 ${miss} 个图标`,
       "可用 AI 设计补齐，或补齐官方图标缓存",'data-notify="packs"');
-  rows+=rowHTML("info","color-mix(in srgb,var(--acc) 82%,#fff)","IDIconStudio 版本 1.0（build435）",
+  rows+=rowHTML("info","var(--acc-l)","IDIconStudio 版本 1.0（build435）",
     "点按查看关于",'data-notify="about"');
   rows+=rowHTML("shield","var(--acc)","维护提醒",
     "定期做图标包体检与失效 ID 扫描，保持 ID 库准确",'data-notify="maintain"');
@@ -5901,7 +6009,7 @@ function renderMine(){
       style="--c:${state.customColor||"#8e8e93"}" aria-label="自定义颜色"></button>
   </div><p style="margin:11px 2px 0;font-size:12.5px;color:var(--sub)">
     当前：<span id="themeName">${state.customColor?"自定义 "+esc(state.customColor):THEMES[state.theme][0]}</span> · 点选实时换色，彩虹圆为自定义颜色</p>
-  <button class="btn" id="themeReset" style="margin-top:12px;width:100%">恢复默认（预览绿 · 跟随系统）</button></div>
+  <button class="btn" id="themeReset" style="margin-top:12px;width:100%">恢复默认（白色 · 跟随系统）</button></div>
   <div class="sec-t">深浅模式</div>
   <div class="card"><div class="seg" id="modeSeg">
     ${[["light","浅色"],["dark","深色"],["system","跟随系统"]].map(m=>
@@ -5910,8 +6018,19 @@ function renderMine(){
   <div class="sec-t">液态玻璃</div>
   <div class="card rows"><button class="row" id="glassRow">
     <span class="ric" style="--c:var(--acc-d)">${ic("spark",18)}</span>
-    <span class="rm"><b>液态玻璃效果</b><span>开：全局 iOS26 系统级液态玻璃；关：普通半透明材质</span></span>
-    <span class="sw${state.glass?" on":""}" id="glassSw"></span></button></div>
+    <span class="rm"><b>液态玻璃效果</b><span>开：全局 iOS26 系统级液态玻璃，强度跟随系统设置同步；关：普通半透明材质</span></span>
+    <span class="sw${state.glass?" on":""}" id="glassSw"></span></button>
+    <div class="row" style="cursor:default">
+    <span class="ric" style="--c:var(--acc-d)">${ic("sliders",18)}</span>
+    <span class="rm" style="flex:1"><b>玻璃强度</b><span id="glassTintLab"></span>
+    <span style="display:flex;align-items:center;gap:10px;margin-top:8px">
+      <span style="font-size:12px;color:var(--sub)">透明</span>
+      <input type="range" id="glassTintRange" min="0" max="100" step="5"
+        value="${Math.round(state.glassTint*100)}" style="flex:1"
+        aria-label="液态玻璃强度，透明到色调">
+      <span style="font-size:12px;color:var(--sub)">色调</span></span></span>
+    <button class="miniBtn${state.glassFollow?" on":""}" id="glassFollowBtn">跟随系统</button>
+    </div></div>
   <div class="sec-t">消息音效</div>
   <div class="card rows"><button class="row" id="chatSoundRow">
     <span class="ric" style="--c:var(--acc-d)">${ic("bell",18)}</span>
@@ -5920,7 +6039,7 @@ function renderMine(){
   <div class="sec-t">我的内容</div><div class="card rows">
     ${rowHTML("heart","var(--acc-d)","我的收藏","收藏的图标包与应用",'data-mine="favorites"')}
     ${rowHTML("upload","color-mix(in srgb,var(--acc) 66%,#000)","我的投稿","投稿图标包与 ID",'data-mine="submit"')}
-    ${rowHTML("clock","color-mix(in srgb,var(--acc) 82%,#fff)","未确认 ID",
+    ${rowHTML("clock","var(--acc-l)","未确认 ID",
       `待确认 ${statText("pendN")} 个 · 点按处理`,'data-mine="pending"')}
     <button class="row" data-mine="messages"><span class="ric" style="--c:var(--acc-d)">${ic("bell",18)}</span>
       <span class="rm"><b>消息通知</b><span>${unread==null?"AI 未读与维护提醒":
@@ -5932,7 +6051,11 @@ function renderMine(){
     ${rowHTML("wifi","var(--acc-d)","网络中心",
       statVal(["vpnN"])==null?"订阅、节点与分流规则":statPhrase("节点","vpnN"),'data-mine="tunnel"')}
     ${rowHTML("upload","var(--acc)","导出日志","一键导出脱敏日志，分享发给 Muse 分析",'data-mine="uploadlog"')}
-    ${rowHTML("download","var(--acc)","在线更新","检查 GitHub 新版 · 下载后用自己的证书签名安装",'data-mine="onlineupdate"')}
+    ${rowHTML("download","var(--acc)","在线更新",
+      (_updInfo&&_updInfo.build>UPD_BUILD&&_updInfo.url)
+        ?"发现新版 build"+_updInfo.build+" · 点按下载安装"
+        :"检查 GitHub 新版 · 下载后用自己的证书签名安装",'data-mine="onlineupdate"')}
+    ${rowHTML("download","var(--acc-d)","下载管理","下载列表 / 进度 / 已下载文件 · 删除与签名安装",'data-mine="dlmgr"')}
     ${rowHTML("info","color-mix(in srgb,var(--acc) 66%,#000)","关于 IDIconStudio","版本 1.0（build435）",'data-mine="about"')}
   </div>
   <p class="footNote">版本 1.0（build435）</p>`;
@@ -5949,14 +6072,24 @@ function renderMine(){
   const gr=el.querySelector("#glassRow");
   if(gr)gr.onclick=()=>{state.glass=!state.glass;save();applyTheme(false);
     const sw=el.querySelector("#glassSw");if(sw)sw.classList.toggle("on",state.glass);
-    toast(state.glass?"液态玻璃已开（系统级）":"液态玻璃已关（普通材质）");};
+    toast(state.glass?"液态玻璃已开（跟随系统强度）":"液态玻璃已关（普通材质）");};
+  applyGlassTint();requestGlassTint();
+  const gtr=el.querySelector("#glassTintRange");
+  if(gtr)gtr.oninput=()=>{state.glassFollow=false;
+    state.glassTint=Math.max(0,Math.min(1,(+gtr.value||0)/100));
+    save();applyGlassTint();requestGlassTint();};
+  const gfb=el.querySelector("#glassFollowBtn");
+  if(gfb)gfb.onclick=()=>{state.glassFollow=true;
+    if(state.glassKnown&&state.glassSystem!=null)state.glassTint=state.glassSystem;
+    save();applyGlassTint();requestGlassTint();
+    toast(state.glassKnown?"已跟随系统玻璃强度":"未读到系统值，先手动同步强度");};
   const csr=el.querySelector("#chatSoundRow");
   if(csr)csr.onclick=()=>{state.chatSound=!state.chatSound;save();
     const sw=el.querySelector("#chatSoundSw");if(sw)sw.classList.toggle("on",state.chatSound);
     bridge({action:"chatSound",on:state.chatSound},{quiet:true});
     toast(state.chatSound?"消息音效已开":"消息音效已关");};
   const tr=el.querySelector("#themeReset");
-  if(tr)tr.onclick=()=>{state.theme=0;state.customColor=null;state.mode="system";state.glass=true;
+  if(tr)tr.onclick=()=>{state.theme=9;state.customColor=null;state.mode="system";state.glass=true;state.glassFollow=true;requestGlassTint();
     save();applyTheme();syncThemeUI();toast("已恢复默认主题");};
   el.querySelectorAll("[data-mine]").forEach(b=>b.onclick=()=>{
     const m=b.dataset.mine;
@@ -5964,6 +6097,8 @@ function renderMine(){
     else if(m==="pending")openPending();
     else if(m==="messages")go("notify");
     else if(m==="onlineupdate")openOnlineUpdate();
+    else if(m==="dlmgr")bridge({action:"tool",name:"dlmgr"},
+      {preview:"需在 App 内打开下载管理"});
     else if(m==="login")openAccountSheet();
     else if(m==="uploadlog")openLogSheet();
     else bridge({action:"mine",name:m},
@@ -5973,9 +6108,9 @@ function renderMine(){
 
 /* ================= Chat ================= */
 let quickItems=[
- ["db","color-mix(in srgb,var(--acc) 82%,#fff)","发送ID库","sendLib"],["image","var(--acc)","图片","image"],
+ ["db","var(--acc-l)","发送ID库","sendLib"],["image","var(--acc)","图片","image"],
  ["doc","var(--acc-d)","快捷短语","phrases"],["folder","color-mix(in srgb,var(--acc) 66%,#000)","文件","file"],
- ["spark","color-mix(in srgb,var(--acc) 82%,#fff)","深度思考","deepThink"],["globe","var(--acc)","联网搜索","webSearch"],
+ ["spark","var(--acc-l)","深度思考","deepThink"],["globe","var(--acc)","联网搜索","webSearch"],
  ["pen","var(--acc-d)","清空编辑","clearEdit"],["trash","color-mix(in srgb,var(--acc) 66%,#000)","清除对话","clearChat"]];
 /* 深度思考 / 联网搜索支持情况（按各家网页版实际能力如实标注） */
 const TOGGLE_SUPPORT={muse:[false,false],doubao:[true,true],deepseek:[true,true],
@@ -8215,7 +8350,7 @@ function renderDrawerR(d){
       ${toggleRowHTML("webSearch","联网搜索",webSub,tg.web,sup[1])}
     </div>
     <div class="card rows" style="margin-bottom:12px">
-      ${rowHTML("spark","color-mix(in srgb,var(--acc) 82%,#fff)","模型","当前 AI 的网页版模型说明",'data-s="model"')}
+      ${rowHTML("spark","var(--acc-l)","模型","当前 AI 的网页版模型说明",'data-s="model"')}
       ${rowHTML("doc","var(--acc)","系统提示词",
         curPrompt().on?"已启用 · 发送时自动带上":"本地编辑，按 AI 分开保存",'data-s="prompt"')}
       ${rowHTML("key","var(--acc-d)","API 额度","七家 AI 登录状态与免费网页版说明",'data-s="quota"')}
@@ -8303,7 +8438,7 @@ function openAccountSheet(refresh=true){
       <span class="chev">${ic("chev",16)}</span></button>`).join("")}
     <div class="card rows" style="margin-top:12px">
       ${rowHTML("upload","color-mix(in srgb,var(--acc) 66%,#000)","导出登录态","备份七家 AI 的登录状态",'data-acc="loginExport"')}
-      ${rowHTML("download","color-mix(in srgb,var(--acc) 82%,#fff)","导入登录态","从备份恢复登录状态",'data-acc="loginImport"')}
+      ${rowHTML("download","var(--acc-l)","导入登录态","从备份恢复登录状态",'data-acc="loginImport"')}
     </div>
     <div class="sec-t" style="margin-top:16px">联系作者</div>
     <div class="card rows">
@@ -9203,6 +9338,10 @@ function init(){
   },true);
   setupViewport();
   bridge({action:"ready"},{quiet:true});
+  autoCheckUpdateOnLaunch(); /* 只在第一次打开时后台检测一次 */
+  requestGlassTint();
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden)requestGlassTint();});
   bridge({action:"accountInfo"},{quiet:true});
   if(!userAvatar)bridge({action:"avatarGet"},{quiet:true});
   go("home");

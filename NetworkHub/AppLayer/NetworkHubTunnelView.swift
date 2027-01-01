@@ -349,7 +349,7 @@ final class NetworkHubTunnelController {
                             guard self.status == .connected,
                                   self.connectedAt == sessionStart else { return }
                             self.stop(reason: .antiBlackhole)
-                            self.error = hubText("所选节点多次检测不通，已自动断开恢复直连。换一个节点再连接（国内 AI 直连、国外三家走节点）。",
+                            self.error = hubText("候选节点多次检测出口都不通，已自动断开恢复直连。可能是订阅节点失效或当前网络封了节点端口，更新订阅或换网络后再连。",
                                                  "The selected node failed repeated checks and was disconnected to restore direct access. Try another node.")
                         }
                         return
@@ -785,7 +785,18 @@ struct NetworkHubTunnelView: View {
 
     private func startCurrent() async {
         let filter = HubDNSFilter(enabled: filterEnabled, allowedDomains: allow, blockedDomains: deny)
-        let candidates = automatic ? model.nodes.filter { candidateIDs.contains($0.id) } : []
+        // 出口不通自动换节点:手动选的节点排第一,再从其余节点
+        // 补到 8 个候选走 urltest 故障切换,不再单节点死扛。
+        // 用户开了自动优选且选了候选时尊重其选择。
+        let selected = model.nodes.first { $0.id == nodeID }
+        let candidates: [HubNode]
+        if automatic, candidateIDs.count >= 2 {
+            candidates = model.nodes.filter { candidateIDs.contains($0.id) }
+        } else if let selected {
+            candidates = [selected] + model.nodes.filter { $0.id != selected.id }.prefix(7)
+        } else {
+            candidates = []
+        }
         await tunnel.start(mode: mode, node: model.nodes.first { $0.id == nodeID }, dns: dns,
                            rules: rules, filter: filter, automaticNodes: candidates,
                            directDNS: directDNS, proxyDNS: proxyDNS,

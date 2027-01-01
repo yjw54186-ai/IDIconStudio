@@ -87,17 +87,27 @@ public enum HubTunnelConfiguration {
                 guard (2...8).contains(automaticNodes.count), candidates.count == automaticNodes.count else {
                     throw HubTunnelConfigurationError.invalidCandidates
                 }
-                let tags = automaticNodes.map { "node-" + $0.id.uuidString.lowercased() }
-                for (candidate, tag) in zip(automaticNodes, tags) {
-                    var configured = try outbound(candidate)
+                // 候选里混着转换不了的节点格式时跳过它,不让一个坏
+                // 节点拖死整组(订阅 90 个节点格式参差是常态)。
+                var tags: [String] = []
+                for candidate in automaticNodes {
+                    guard var configured = try? outbound(candidate) else { continue }
+                    let tag = "node-" + candidate.id.uuidString.lowercased()
                     configured["tag"] = tag
                     outbounds.append(configured)
+                    tags.append(tag)
                 }
-                outbounds.append([
-                    "type": "urltest", "tag": "proxy", "outbounds": tags,
-                    "url": "https://www.gstatic.com/generate_204", "interval": "5m",
-                    "idle_timeout": "30m", "tolerance": 100, "interrupt_exist_connections": false
-                ])
+                guard !tags.isEmpty else { throw HubTunnelConfigurationError.unsupportedNode }
+                if tags.count == 1 {
+                    // 只剩一个能用的:直接当 proxy,不套 urltest。
+                    outbounds[outbounds.count - 1]["tag"] = "proxy"
+                } else {
+                    outbounds.append([
+                        "type": "urltest", "tag": "proxy", "outbounds": tags,
+                        "url": "https://www.gstatic.com/generate_204", "interval": "1m",
+                        "idle_timeout": "30m", "tolerance": 100, "interrupt_exist_connections": true
+                    ])
+                }
             }
         }
         let throughProxy = mode != .direct

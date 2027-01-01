@@ -116,6 +116,10 @@ targets:
         buildPhase: resources
       - path: ../src/IDStudioIconLime60x60@3x.png
         buildPhase: resources
+      - path: ../src/IDStudioIconWhite60x60@2x.png
+        buildPhase: resources
+      - path: ../src/IDStudioIconWhite60x60@3x.png
+        buildPhase: resources
       - path: ../src/ic_coolapk.png
         buildPhase: resources
       - path: ../src/ic_qq.png
@@ -172,12 +176,12 @@ targets:
         CODE_SIGN_ENTITLEMENTS: ../src/app.entitlements
         MARKETING_VERSION: "1.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: IDStudioIcon
-        # build422 图标跟随主题色:八个 alternate appiconset(酷安绿=主图标)
+        # build422 图标跟随主题色:九个 alternate appiconset(翠绿=主图标,白色=默认)
         # 进 Assets.car,actool 生成 CFBundleAlternateIcons;src/Info.plist
         # 同名声明+包根 loose png 双保险(本地 build.sh 无 actool 也可用)
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "IDStudioIconPurple IDStudioIconTeal IDStudioIconOrange IDStudioIconRose IDStudioIconGraphite IDStudioIconBlack IDStudioIconBlue IDStudioIconLime"
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "IDStudioIconPurple IDStudioIconTeal IDStudioIconOrange IDStudioIconRose IDStudioIconGraphite IDStudioIconBlack IDStudioIconBlue IDStudioIconLime IDStudioIconWhite"
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
-        CURRENT_PROJECT_VERSION: "436"
+        CURRENT_PROJECT_VERSION: "437"
         TARGETED_DEVICE_FAMILY: "1"
         # 主 App 是 MRC(dualchat 有显式 retain/release),与本地 build.sh -fno-objc-arc 一致
         CLANG_ENABLE_OBJC_ARC: NO
@@ -211,7 +215,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: ../NetworkHub/NetworkHubPacketTunnel/PacketTunnel.entitlements
         MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "436"
+        CURRENT_PROJECT_VERSION: "437"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         APPLICATION_EXTENSION_API_ONLY: YES
@@ -236,7 +240,7 @@ targets:
         INFOPLIST_FILE: LiveActivity/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "436"
+        CURRENT_PROJECT_VERSION: "437"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         APPLICATION_EXTENSION_API_ONLY: YES

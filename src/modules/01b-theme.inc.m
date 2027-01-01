@@ -160,11 +160,11 @@ static id_t ceGlassFill(void) { return ceThemeDyn340A(9, 0.62); }
 #define CE_THEME_COLOR_KEY "ce.theme.color"
 #define CE_THEME_COLOR_N 9 /* build369 加自嘲熊/小八涂鸦 */
 static const char *g_cePaletteNames[CE_THEME_COLOR_N] =
-    {"预览绿", "葡萄紫", "海盐青", "珊瑚橙", "玫瑰红", "石墨灰", "黑色", "经典蓝", "青柠绿"};
+    {"翠绿", "葡萄紫", "海盐青", "珊瑚橙", "玫瑰红", "石墨灰", "黑色", "经典蓝", "青柠绿"};
 static const double g_cePaletteSolid[CE_THEME_COLOR_N][3] = {
     {0.204,0.780,0.349}, {0.427,0.290,0.784},
     {0.055,0.486,0.525}, {0.706,0.325,0.035}, {0.761,0.094,0.357},
-    {0.227,0.227,0.235}, {0.020,0.020,0.020}, {CE_PRIMARY_R, CE_PRIMARY_G, CE_PRIMARY_B}, {0.475,0.702,0.106}}; /* 2.7 酷安绿默认 */
+    {0.227,0.227,0.235}, {0.020,0.020,0.020}, {CE_PRIMARY_R, CE_PRIMARY_G, CE_PRIMARY_B}, {0.475,0.702,0.106}}; 
 static const double g_cePaletteLight[CE_THEME_COLOR_N][3] = {
     {0.204,0.780,0.349}, {0.427,0.290,0.784},
     {0.055,0.486,0.525}, {0.706,0.325,0.035}, {0.761,0.094,0.357},
@@ -177,12 +177,12 @@ static int g_ceThemeColor = -1;        /* -1未读 */
 static int g_ceThemeColorGen;          /* theme.settings 换色代次 */
 static int ceThemeColorIdx(void) {
     if (g_ceThemeColor < 0) {
-        g_ceThemeColor = 0; /* build431 默认预览绿:仅从未选过主题时 */
+        g_ceThemeColor = 5; /* 默认白色主题:原生九色取最近石墨灰,仅从未选过主题时 */
         id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
         if (ud && respondsTo(ud, "integerForKey:")) {
-            /* build431 迁移修正:旧版首次启动无条件强制预览绿并落盘,
+            /* build431 迁移修正:旧版首次启动无条件强制绿色并落盘,
                覆盖用户已选的黑色等主题。现只认已存选择(九色索引或
-               自定义 webColor 任一存在=选过),从未选过才用默认绿,
+               自定义 webColor 任一存在=选过),从未选过才用默认白色(原生近石墨灰),
                且不把默认值写成"已选",用户之后选择照常落盘生效。 */
             if (m1(ud,"objectForKey:",ns(CE_THEME_COLOR_KEY))) {
               long v = ((long (*)(id_t, SEL_T, id_t))objc_msgSend)(

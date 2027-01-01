@@ -1303,9 +1303,12 @@ extension IDSignBridge {
             throw IDZipError.message(checked.message)
         }
         let password = checked.usedPassword
-        guard let downloadURL = URL(string: urlStr),
-              let scheme = downloadURL.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
+        /* 本地已下载 IPA 传绝对路径(中文/空格路径不走 URL 编码) */
+        let isLocalFile = urlStr.hasPrefix("/")
+        guard let downloadURL = isLocalFile
+                ? URL(fileURLWithPath: urlStr) : URL(string: urlStr),
+              isLocalFile || ["http", "https"].contains(
+                downloadURL.scheme?.lowercased() ?? "") else {
             throw IDZipError.message("下载链接不对，要 http/https 的 IPA 直链")
         }
         _ = ensureDir(signingURL)
@@ -1313,7 +1316,15 @@ extension IDSignBridge {
         let signedIPA = signingURL.appendingPathComponent("signed.ipa")
         let workDir = signingURL.appendingPathComponent("work", isDirectory: true)
 
-        // 1) 下载
+        // 1) 下载(本地已下载 IPA 直接复制,不重新下载)
+        if isLocalFile {
+            emitSign(completion, stage: "downloading", ok: true, error: "")
+            guard fm.fileExists(atPath: downloadURL.path) else {
+                throw IDZipError.message("本地 IPA 文件已不在，重新下载后再安装")
+            }
+            try? fm.removeItem(at: originalIPA)
+            try fm.copyItem(at: downloadURL, to: originalIPA)
+        } else {
         emitSign(completion, stage: "downloading", ok: true, error: "")
         let semaphore = DispatchSemaphore(value: 0)
         var downloadError: Error?
@@ -1348,6 +1359,7 @@ extension IDSignBridge {
         }
         try? fm.removeItem(at: originalIPA)
         try fm.moveItem(at: downloadedTemp, to: originalIPA)
+        }
         // zip 魔数校验,别把 HTML 错误页当 IPA 往下走
         if let head = try? FileHandle(forReadingFrom: originalIPA) {
             let magic = head.readData(ofLength: 2)

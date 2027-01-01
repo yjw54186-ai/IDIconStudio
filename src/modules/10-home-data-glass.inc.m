@@ -625,8 +625,10 @@ static id_t glassEffectEx(long style, int interactive, id_t tint) {
            展开控件要和快捷工具按钮同色同液态,必须走 regular+interactive,
            旧版 interactive=1 被绑死 clear,尖部采样浅蓝背景发白发淡,
            和按钮的雾面白玻璃完全两种材质(2026-12-26 00:54真机截图)。 */
-        long gstyle = style >= 0 ? style
-                      : (interactive ? CE_GLASS_STYLE_CLEAR : CE_GLASS_STYLE_REGULAR);
+        /* 默认 regular:系统按 Liquid Glass 滑杆(透明↔色调)与
+           降低透明度自动渲染;不写死 clear 冒充跟随系统。
+           仅调用方显式 style=clear 的透镜才用 clear。 */
+        long gstyle = style >= 0 ? style : CE_GLASS_STYLE_REGULAR;
         if (respondsTo(gc, "glassEffectWithStyle:")) eff = mLong(gc, "glassEffectWithStyle:", gstyle);
         if (!eff && gstyle == CE_GLASS_STYLE_CLEAR && respondsTo(gc, "glassEffectWithStyle:"))
             eff = mLong(gc, "glassEffectWithStyle:", 0);
@@ -787,12 +789,9 @@ static void applyGlassEx(id_t host, double radius, id_t tint, double overlay, in
     { double effOv = glassOverlayEff(overlay);   /* 全局色调:白雾浓度随滑杆 */
       if (!tint && effOv > 0.004) tint = ceGlassMist(effOv); }   /* theme.dark 深雾 */
     opaque = opaque ? ceThemeOpaque(opaque) : ceCard();   /* theme.dark 浅垫底归一动态,降低透明度不留白 */
-    /* 透明端静态玻璃regular->clear真切换:左半程肉眼可见通透跳变,
-       只动未显式指定样式(style=-1)的静态玻璃,交互透镜本就是clear;
-       存储参数仍是原始style,refresh时按当前tone重算(2026-12-26真机) */
+    /* 强度由 regular 玻璃本体跟随系统滑杆 + 白雾 overlay 插值,
+       不再低 tone 切 clear(那是写死透明档,与系统设置叠加失真) */
     long effStyle = style;
-    if (effStyle < 0 && !interactive && glassToneVal() < 0.30)
-        effStyle = CE_GLASS_STYLE_CLEAR;
     id_t eff = glassEffectEx(effStyle, interactive, tint);
     id_t gv = glassLayerOf(host);
     if (!eff || !K("UIVisualEffectView")) {

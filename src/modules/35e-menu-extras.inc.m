@@ -6279,6 +6279,43 @@ static void onDlRowLong(id_t self, SEL_T cmd, id_t sender) {
     dlRender();
     crumbLog("build239 下载长按选中 idx=%d 已选=%d", idx, dlSelCount());
 }
+/* 下载管理里已下载 IPA 的安装入口:本地文件直签(IDSignBridge
+   支持 file:// 后不重新下载),阶段/失败如实提示。 */
+static void dlSignInstallLocal(const char *path, const char *name) {
+    if (!path || !fileOk(path)) {
+        showNotice("文件已不在", "这个 IPA 已经不在下载目录里了。", 2);
+        return;
+    }
+    id_t cls = K("IDSignBridge");
+    const char *sel = "signInstallWithUrl:name:bundleId:version:completion:";
+    if (!cls || !respondsTo(cls, sel)) {
+        showNotice("签名模块不可用", "此安装包不含签名模块，无法签名安装。", 2);
+        return;
+    }
+    mxClose(&g_dlPanel);
+    dbNote("开始签名安装，进度在提示里看…");
+    (void)name; /* 不拿文件名改 App 显示名,包内 Info.plist 为准 */
+    void (^done)(id_t) = ^(id_t json) {
+        const char *j = json ? utf8(json) : "";
+        if (!j) j = "";
+        if (strstr(j, "\"stage\":\"done\"") ||
+            strstr(j, "\"stage\": \"done\""))
+            dbNote("签名完成，已拉起系统安装确认");
+        else if (strstr(j, "\"ok\":false") ||
+                 strstr(j, "\"ok\": false")) {
+            /* error 字段原文透出,不吞原因 */
+            const char *e = strstr(j, "\"error\"");
+            char msg[420];
+            snprintf(msg, sizeof(msg), "签名安装失败：%s",
+                     e ? e : "未知原因");
+            showNotice("签名安装", msg, 2);
+        }
+    };
+    ((void (*)(id_t, SEL_T, id_t, id_t, id_t, id_t, void *))objc_msgSend)(
+        cls, S(sel), ns(path), ns(""), ns(""), ns(""),
+        (void *)done);
+    crumbLog("下载管理 IPA 签名安装 dl.signinstall");
+}
 static void dlRowMenu(int idx) {
     if (idx < 0 || idx >= g_dlItemN) return;
     DlItem it = g_dlItems[idx];   /* 拷贝:菜单期间列表可能刷新 */
@@ -6287,12 +6324,16 @@ static void dlRowMenu(int idx) {
     if (it.rec.file[0])
         dlFilePath(it.rec.file, path, sizeof(path));
     (void)dir;
-    const char *items[6];
-    int n = 0, act[6];
+    const char *items[7];
+    int n = 0, act[7];
     if (it.exists) { int c0 = dlItemCat(&it);
                      items[n] = (c0 == 1 || c0 == 2) ? "预览" : "打开";
                      act[n++] = 0;
-                     items[n] = "分享"; act[n++] = 1; }
+                     items[n] = "分享"; act[n++] = 1;
+                     /* 已下载 IPA 直接签名安装(本地文件,不重新下载) */
+                     if (extIs(it.rec.file[0] ? it.rec.file : it.rec.name,
+                               "ipa")) {
+                         items[n] = "签名安装"; act[n++] = 5; } }
     items[n] = (it.exists && it.rec.status == 0) ? "重新下载…" : "失败重试";
     act[n++] = 2;
     items[n] = "删除"; act[n++] = 3;
@@ -6300,8 +6341,8 @@ static void dlRowMenu(int idx) {
     char *pc = dbDup(path);
     DlItem *copy = (DlItem *)malloc(sizeof(DlItem));
     if (copy) *copy = it;
-    int *actCopy = (int *)malloc(sizeof(int) * 6);
-    if (actCopy) memcpy(actCopy, act, sizeof(int) * 6);
+    int *actCopy = (int *)malloc(sizeof(int) * 7);
+    if (actCopy) memcpy(actCopy, act, sizeof(int) * 7);
     /* build335 菜单标题图片/视频不显image占位名,文件/图标包保留 */
     { int c0 = dlItemCat(&it);
       dbMenuShow(c0 == 1 ? "图片" : c0 == 2 ? "视频" : it.rec.name,
@@ -6317,6 +6358,7 @@ static void dlRowMenu(int idx) {
             }
             else if (actCopy[r] == 2) dlRedownload(copy);
             else if (actCopy[r] == 3) dlDeleteItem(copy);
+            else if (actCopy[r] == 5) dlSignInstallLocal(pc, copy->rec.name);
         }
         free(pc); free(copy); free(actCopy);
     }); }

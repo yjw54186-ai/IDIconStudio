@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -34,7 +35,20 @@ func (c *Core) MeasureProxy() string {
 	if !ok {
 		return ""
 	}
-	result, err := measureProxy(run.packets.ctx, outbound, "https://api.ipify.org?format=json", nil)
+	// 单个出口站被墙/抖动不等于节点不通:依次试三个出口站,
+	// 全失败才报测不到。
+	var result proxyMeasurement
+	var err error
+	for _, endpoint := range []string{
+		"https://api.ipify.org?format=json",
+		"https://icanhazip.com",
+		"https://ifconfig.me/ip",
+	} {
+		result, err = measureProxy(run.packets.ctx, outbound, endpoint, nil)
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return ""
 	}
@@ -57,7 +71,7 @@ func measureProxy(ctx context.Context, outbound adapter.Outbound, url string, tl
 		TLSHandshakeTimeout:    5 * time.Second,
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 10 * time.Second,
+	client := &http.Client{Transport: transport, Timeout: 6 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -80,7 +94,8 @@ func measureProxy(ctx context.Context, outbound adapter.Outbound, url string, tl
 		IP string `json:"ip"`
 	}
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return proxyMeasurement{}, err
+		// icanhazip/ifconfig.me 回纯文本 IP。
+		data.IP = strings.TrimSpace(string(raw))
 	}
 	ip, err := netip.ParseAddr(data.IP)
 	if err != nil {

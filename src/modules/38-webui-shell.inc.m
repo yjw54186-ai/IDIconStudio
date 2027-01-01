@@ -483,6 +483,14 @@ static void wuiThemeHex(char *out, size_t cap) {
         snprintf(out, cap, "%s", saved);
         return;
     }
+    /* 默认白色:从未选过主题(无 hex/索引/自定义任一落盘)报白色,
+       已选用户走下方已存索引,不冲掉。 */
+    if (ud && !m1(ud, "objectForKey:", ns(CE_THEME_COLOR_KEY)) &&
+        !m1(ud, "objectForKey:", ns(WUI_THEME_WEBIDX_KEY)) &&
+        !m1(ud, "objectForKey:", ns(WUI_THEME_CUSTOM_KEY))) {
+        snprintf(out, cap, "#ffffff");
+        return;
+    }
     int idx = ceThemeColorIdx();
     if (idx < 0 || idx >= CE_THEME_COLOR_N) idx = 0;
     const double *c = g_cePaletteSolid[idx];
@@ -511,7 +519,10 @@ static void wuiInjectStats(void) {
       if (cu && cu[0] == '#' && strlen(cu) == 7)
           snprintf(customHex, sizeof(customHex), "%s", cu);
       id_t wi = ud0 ? m1(ud0, "objectForKey:", ns(WUI_THEME_WEBIDX_KEY)) : NULL;
-      if (wi && isKindOf(wi, "NSNumber")) webIdx = (int)mLL(wi, "intValue"); }
+      if (wi && isKindOf(wi, "NSNumber")) webIdx = (int)mLL(wi, "intValue");
+      else if (ud0 && !customHex[0] &&
+               !m1(ud0, "objectForKey:", ns(CE_THEME_COLOR_KEY)))
+          webIdx = 9; /* 从未选过:默认白色 */ }
     if (g_curPack >= 0 && g_curPack < g_packN &&
         g_curPack < MAX_PACK && g_packName[g_curPack][0]) {
         wuiJsonEscape(ecur, sizeof(ecur), g_packName[g_curPack]);
@@ -2435,8 +2446,7 @@ static void wuiTheme(id_t body) {
         webIdx = -1;
     } else if (hasColor && color == 9) {
         snprintf(hexCopy, sizeof(hexCopy), "#ffffff");
-        color = ceThemeColorIdx();   /* 白色不改原生索引/图标 */
-        if (color < 0 || color >= CE_THEME_COLOR_N) color = 0;
+        color = 5;   /* 白色原生近石墨灰,图标切白色版(见下) */
         webIdx = 9;
     } else if (hasColor && color >= 0 && color < CE_THEME_COLOR_N) {
         const double *c = g_cePaletteSolid[color];
@@ -2449,8 +2459,7 @@ static void wuiTheme(id_t body) {
         if (hex && wuiHexValid(hex)) {
             snprintf(hexCopy, sizeof(hexCopy), "%s", hex);
             if (!strcasecmp(hex, "#ffffff")) {
-                color = ceThemeColorIdx();
-                if (color < 0 || color >= CE_THEME_COLOR_N) color = 0;
+                color = 5;
                 webIdx = 9;
             } else {
                 color = wuiNearestPalette(hex);
@@ -2497,8 +2506,8 @@ static void wuiTheme(id_t body) {
                 v1(ud, "removeObjectForKey:", ns(WUI_THEME_CUSTOM_KEY));
         }
         /* build422 App 图标跟随主题色:自定义取最近九色图标;白色
-           保持当前图标不切(无白色图标集),连点防抖在实现内。 */
-        if (webIdx != 9) ceApplyAlternateIconForTheme(color);
+           (含恢复默认)切白色图标集,连点防抖在实现内。 */
+        ceApplyAlternateIconForTheme(webIdx == 9 ? 9 : color);
     }
     if (hasMode) {
         if (mode < 0 || mode > 2) mode = 0;
@@ -4212,8 +4221,18 @@ static const char *kDyScript =
 "function loginShown(){return !!document.querySelector(\n"
 "  \"[class*='login'],[class*='Login'],[id*='login']\")&&\n"
 "  !/\\/video\\//.test(location.pathname)&&!hasVideo();}\n"
+"var dyFeedTries=0;\n"
 "setInterval(function(){if(window.__dySub)return;\n"
-"  if(loginShown())pure(false);else if(hasVideo())pure(true);},900);\n"
+"  if(loginShown()){pure(false);return;}\n"
+"  if(hasVideo()){pure(true);return;}\n"
+"  /* 精选/发现双列网格:自动进推荐流,别停在桌面布局 */\n"
+"  if(dyFeedTries<8&&/^\\/(jingxuan|discover)?$/.test(location.pathname)){\n"
+"    dyFeedTries++;\n"
+"    var nav=document.querySelectorAll(\"a,button,[role=button]\");\n"
+"    for(var i=0;i<nav.length;i++){var t=txt(nav[i]);\n"
+"      if(t===\"推荐\"&&vis(nav[i])){nav[i].click();return;}}\n"
+"    if(dyFeedTries>=4){var a=document.querySelector(\"a[href*='/video/']\");\n"
+"      if(a){a.click();dyFeedTries=8;}}}},900);\n"
 "function findBtn(words,sels){for(var i=0;i<sels.length;i++){\n"
 "    var e=document.querySelector(sels[i]);if(e&&vis(e))return e;}\n"
 "  var all=document.querySelectorAll(\"button,a,[role=button]\");\n"
@@ -4925,9 +4944,9 @@ static void wuiDouyin(id_t body){
     vBool(web,"setAllowsBackForwardNavigationGestures:",0);
     if(respondsTo(web,"setCustomUserAgent:"))
         v1(web,"setCustomUserAgent:",ns(
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
           "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
-          "Safari/605.1.15"));
+          "Mobile/15E148 Safari/604.1")); /* 手机UA:桌面UA会进精选双列网格 */
     v1(box,"addSubview:",web);v0(web,"release");
     v1(g_rootView,"addSubview:",box);
     CGAffine_t from={0.98,0,0,0.98,0,28.0},to={1,0,0,1,0,0};
@@ -6278,6 +6297,108 @@ static void wuiChatPlayVideo(id_t body) {
         vc, S("hostPlayVideoLink:name:"), ns(linkCopy), ns(nameCopy));
     free(linkCopy); free(nameCopy);
 }
+
+/* ===== 液态玻璃强度跟随系统(透明0↔色调1) =====
+   Apple 无公开 API 读「设置>显示与亮度>Liquid Glass」滑杆值;
+   原生 glassEffect/UIGlassEffect regular 本体由系统自动跟随。
+   网页层是 CSS 近似,需数值插值:经公开 NSUserDefaults(suiteName:)
+   读 UIKit 自身偏好域 com.apple.UIKit(iOS27 UIViewGlassTintAmount
+   0..1 步进.05 缺省.5;iOS26.1+ UIViewGlassLegibilitySetting
+   0透明/1色调),Darwin 通知变化时重读推网页。读不到(域为空/
+   旧系统)如实 known=0,网页用 App 内滑杆手动同步,不假装跟随。
+   跟随开启且读到时同步原生 glassTone(白雾 overlay 同强度);
+   手动拖网页滑杆同样写 glassTone,原生/网页一处强度。 */
+extern void *CFNotificationCenterGetDarwinNotifyCenter(void);
+extern void CFNotificationCenterAddObserver(void *center, const void *observer,
+    void (*callback)(void *, void *, const void *, const void *, const void *),
+    const void *name, const void *object, long suspensionBehavior);
+static int g_wuiGlassFollow = 1;      /* 网页告知:1跟随系统 0手动 */
+static int g_wuiGlassObsOn;
+static double wuiSystemGlassTint(int *known, int *explicit_) {
+    *known = 0; *explicit_ = 0;
+    id_t cls = K("NSUserDefaults");
+    if (!cls || !respondsTo(cls, "alloc")) return 0.5;
+    id_t ud = m0(cls, "alloc");
+    if (!ud || !respondsTo(ud, "initWithSuiteName:")) {
+        if (ud) v0(ud, "release");
+        return 0.5;
+    }
+    ud = m1(ud, "initWithSuiteName:", ns("com.apple.UIKit"));
+    if (!ud) return 0.5;
+    double amount = 0.5;
+    id_t dict = respondsTo(ud, "dictionaryRepresentation")
+        ? m0(ud, "dictionaryRepresentation") : NULL;
+    unsigned long dn = dict ? countOf(dict) : 0;
+    id_t v27 = m1(ud, "objectForKey:", ns("UIViewGlassTintAmount"));
+    id_t v26 = m1(ud, "objectForKey:", ns("UIViewGlassLegibilitySetting"));
+    /* 系统版本判缺省口径:27+ 缺省.5,26.1+ 缺省0(透明) */
+    double osVer = 0;
+    id_t dev = m0(K("UIDevice"), "currentDevice");
+    const char *sv = dev ? utf8(m0(dev, "systemVersion")) : NULL;
+    if (sv) { extern double atof(const char *); osVer = atof(sv); }
+    if (v27 && respondsTo(v27, "doubleValue")) {
+        amount = mDouble(v27, "doubleValue");
+        /* UIKit 自身按 .05 步进取整 */
+        amount = (double)((long)(amount * 20.0 + 0.5)) / 20.0;
+        *known = 1; *explicit_ = 1;
+    } else if (osVer >= 27.0 && dn > 0) {
+        amount = 0.5; *known = 1;      /* 从未动过滑杆=系统缺省 */
+    } else if (v26 && respondsTo(v26, "doubleValue")) {
+        amount = mDouble(v26, "doubleValue") >= 1.0 ? 1.0 : 0.0;
+        *known = 1; *explicit_ = 1;
+    } else if (osVer >= 26.1 && osVer < 27.0 && dn > 0) {
+        amount = 0.0; *known = 1;
+    }
+    if (amount < 0) amount = 0; if (amount > 1) amount = 1;
+    v0(ud, "release");
+    return amount;
+}
+static void wuiEmitGlassTint(void) {
+    int known = 0, explicit_ = 0;
+    double amount = wuiSystemGlassTint(&known, &explicit_);
+    if (known && g_wuiGlassFollow) {
+        glassToneSet(amount); glassToneFlush();
+    }
+    char js[320];
+    snprintf(js, sizeof(js),
+             "window.__onNativeGlass&&window.__onNativeGlass("
+             "{amount:%.3f,known:%d,explicit:%d,reduceTransparency:%d,"
+             "tone:%.3f});",
+             amount, known, explicit_,
+             UIAccessibilityIsReduceTransparencyEnabled() ? 1 : 0,
+             glassToneVal());
+    wuiEval(js);
+    crumbLog("液态玻璃系统强度 amount=%.2f known=%d explicit=%d follow=%d glass.tint",
+             amount, known, explicit_, g_wuiGlassFollow);
+}
+static void wuiGlassDarwinCb(void *center, void *observer, const void *name,
+                             const void *object, const void *info) {
+    (void)center; (void)observer; (void)name; (void)object; (void)info;
+    dispatch_after(0, (void *)&_dispatch_main_q, ^{
+        wuiEmitGlassTint();
+    });
+}
+static void wuiGlassObserveOnce(void) {
+    if (g_wuiGlassObsOn) return; g_wuiGlassObsOn = 1;
+    void *dc = CFNotificationCenterGetDarwinNotifyCenter();
+    if (!dc) return;
+    CFNotificationCenterAddObserver(dc, NULL, wuiGlassDarwinCb,
+        ns("UIViewGlassTintAmountUpdateNotification"), NULL, 0);
+    CFNotificationCenterAddObserver(dc, NULL, wuiGlassDarwinCb,
+        ns("UIViewGlassLegibilityUpdateNotification"), NULL, 0);
+}
+static void wuiGlassTintAction(id_t body) {
+    const char *fk[1] = { "follow" };
+    const char *ak[1] = { "amount" };
+    g_wuiGlassFollow = wuiGetBool(body, fk, 1, 1) ? 1 : 0;
+    id_t av = body && isKindOf(body, "NSDictionary")
+        ? m1(body, "objectForKey:", ns(ak[0])) : NULL;
+    if (!g_wuiGlassFollow && av && respondsTo(av, "doubleValue")) {
+        glassToneSet(mDouble(av, "doubleValue"));   /* 手动强度同步原生 */
+    }
+    wuiGlassObserveOnce();
+    wuiEmitGlassTint();
+}
 static void wuiHandleAction(const char *action, id_t body) {
     if (!action || !action[0]) return;
     if (!strcmp(action, "importPack")) {
@@ -6404,6 +6525,7 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "chatDelete")) wuiChatDelete(body);
     else if (!strcmp(action, "addPending")) wuiAddPending(body);
     else if (!strcmp(action, "theme")) wuiTheme(body);
+    else if (!strcmp(action, "glassTint")) wuiGlassTintAction(body);
     else if (!strcmp(action, "chatSound")) {
         const char *ok[2] = { "on", "enabled" };
         dbChatSoundSetEnabled435(wuiGetBool(body, ok, 2, 1));

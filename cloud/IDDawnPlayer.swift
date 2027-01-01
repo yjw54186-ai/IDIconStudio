@@ -54,6 +54,8 @@ extension View {
         if #available(iOS 26.0, *) {
             // build431 统一液态玻璃:主题色只作玻璃 tint,不在玻璃
             // 下垫 card 色板(黑/灰底+色块断层/灰边根源)
+            // .regular 由系统按「设置>显示与亮度>Liquid Glass」
+            // 滑杆(透明↔色调)及降低透明度自动渲染,不写死 .clear
             self.glassEffect(.regular.tint(tint).interactive(),
                              in: RoundedRectangle(cornerRadius: cornerRadius,
                                                   style: .continuous))
@@ -225,7 +227,7 @@ public enum IDDawnPlayerBridge {
 @MainActor
 public final class IDDawnTheme: ObservableObject {
     public static let shared = IDDawnTheme()
-    @Published public private(set) var accentHex: String = "#34c759"
+    @Published public private(set) var accentHex: String = "#1d1d1f" /* 默认白色主题 */
     @Published public private(set) var mode: Int = 0   // 0跟随 1浅 2深
     private var observers: [NSObjectProtocol] = []
     // 与网页 THEMES 九色同序同值
@@ -270,7 +272,8 @@ public final class IDDawnTheme: ObservableObject {
     /// 对比度钳制(build435):白色/极浅自定义色直接作强调色时播放器
     /// 按钮白底白图标、歌词当前行白字全糊(网页层白色主题已映射深灰,
     /// 原生此前拿 #ffffff 原样用)。按相对亮度自动调整保色相:亮度
-    /// >0.55 换成文字色 ink 作按钮底(浅 #17181c 白图标/深 #f2f2f4),
+    /// >0.55 换成文字色 ink #17181c 作按钮底配白图标(深浅同口径,
+    /// 深色不再换近白底——白钮白图标全糊),
     /// 普通主题色不动;深色下极暗色
     /// 提亮到 0.06 防黑钮融进深底。网页 applyTheme 同口径,全 App 一致。
     private var rgb: (Double, Double, Double) {
@@ -282,8 +285,7 @@ public final class IDDawnTheme: ObservableObject {
             return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
         }
         if lum(r, g, b) > 0.55 {
-            if isDark { r = 242/255; g = 242/255; b = 244/255 }
-            else { r = 23/255; g = 24/255; b = 28/255 }
+            r = 23/255; g = 24/255; b = 28/255
         }
         if isDark && lum(r, g, b) < 0.06 {
             var lo = 0.0, hi = 1.0
@@ -533,6 +535,9 @@ public struct IDDawnPlayerView: View {
     @State private var showCodaLibrary = false
     @State private var albumOverrideID: Int? = nil
     @State private var vinylAngle: Double = 0
+    // 旋转锚点:起转时刻与当时角度,停转时按流逝时间算回当前角
+    @State private var spinAnchorDate: Date? = nil
+    @State private var spinAnchorAngle: Double = 0
     @State private var scrubFrac: Double? = nil
     // build429:··· 播放选项 / 点封面选样式,两块液态玻璃浮层
     @State private var showOptions = false
@@ -645,18 +650,58 @@ public struct IDDawnPlayerView: View {
         .onChange(of: colorScheme) { _ in theme.reload() }
         .onChange(of: reduceMotion) { rm in
             // build431 减弱动态中途打开:封面背景漂移(repeatForever)
-            // 立即停;黑胶/粒子旋转由定时器 reduceMotion 门停转。
+            // 立即停;黑胶/粒子旋转同步停转并冻结在当前角度。
             if rm { withAnimation(.easeOut(duration: 0.2)) { bgDrift = false } }
+            updateSpin()
         }
         .onChange(of: account.provider.rawValue) { raw in
             // 登录页内切换/启动恢复改了当前平台时,胶囊选择跟随,不停在旧平台。
             selectedProvider = raw
         }
-        .onReceive(Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()) { _ in
-            if player.isPlaying, page == .player, !reduceMotion,
-               coverRotate, coverStyle.rotates {
-                vinylAngle = (vinylAngle + 1.8).truncatingRemainder(dividingBy: 360)
+        // 封面旋转:合成层连续动画(见 updateSpin),状态变化时启停
+        .onAppear { updateSpin() }
+        .onDisappear { stopSpin() }
+        .onChange(of: player.isPlaying) { _ in updateSpin() }
+        .onChange(of: page) { _ in updateSpin() }
+        .onChange(of: coverRotate) { _ in updateSpin() }
+        .onChange(of: coverStyleRaw) { _ in updateSpin() }
+    }
+
+    // 封面旋转走 SwiftUI 线性 repeatForever 动画:rotationEffect 是
+    // 图层 transform,由合成器(GPU)逐帧插值,跟随屏幕刷新率
+    // (ProMotion 120Hz),不触发 body 重绘。旧版 0.05s 定时器改
+    // @State 只有 20fps 且每帧整页重算,是帧率低的根因。
+    // 转速与旧版一致:36°/s,一圈 10 秒。
+    private var shouldSpin: Bool {
+        player.isPlaying && page == .player && !reduceMotion
+            && coverRotate && coverStyle.rotates
+    }
+
+    private func updateSpin() {
+        if shouldSpin {
+            guard spinAnchorDate == nil else { return }
+            spinAnchorAngle = vinylAngle.truncatingRemainder(dividingBy: 360)
+            spinAnchorDate = Date()
+            vinylAngle = spinAnchorAngle
+            withAnimation(.linear(duration: 10)
+                .repeatForever(autoreverses: false)) {
+                vinylAngle = spinAnchorAngle + 360
             }
+        } else {
+            stopSpin()
+        }
+    }
+
+    // 停转:按锚点算回当前角度,无动画冻结,暂停不跳回 0 度
+    private func stopSpin() {
+        guard let anchor = spinAnchorDate else { return }
+        let elapsed = Date().timeIntervalSince(anchor)
+        spinAnchorDate = nil
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            vinylAngle = (spinAnchorAngle + elapsed * 36)
+                .truncatingRemainder(dividingBy: 360)
         }
     }
 
@@ -1613,7 +1658,7 @@ public struct IDDawnPlayerView: View {
     }
 
     // 封面 6 样式(build429):颜色全部派生自主题色 green,封面上
-    // 无文字;黑胶/粒子播放时转、暂停停(见 body 定时器+coverRotate
+    // 无文字;黑胶/粒子播放时转、暂停停(见 updateSpin+coverRotate
     // 开关),圆形同转、方形静止。主封面与选择器缩略图共用此渲染。
     @ViewBuilder
     private func styledCover(url: String?, size: CGFloat,
@@ -1692,6 +1737,8 @@ public struct IDDawnPlayerView: View {
                 .offset(y: -size * 0.435)
         }
         .frame(width: size, height: size)
+        // 盘面渐变+纹路环光栅化成单张纹理,旋转只转纹理不重绘
+        .drawingGroup()
     }
 
     // 粒子圆盘:主题色粒子盘面缓转,中心圆形封面静止可读
@@ -1711,6 +1758,8 @@ public struct IDDawnPlayerView: View {
                 }
             }
             .frame(width: size, height: size)
+            // 110 颗粒子光栅化成单张纹理,旋转不逐颗合成
+            .drawingGroup()
             .rotationEffect(.degrees(angle * 0.5))
             coverImage(url: url, size: size * 0.42,
                        cornerRadius: size * 0.21, shadow: false)

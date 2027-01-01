@@ -132,7 +132,8 @@ static id_t splashLabel(id_t parent, CGRect_t r, const char *text,
    不先绿后变。元素色全由主题派生:底=奶油/深底混主题洗色,
    气泡=主题实心,四卡=主题色相邻色阶同族扇面,字=主题混墨/白。 */
 /* 对比度钳制(build435):白色/极浅主题色作强调色会白底白字,
-   亮度>0.55 换成文字色 ink 作按钮底(浅 #17181c/深 #f2f2f4),普通色不动;
+   亮度>0.55 换成文字色 ink #17181c 作按钮底配白图标(深浅同口径,
+   深色不再换近白底),普通色不动;
    深色极暗提亮到 0.06。
    网页 applyTheme/原生播放器 IDDawnTheme 同口径。 */
 double pow(double, double); /* 无 math.h,同 24 手写声明口径 */
@@ -145,8 +146,7 @@ static double ceRelLum435(double r, double g, double b) {
 }
 static void ceClampAccent435(double *o) {
     if (ceRelLum435(o[0], o[1], o[2]) > 0.55) {
-        if (ceThemeIsDark()) { o[0]=242/255.0; o[1]=242/255.0; o[2]=244/255.0; }
-        else { o[0]=23/255.0; o[1]=24/255.0; o[2]=28/255.0; }
+        o[0]=23/255.0; o[1]=24/255.0; o[2]=28/255.0;
     }
     if (ceThemeIsDark() && ceRelLum435(o[0], o[1], o[2]) < 0.06) {
         double lo = 0, hi = 1;
@@ -222,7 +222,7 @@ static void ceSplashCardRGB(const double *th, int i, int dark, double *o) {
     o[0] = r + m; o[1] = g + m; o[2] = b + m;
 }
 /* build422 App 图标跟随主题色:iOS alternate icons,九色各一版方案B
-   (奶油底卡片扇+ID气泡,气泡/ID/底纹换主题色);0 酷安绿=主图标
+   (奶油底卡片扇+ID气泡,气泡/ID/底纹换主题色);0 翠绿=主图标,9 白色=IDStudioIconWhite
    本体(setAlternateIconName:nil)。声明见 Info.plist
    CFBundleAlternateIcons + Assets.xcassets 各 appiconset +
    cloud/project.yml ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES。
@@ -230,13 +230,13 @@ static void ceSplashCardRGB(const double *th, int i, int dark, double *o) {
    图标与当前不同时切,并防抖 0.8s:连点色卡探索只在停下后弹一次;
    切明暗模式/重选同色不切不弹窗。无 entitlement 要求,企业签/
    自签可用(重签须保留 Info.plist 声明与图标文件)。 */
-static const char *g_ceAltIconNames[CE_THEME_COLOR_N] = {
+static const char *g_ceAltIconNames[CE_THEME_COLOR_N + 1] = {
     NULL, "IDStudioIconPurple", "IDStudioIconTeal", "IDStudioIconOrange",
     "IDStudioIconRose", "IDStudioIconGraphite", "IDStudioIconBlack",
-    "IDStudioIconBlue", "IDStudioIconLime"};
+    "IDStudioIconBlue", "IDStudioIconLime", "IDStudioIconWhite"};
 static int g_ceAltIconGen422;
 static void ceApplyAlternateIconForTheme(int idx) {
-    if (idx < 0 || idx >= CE_THEME_COLOR_N) idx = 0;
+    if (idx < 0 || idx > CE_THEME_COLOR_N) idx = 9; /* 越界回默认白色图标 */
     const char *want = g_ceAltIconNames[idx];
     id_t app = m0(K("UIApplication"), "sharedApplication");
     if (!app || !respondsTo(app, "setAlternateIconName:completionHandler:"))
