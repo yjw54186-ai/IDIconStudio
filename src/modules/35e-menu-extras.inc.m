@@ -6279,43 +6279,6 @@ static void onDlRowLong(id_t self, SEL_T cmd, id_t sender) {
     dlRender();
     crumbLog("build239 下载长按选中 idx=%d 已选=%d", idx, dlSelCount());
 }
-/* 下载管理里已下载 IPA 的安装入口:本地文件直签(IDSignBridge
-   支持 file:// 后不重新下载),阶段/失败如实提示。 */
-static void dlSignInstallLocal(const char *path, const char *name) {
-    if (!path || !fileOk(path)) {
-        showNotice("文件已不在", "这个 IPA 已经不在下载目录里了。", 2);
-        return;
-    }
-    id_t cls = K("IDSignBridge");
-    const char *sel = "signInstallWithUrl:name:bundleId:version:completion:";
-    if (!cls || !respondsTo(cls, sel)) {
-        showNotice("签名模块不可用", "此安装包不含签名模块，无法签名安装。", 2);
-        return;
-    }
-    mxClose(&g_dlPanel);
-    dbNote("开始签名安装，进度在提示里看…");
-    (void)name; /* 不拿文件名改 App 显示名,包内 Info.plist 为准 */
-    void (^done)(id_t) = ^(id_t json) {
-        const char *j = json ? utf8(json) : "";
-        if (!j) j = "";
-        if (strstr(j, "\"stage\":\"done\"") ||
-            strstr(j, "\"stage\": \"done\""))
-            dbNote("签名完成，已拉起系统安装确认");
-        else if (strstr(j, "\"ok\":false") ||
-                 strstr(j, "\"ok\": false")) {
-            /* error 字段原文透出,不吞原因 */
-            const char *e = strstr(j, "\"error\"");
-            char msg[420];
-            snprintf(msg, sizeof(msg), "签名安装失败：%s",
-                     e ? e : "未知原因");
-            showNotice("签名安装", msg, 2);
-        }
-    };
-    ((void (*)(id_t, SEL_T, id_t, id_t, id_t, id_t, void *))objc_msgSend)(
-        cls, S(sel), ns(path), ns(""), ns(""), ns(""),
-        (void *)done);
-    crumbLog("下载管理 IPA 签名安装 dl.signinstall");
-}
 static void dlRowMenu(int idx) {
     if (idx < 0 || idx >= g_dlItemN) return;
     DlItem it = g_dlItems[idx];   /* 拷贝:菜单期间列表可能刷新 */
@@ -6330,10 +6293,7 @@ static void dlRowMenu(int idx) {
                      items[n] = (c0 == 1 || c0 == 2) ? "预览" : "打开";
                      act[n++] = 0;
                      items[n] = "分享"; act[n++] = 1;
-                     /* 已下载 IPA 直接签名安装(本地文件,不重新下载) */
-                     if (extIs(it.rec.file[0] ? it.rec.file : it.rec.name,
-                               "ipa")) {
-                         items[n] = "签名安装"; act[n++] = 5; } }
+                     }
     items[n] = (it.exists && it.rec.status == 0) ? "重新下载…" : "失败重试";
     act[n++] = 2;
     items[n] = "删除"; act[n++] = 3;
@@ -6358,7 +6318,6 @@ static void dlRowMenu(int idx) {
             }
             else if (actCopy[r] == 2) dlRedownload(copy);
             else if (actCopy[r] == 3) dlDeleteItem(copy);
-            else if (actCopy[r] == 5) dlSignInstallLocal(pc, copy->rec.name);
         }
         free(pc); free(copy); free(actCopy);
     }); }
@@ -10382,24 +10341,22 @@ static void aiVoiceToggle(void) {
 /* ===== 3.0 保留段:原 35e-menu-extras.inc.m 16791-17729 ===== */
 /* ---------- 切换面板 ---------- */
 static const char *aiStateText(int idx) {
-    /* build282 登录态恢复:未确认过的AI先读上次落盘态,不默认未登录 */
-    static int liRestored282;
-    if (!liRestored282) { liRestored282 = 1;
+    /* 上次已知登录态(ceAiLoggedIn282 落盘+_at 时刻)只作展示,
+       不种子当前态:重启后当前态未知时显「上次已知…确认中」,
+       不假报当前已登录;网页侧 accountInfo 带 lastKnownAt 时间。 */
+    static int liLastKnown443[7] = { -1,-1,-1,-1,-1,-1,-1 };
+    static int liLoaded443;
+    if (!liLoaded443) { liLoaded443 = 1;
         id_t ud282 = m0(K("NSUserDefaults"), "standardUserDefaults");
         for (int i282 = 0; i282 < 7; i282++) {
-            if (g_aiStateLoggedIn[i282] != -1 || !ud282 ||
-                !respondsTo(ud282, "integerForKey:")) continue;
+            if (!ud282 || !respondsTo(ud282, "integerForKey:")) continue;
             char k282[40];
             snprintf(k282, sizeof(k282), "ceAiLoggedIn282_%d", i282);
             long v282 = ((long (*)(id_t, SEL_T, id_t))objc_msgSend)(
                 ud282, S("integerForKey:"), ns(k282));
             if (v282 == 1 || v282 == 2)
-                g_aiStateLoggedIn[i282] = v282 == 2 ? 1 : 0;
+                liLastKnown443[i282] = v282 == 2 ? 1 : 0;
         }
-        crumbLog("build282 登录态恢复 %d/%d/%d/%d/%d/%d",
-                 g_aiStateLoggedIn[0], g_aiStateLoggedIn[1],
-                 g_aiStateLoggedIn[2], g_aiStateLoggedIn[3],
-                 g_aiStateLoggedIn[4], g_aiStateLoggedIn[5]);
     }
     int cur = idx == aiCurIdx();
     if (idx >= 0 && idx < 7 && g_aiStateGen[idx])
@@ -10407,6 +10364,13 @@ static const char *aiStateText(int idx) {
     int li = (idx >= 0 && idx < 7) ? g_aiStateLoggedIn[idx] : -1;
     if (li == 1) return cur ? "● 当前 · 已登录" : "○ 已登录";
     if (li == 0) return cur ? "● 当前 · 未登录" : "○ 未登录";
+    int lk = (idx >= 0 && idx < 7) ? liLastKnown443[idx] : -1;
+    if (lk == 1)
+        return cur ? "● 当前 · 上次已知已登录，确认中"
+                   : "○ 上次已知已登录，确认中";
+    if (lk == 0)
+        return cur ? "● 当前 · 上次已知未登录，确认中"
+                   : "○ 上次已知未登录，确认中";
     return cur ? "● 当前 · 登录态确认中" : "○ 登录态确认中";
 }
 /* 左上角未读角标 ai.unread:汉堡钮右上数字胶囊,显其他AI合计,
@@ -10722,9 +10686,9 @@ static void aiConfirmSwitch(int idx) {
              "正在回复的助手在后台继续。%s确认切换吗？",
              kMxAssistants[idx].name, kMxAssistants[aiCurIdx()].name,
              aiUnadaptedIdx(idx)
-                 ? "该助手暂未适配，遇到问题及时反馈；需走 Network Hub 线路。"
+                 ? "该助手暂未适配，遇到问题及时反馈。"
                  : aiNeedsProxyIdx(idx)
-                 ? "该助手需走 Network Hub 线路。"
+                 ? "该助手可能需要代理网络。"
                  : "该助手免代理。");
     g_dbDlgKeepKb = 1;   /* beta1切换确认:键盘开着保持/关着不自动弹 */
     dbDialogShow(title, body, "切换", "取消", 0, ^(int r) {
@@ -10965,47 +10929,6 @@ static int mxHandleTag(long tag) {
         qpMoreMenu((int)(tag - MX_TAG_QP_MORE0)); return 1;
     }
     return 0;
-}
-
-/* ---------- 线路管理(2026-12-26 03:03用户定名) ----------
-   代理切换+订阅解析合并:订阅解析/节点列表测延迟/导出粘小火箭,
-   只解析管理不建隧道,沿用 19-vpn 逻辑不冗余;发现页被锁住的
-   订阅解析入口已删。适配统一展开界面同每日推荐/失效扫描。 */
-static CtlCard g_vpnCtl;
-static id_t g_vpnPanel, g_vpnCard;
-static void vpnClosePanel(void) {
-    if (!g_vpnPanel) return;
-    vpnPersistFieldOnClose(); /* ai.db87 关面板保存订阅URL */
-    id_t panel = g_vpnPanel, card = g_vpnCard;
-    g_vpnPanel = NULL; g_vpnCard = NULL;
-    g_vpnField = NULL; g_vpnStatus = NULL; g_vpnList = NULL;
-    dismissKeyboard();
-    { id_t ca = g_dbGenPopupAnchor340 ? g_dbGenPopupAnchor340
-                                      : dbQuickToolAnchor(15);
-      g_dbGenPopupAnchor340 = NULL;
-      dismissModal(panel, card, ca); } /* build340 弹窗缩回右卡原行 */
-    crumbLog("线路管理关闭 缩回面板/快捷栏按钮");
-}
-static void vpnShowPanelAnchor(id_t anchor) {
-    if (g_vpnPanel) return;   /* 连点不叠面板 */
-    if (!anchor) anchor = dbQuickToolAnchor(15);
-    /* ai.db87 线路管理窗口拉高:主体高屏高72%上限720,动画同通用一致 */
-    double vpnWantH = screenBounds().size.h * 0.72;
-    if (vpnWantH > 720.0) vpnWantH = 720.0;
-    if (vpnWantH < mxWantH()) vpnWantH = mxWantH();   /* 通用页内铺满 */
-    if (!ctlConnectedCard(&g_vpnCtl, anchor, "Network Hub 线路", 24360, 24360, vpnWantH))
-        return;
-    g_vpnPanel = g_vpnCtl.mask; g_vpnCard = g_vpnCtl.card;
-    dbGenPopupCard340(g_vpnPanel, g_vpnCard, &g_vpnCtl.cardW, &g_vpnCtl.bodyH); /* build340 弹窗 */
-    double W = g_vpnCtl.cardW, cardH = g_vpnCtl.bodyH;
-    newLabel(g_vpnCard, 20, 14, W - 96, 28, "Network Hub 线路", 17.5, 0.36, ceInk());
-    id_t close = btnGhost("❌", RECT(W - 50, 14, CE_CLOSE_BTN, CE_CLOSE_BTN), 15);
-    v1(close, "setAccessibilityLabel:", ns("关闭线路管理"));
-    newTap(close, "doMuse:", 24360);
-    v1(g_vpnCard, "addSubview:", close);
-    vpnBuildInto(g_vpnCard, W, cardH, 54.0);
-    presentModal(g_vpnPanel, g_vpnCard, anchor);
-    crumbLog("线路管理统一展开界面 面板第三行补满 quickAnchor=%d", g_vpnCtl.quickAnchor);
 }
 
 /* ---------- 抠图换背景(2026-12-26 03:06用户选120) ----------
@@ -11462,11 +11385,6 @@ static void dbToolAdaptiveLayout(void) {
     if (g_qpPanel.panel)
         dbToolAdaptOne(&g_qpCtl, g_qpPanel.card, &g_qpPanel,
                        g_qpBodyH, 0, dur);
-    if (g_vpnPanel) {
-        double vh = sb.size.h * 0.72; if (vh > 720.0) vh = 720.0;
-        if (g_dbGenHostOn && vh < mxWantH()) vh = mxWantH();
-        dbToolAdaptOne(&g_vpnCtl, g_vpnCard, NULL, vh, 0, dur);
-    }
     if (g_cutPanel)
         dbToolAdaptOne(&g_cutCtl, g_cutCard, NULL, mxWantH(), 0, dur);
     if (g_clrPanel)

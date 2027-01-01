@@ -233,7 +233,7 @@ static const char *kDbAvatarWebJS =
     "if(r.width<8||r.height<8)return;"
     "var VW=window.innerWidth||68,tcx=VW/2,tcy=40;"
     "var rcx=r.left+r.width/2,rcy=r.top+r.height/2;"
-    "var sc=68/Math.max(r.width,r.height);"
+    "var sc=62/Math.max(r.width,r.height);" /* avatar.fit62:头像62径居中68容器,四周留3pt动画/外环不被圆裁 */
     "var dx=tcx-rcx,dy=tcy-rcy;"
     "pinErr=Math.max(Math.abs(dx),Math.abs(dy));"
     "if(pinErr<=0.25&&Math.abs(sc-1)<=0.002)return;/* avatar.live:误差内不写变换防抖,逐帧量测连续跟随 */"
@@ -392,12 +392,14 @@ static const char *kDbAvatarWebJS =
        68圆容器裁切;内容固定不随界面缩放。13:05真机对照原版:等比
        缩放不对,有些地方没显示出来(圈出下沿白衬衫)——旧K80把56
        头像放大到80塞进68圆,中心落圆内y=40,下沿到y=80被圆裁掉
-       12pt,左右同样溢出,和原版整圆比例对不上。现改等比填满:
-       K=68/max(w,h)单系数双轴同缩放不拉伸,头像整圆正好等于68
-       容器,中心对准圆心(视口y=40,原生web偏移-6后落圆内y=34),
-       头顶/下沿白衬衫/左右全显示不裁。下方名字牌靠下面几何扫描
-       在头像浏览器里藏,不再靠放大把pill推出圆外。avatar.loc
-       avatar.pos76 avatar.topmargin avatar.qqimg avatar.fit68 */
+       12pt,左右同样溢出,和原版整圆比例对不上。现改完整显示:
+       K=62/max(w,h)单系数双轴同缩放不拉伸,头像62径居中68容器
+       四周留3pt,中心对准圆心(视口y=40,原生web偏移-6后落圆内
+       y=34),头顶/下沿白衬衫/左右及呼吸动画/外环全显示不被圆裁。
+       网页上报容器按68/62放大,使头像本体仍与网页圆圈同大。
+       下方名字牌靠下面几何扫描在头像浏览器里藏,不再靠放大把
+       pill推出圆外。avatar.loc avatar.pos76 avatar.topmargin
+       avatar.qqimg avatar.fit62 */
     /* 内容固定不随界面缩放:首次定位锁定变换,头像呼吸/微动不重算不跟着缩放;"
        自适应重锁只在候选真换位(中心移>28或尺寸变>40%)时,版式/机型变化自动跟上。avatar.loc */
     /* 逐帧闭环 avatar.pinframe 取代关自适应 avatar.noadapt 旧口径:
@@ -406,8 +408,8 @@ static const char *kDbAvatarWebJS =
        350ms 纠偏太慢才是被顶来顶去的来源,逐帧纠偏下一帧拉回。 */
     "driftN=0;"
     "var relock=!locked||b.e!==lockEl;"   /* tick只定初值,恒定靠逐帧闭环 avatar.pinframe */
-    "if(relock){K=68/Math.max(b.w,b.h);"
-    "TX=VW/2-b.cx*K;TY=40-b.cy*K;"   /* 等比填满68圆中心对圆心,不放大裁下沿 avatar.fit68;中心偏移只平移不改K avatar.state */
+    "if(relock){K=62/Math.max(b.w,b.h);"
+    "TX=VW/2-b.cx*K;TY=40-b.cy*K;"   /* 头像62径居中68容器留3pt边,完整显示不裁 avatar.fit62;中心偏移只平移不改K avatar.state */
     "locked=1;lockEl=b.e;lockScore=b.sc||lockScore;lockTick=tickN;driftN=0;"
     "lockCx=b.cx;lockCy=b.cy;lockW=b.w;lockH=b.h;lockVW=VW;"
     "lockTF='translate('+TX+'px,'+TY+'px) scale('+K+')';"
@@ -489,9 +491,10 @@ static const char *kDbAvatarWebJS =
    外层 CSS 变换是写死常量(不读 visualViewport/innerHeight 重算),
    内层 100dvh/居中 hero 不随键盘重排,头像不被顶。外层按已知坐标
    变换裁切:头像版式中心 cx=220(440/2)、cy 约 40、规格 56,
-   K=68/56=1.214286,TX=50vw-220*K=50vw-267.143px,TY=40-40*K=-8.571px,
+   K=62/56=1.107143,TX=50vw-220*K=50vw-243.571px,TY=40-40*K=-4.286px,
    变换后头像中心落外层 (VW/2,40),原生 web 帧偏移 (-x,-6) 再落
-   68 圆心 (34,34),56*K=68 整圆填满。原生 68 圆裁容器不变。
+   68 圆心 (34,34),56*K=62 头像完整显示四周留3pt。原生 68 圆裁
+   容器不变,网页上报容器按68/62放大保头像本体与圆圈同大。
    诚实边界(不冒充):
    ①X-Frame-Options/CSP frame-ancestors 可能拒嵌:baseURL=muse.ai 使
      包装页源与 iframe 同源,SAMEORIGIN/'self' 口径下可能放行,这只
@@ -520,7 +523,7 @@ static const char *kDbAvatarIframeHTML =
     "<meta name='viewport' content='width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no'>"
     "<style>html,body{margin:0;padding:0;width:100%;height:800px;overflow:hidden;background:transparent}"
     "#ceAvatarFrame{position:absolute;left:0;top:0;width:440px;height:800px;border:0;background:transparent;"
-    "transform-origin:0 0;transition:transform .25s ease-out;transform:translate(calc(50vw - 267.143px),-8.571px) scale(1.214286)}</style></head>"
+    "transform-origin:0 0;transition:transform .25s ease-out;transform:translate(calc(50vw - 243.571px),-4.286px) scale(1.107143)}</style></head>"
     "<body><iframe id='ceAvatarFrame' src='https://muse.ai/' width='440' height='800' "
     "allow='autoplay; encrypted-media' scrolling='no'></iframe>"
     "<script>window.__ceAvatarS8=1;"
@@ -586,7 +589,7 @@ static const char *kDbAvatarIframeHTML =
     "if(b){wasFound=1;missSince=0;curB292=b;var nk=0;"
     "try{nk=f.contentWindow.__ceAvatarKbBlocked||0;}catch(_){}"
     /* build292 动态变换:实测中心/径恒对准圆心,不再写死cy40/w56 */
-    "var K292=68/Math.max(b.w,b.h||b.w);if(K292<0.7)K292=0.7;if(K292>1.8)K292=1.8;"
+    "var K292=62/Math.max(b.w,b.h||b.w);if(K292<0.7)K292=0.7;if(K292>1.8)K292=1.8;"
     "var tx292=window.innerWidth/2-b.cx*K292,ty292=40-b.cy*K292;"
     "if(Math.abs(tx292-lastTx292)>1.5||Math.abs(ty292-lastTy292)>1.5||Math.abs(K292-lastK292)>0.01){"
     "lastTx292=tx292;lastTy292=ty292;lastK292=K292;"

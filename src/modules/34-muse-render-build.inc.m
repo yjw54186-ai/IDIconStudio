@@ -357,6 +357,7 @@ static void museBuildPage(id_t page, double W, double H) {
    图片/目录缓存(磁盘层可回读,回前台增量重建),降后台驻留。
    调用点全在本模块 onAppLife,无其他模块调用。 */
 static void refThumbCacheClear(void);   /* 36:参考图缩略图缓存全放 */
+static double cePhysFootprintMB(double *residentMB);   /* 定义在下,降载日志用 */
 static void ceTrimMemory(int all) {
     (void)all;
     if (g_thumbCache && respondsTo(g_thumbCache, "removeAllObjects"))
@@ -371,7 +372,9 @@ static void ceTrimMemory(int all) {
       if (md && respondsTo(md, "daTrimCaches277")) v0(md, "daTrimCaches277");
       id_t mc = K("DAMessageCell");
       if (mc && respondsTo(mc, "daTrimThumb277")) v0(mc, "daTrimThumb277"); }
-    crumbLog("后台内存降载: 图片/目录缓存全放 bg.trim build277新核心缓存同放");
+    { double resMB = 0; double physMB = cePhysFootprintMB(&resMB);
+      crumbLog("后台内存降载: 图片/目录缓存全放 bg.trim build277新核心缓存同放 "
+               "降载后 phys=%.1fMB resident=%.1fMB mem.diag", physMB, resMB); }
 }
 /* build277 后台被杀标记:进后台落 defaults+同步,回前台同进程清;
    冷启动回前台时标记在而本进程没设过=上次后台静默被杀(jetsam/
@@ -435,23 +438,64 @@ static double cePhysFootprintMB(double *residentMB) {
     if (residentMB) *residentMB = (double)resident / 1048576.0;
     return (double)phys / 1048576.0;
 }
+/* 真后台标记:只认通知名本身判定,不采样 applicationState(通知
+   到达时系统状态未必已翻,采样会记出 DidBecomeActive bg=1 /
+   DidEnterBackground bg=0 的假值)。DidEnterBackground=1,
+   WillEnterForeground/DidBecomeActive=0;WillResignActive 只是
+   失活(来电/下拉)不改真后台。g_appBackground 仍是旧「停表
+   停车」口径(失活也=1),两者分开,38 后台跳过无谓重配认此标记。 */
+static int g_ceInBackground;
+/* 大内存路径轻量诊断:resident 长期 550MB+ 无来源。只在
+   resident>=450MB(60s 一条)/较上次诊断变化>=40MB/本次大块
+   >=1MB 时记,平时零日志,不进环刷屏。where=路径名,bigMB=
+   本次注入/缓存大块大小(无则 0)。主线程调用(静态节流态)。 */
+static void ceMemDiag(const char *where, double bigMB) {
+    static double lastRes = -1, lastAt = 0;
+    double resMB = 0; double physMB = cePhysFootprintMB(&resMB);
+    if (resMB < 0) return;
+    double now = caNow();
+    double delta = lastRes < 0 ? 0 : resMB - lastRes;
+    if (delta < 0) delta = -delta;
+    int hot = resMB >= 450.0 && now - lastAt >= 60.0;
+    if (!hot && delta < 40.0 && bigMB < 1.0) return;
+    if (now - lastAt < 10.0 && delta < 40.0) return;   /* 大块连发合并 */
+    lastRes = resMB; lastAt = now;
+    crumbLog("内存诊断 %s phys=%.1fMB resident=%.1fMB big=%.2fMB bg=%d mem.diag",
+             where ? where : "?", physMB, resMB, bigMB, g_ceInBackground);
+}
 static void onAppLife(id_t self, SEL_T cmd, id_t note) {
     (void)self; (void)cmd;
     const char *name = note && respondsTo(note, "name") ? utf8(m0(note, "name")) : "";
+    /* 先按通知名落标记再打日志:旧版先记后改,bg 恒是上一状态
+       (DidBecomeActive bg=1/DidEnterBackground bg=0)。真后台
+       g_ceInBackground 与停表停车 g_appBackground 分开:失活
+       (WillResignActive)只停车不停真后台,回活跃两者同清。
+       同一后台期重复 DidEnterBackground(日志多次出现)只记一行,
+       整轮落盘/降载/收键盘不重跑,免同秒两轮 UI 重配。 */
+    int isBg = name && strstr(name, "DidEnterBackground") != NULL;
+    int isResign = name && strstr(name, "WillResignActive") != NULL;
+    int isActive = name && strstr(name, "DidBecomeActive") != NULL;
+    int isFg = name && strstr(name, "WillEnterForeground") != NULL;
+    int wasBg = g_ceInBackground, wasPark = g_appBackground;
+    if (isBg) { g_ceInBackground = 1; g_appBackground = 1; }
+    else if (isResign) g_appBackground = 1;
+    else if (isActive || isFg) { g_ceInBackground = 0; g_appBackground = 0; }
     { double resMB = 0; double physMB = cePhysFootprintMB(&resMB);
-      crumbLog("生命周期 build204 %s phys=%.1fMB resident=%.1fMB bg=%d",
-               name && name[0] ? name : "?", physMB, resMB, g_appBackground); }
+      crumbLog("生命周期 build204 %s phys=%.1fMB resident=%.1fMB bg=%d park=%d%s",
+               name && name[0] ? name : "?", physMB, resMB,
+               g_ceInBackground, g_appBackground,
+               (isBg && wasBg) ? " dup=1跳过重跑" : ""); }
     if (name && strstr(name, "MemoryWarning")) {
         ceTrimMemory(1);   /* 内存警告才全放 */
         { double resMB = 0; double physMB = cePhysFootprintMB(&resMB);
           crumbLog("内存警告降载后 build204 phys=%.1fMB resident=%.1fMB", physMB, resMB); }
         return;
     }
-    if (name && (strstr(name, "DidEnterBackground") || strstr(name, "WillResignActive"))) {
-        dbQuickDragAbort("来电中断/进后台");   /* ai.quicknobubble 中断拖动顺序恢复 */
-        g_appBackground = 1;   /* 进后台停玻璃/解码 tick 省电,回前台不齐发卡顿 */
-        dbAvatarPauseSync();   /* 头像rAF/tick/video退后台暂停 heat.avatar */
-        if (strstr(name, "DidEnterBackground")) {
+    if (isBg || isResign) {
+        if (isBg && wasBg) return;   /* 重复进后台:标记已在,不重跑整轮 */
+        if (!wasPark) dbQuickDragAbort("来电中断/进后台");   /* ai.quicknobubble 中断拖动顺序恢复 */
+        dbAvatarPauseSync();   /* 头像rAF/tick/video退后台暂停 heat.avatar(内含去重) */
+        if (isBg) {
             /* build249 第三方键盘空白(15:44截图+日志):键盘升着进后台,
                回前台系统半恢复第一响应,扩展只剩灰底+地球/麦克风无按键。
                真进后台先干净交还第一响应拆掉扩展,回前台不自动恢复
@@ -477,9 +521,9 @@ static void onAppLife(id_t self, SEL_T cmd, id_t note) {
         return;
     }
     if (name && strstr(name, "WillTerminate")) { ceBgMark277(0); return; }
-    if (name && (strstr(name, "DidBecomeActive") || strstr(name, "WillEnterForeground"))) {
-        int was = g_appBackground;
-        g_appBackground = 0;
+    if (isActive || isFg) {
+        /* WillEnterForeground 后紧跟 DidBecomeActive 是正常一对:
+           前者已清标记,后者 wasPark=0 只走轻恢复不重复错峰重活 */
         if (!g_ceBgMark277) {
             id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
             int marked = ud && ((signed char(*)(id_t, SEL_T, id_t))objc_msgSend)(
@@ -494,7 +538,12 @@ static void onAppLife(id_t self, SEL_T cmd, id_t note) {
         if (g_curDockTab == 1) rowChunkResumeIfNeeded();
         if (g_curDockTab <= 1) decodeTimerResume();
         if (g_curDockTab <= 2) glassTimerResume();
-        if (!was) return;
+        /* 错峰重活只在 DidBecomeActive 跑(旧口径):WillEnterForeground
+           先记待恢复,免回前台动画期就齐发;失活回活跃同路 */
+        static int pendingResume;
+        if (wasPark || wasBg) pendingResume = 1;
+        if (!isActive || !pendingResume) return;
+        pendingResume = 0;
         /* 错峰恢复:先出帧,头像/图标回填延后,不与 scrape 同帧齐发 */
         if (g_museActive) dbChatStatusRefresh();
         if (g_actionTarget && respondsTo(g_actionTarget, "performSelector:withObject:afterDelay:"))
@@ -507,10 +556,16 @@ static void onMuseLife(id_t self, SEL_T cmd, id_t note) {
     (void)self; (void)cmd;
     const char *name = note && respondsTo(note, "name")
                      ? utf8(m0(note, "name")) : "";
+    /* 同一后台期只处理一轮:重复 DidEnterBackground 不再重复
+       取消语音/记恢复/落盘(与 onAppLife 去重同口径);回活跃清闩 */
+    static int museBgHandled;
     if (name && strstr(name, "DidBecomeActive")) {
+        museBgHandled = 0;
         dbRestoreOnEnter();   /* 中途退出回前台:恢复上次会话 */
         dbScrapeSoon(0.9);    /* 新核心刷新当前 AI */
     } else if (name && strstr(name, "DidEnterBackground")) {
+        if (museBgHandled) return;
+        museBgHandled = 1;
         /* 真进后台才取消语音/记恢复/落盘;WillResignActive(来电/下拉控制中心)
            短暂失活不取消事务、不记恢复 */
         if (g_dbVoiceState) dbVoiceCancel(0);

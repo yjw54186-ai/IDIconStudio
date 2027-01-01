@@ -158,7 +158,6 @@ static int appLogWriteTo(char *pathOut, size_t pathCap,
     dbLogWrite(fp, "当前AI %s 登录态 %d（-1未确认 0未登录 1已登录）\n",
             aiCurName(), g_dbLoggedIn);
     dbLogWrite(fp, "生成态 %d 发送阶段 %d\n", g_dbGen, g_dbSendPhase);
-    dbLogWrite(fp, "VPN订阅节点 %d 个（订阅内容与链接不入日志）\n", vpnNodeCount());
     dbLogWrite(fp, "当前对话 %s\n",
             dbLogLineSensitiveN(g_dbCurTitle, (long)strlen(g_dbCurTitle))
                 ? "[已脱敏]" : g_dbCurTitle);
@@ -2681,7 +2680,6 @@ static void onMuseAction(id_t self, SEL_T cmd, id_t sender) {
         aiShow();
         return;
     }
-    if (tag == 24360) { vpnClosePanel(); return; }   /* 线路管理关闭 */
     if (tag == 2221) { stShowPanel(); return; }   /* 失效扫描已移植面板,旧 tag 仅兼容无按钮 */
     /* 失效扫描tag全段分发 stale.tagdispatch:旧版只放行2500-2503,
        2504忽略/2505全量/2506导出/2507撤销/2508非商店修复/2520分类卡/
@@ -2896,11 +2894,26 @@ static void onMuseAction(id_t self, SEL_T cmd, id_t sender) {
             char dir[MAX_PATH], dst[MAX_PATH];
             dlDir(dir, sizeof(dir)); dbMkdirs(dir);
             const char *bn = strrchr(g_dbPreviewPath, '/');
-            snprintf(dst, sizeof(dst), "%s/%s", dir, bn ? bn + 1 : "附件");
+            bn = bn ? bn + 1 : "附件";
+            snprintf(dst, sizeof(dst), "%s/%s", dir, bn);
+            if (strcmp(dst, g_dbPreviewPath) &&
+                access(dst, F_OK) == 0) {
+                /* 同名不覆盖已有下载,加时间戳另存 */
+                char ts[32]; dbTimeStamp(ts, sizeof(ts));
+                const char *dot = strrchr(bn, '.');
+                if (dot && dot != bn)
+                    snprintf(dst, sizeof(dst), "%s/%.*s-%s%s", dir,
+                             (int)(dot - bn), bn, ts, dot);
+                else snprintf(dst, sizeof(dst), "%s/%s-%s",
+                              dir, bn, ts);
+            }
             if (!strcmp(dst, g_dbPreviewPath) ||
-                copyFileBytes(g_dbPreviewPath, dst) > 0)
+                (copyFileBytes(g_dbPreviewPath, dst) > 0 &&
+                 dbFileSize(dst) == dbFileSize(g_dbPreviewPath))) {
+                const char *dbn = strrchr(dst, '/');
+                dlRecOnDone(dst, dbn ? dbn + 1 : bn);
                 dbNote("已下载保存到下载目录");
-            else dbNote("下载保存失败");
+            } else { unlink(dst); dbNote("下载保存失败"); }
         } else dbNote("没有可下载的附件");
         return;
     }
@@ -2921,6 +2934,9 @@ static void onMuseAction(id_t self, SEL_T cmd, id_t sender) {
                 if (g_dbVideoBtn)
                     mCN(g_dbVideoBtn, "setTitle:forState:", ns("播放"), 0);
             } else {
+                /* 播到结尾再点播放从头播,不停在最后一帧假装在播 */
+                double dur = dbVideoDurSec(), cur = dbVideoCurSec();
+                if (dur > 0 && cur >= dur - 0.05) dbVideoSeekFrac(0);
                 v0(g_dbVideoPlayer, "play");
                 g_dbVideoPlaying = 1;
                 if (g_dbVideoBtn)

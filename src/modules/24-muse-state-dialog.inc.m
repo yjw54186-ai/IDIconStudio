@@ -113,7 +113,6 @@ static void dlShow(void);
 static void dpShow(void);
 static void aiShow(void);
 static void stShowPanelAnchor(id_t anchor);
-static void vpnShowPanelAnchor(id_t anchor);
 static void cutShowPanelAnchor(id_t anchor);
 static void clrShowPanelAnchor(id_t anchor);
 static void aiCloudToggle(void);
@@ -522,12 +521,21 @@ static int dbDlVerifyComplete(const char *path, const char *name,
     {
         int wantImg331 = extIs(nm, "png") || extIs(nm, "jpg") ||
             extIs(nm, "jpeg") || extIs(nm, "webp") || extIs(nm, "gif") ||
-            extIs(nm, "heic") || extIs(nm, "bmp") ||
+            extIs(nm, "heic") || extIs(nm, "bmp") || extIs(nm, "svg") ||
+            extIs(nm, "tif") || extIs(nm, "tiff") || extIs(nm, "avif") ||
             (g_dbDlActive && g_dbDlKind == 1);
         FILE *fp331 = fopen(path, "rb");
-        unsigned char mg331[16] = {0};
+        unsigned char mg331[512] = {0};
         size_t mn331 = fp331 ? fread(mg331, 1, sizeof(mg331), fp331) : 0;
         if (fp331) fclose(fp331);
+        /* svg 是文本:头 512 字节内有 <svg 才算图,空壳占位不算 */
+        int isSvg331 = 0;
+        if (mn331 >= 4) {
+            mg331[mn331 < sizeof(mg331) ? mn331 : sizeof(mg331) - 1] = 0;
+            const char *sv = strstr((const char *)mg331, "<svg");
+            if (!sv) sv = strstr((const char *)mg331, "<SVG");
+            isSvg331 = sv != NULL;
+        }
         int isImg331 = mn331 >= 4 &&
             ((mg331[0] == 0x89 && mg331[1] == 'P' && mg331[2] == 'N' &&
               mg331[3] == 'G') ||
@@ -536,13 +544,16 @@ static int dbDlVerifyComplete(const char *path, const char *name,
              (mn331 >= 12 && !memcmp(mg331, "RIFF", 4) &&
               !memcmp(mg331 + 8, "WEBP", 4)) ||
              (mg331[0] == 'B' && mg331[1] == 'M') ||
+             (mg331[0] == 'I' && mg331[1] == 'I' && mg331[2] == 42) ||
+             (mg331[0] == 'M' && mg331[1] == 'M' && mg331[3] == 42) ||
+             isSvg331 ||
              (mn331 >= 12 && !memcmp(mg331 + 4, "ftyp", 4)));
         if (wantImg331 && !isImg331) {
             snprintf(why, whyCap,
                      "下到的不是图片 bytes=%lld(占位/错误页冒充)", size);
             return 0;
         }
-        if (isImg331 && (wantImg331 || size <= 128)) {
+        if (isImg331 && !isSvg331 && (wantImg331 || size <= 128)) {
             double iw331 = 0, ih331 = 0;
             id_t im331 = m1(K("UIImage"), "imageWithContentsOfFile:",
                             ns(path));
@@ -558,6 +569,57 @@ static int dbDlVerifyComplete(const char *path, const char *name,
                          size, iw331, ih331);
                 return 0;
             }
+        }
+    }
+    {
+        FILE *fp443 = fopen(path, "rb");
+        unsigned char mg443[16] = {0};
+        size_t mn443 = fp443 ? fread(mg443, 1, sizeof(mg443), fp443) : 0;
+        if (fp443) fclose(fp443);
+        int wantVid443 = extIs(nm, "mp4") || extIs(nm, "mov") ||
+            extIs(nm, "m4v") || extIs(nm, "webm") || extIs(nm, "mkv") ||
+            extIs(nm, "avi") ||
+            (g_dbDlActive && g_dbDlKind == 3);
+        int isVid443 = mn443 >= 4 &&
+            ((mn443 >= 12 && !memcmp(mg443 + 4, "ftyp", 4)) ||
+             (mg443[0] == 0x1A && mg443[1] == 0x45 &&
+              mg443[2] == 0xDF && mg443[3] == 0xA3) ||
+             (mn443 >= 12 && !memcmp(mg443, "RIFF", 4) &&
+              !memcmp(mg443 + 8, "AVI ", 4)) ||
+             !memcmp(mg443, "FLV", 3) ||
+             (mg443[0] == 0 && mg443[1] == 0 && mg443[2] == 1 &&
+              (mg443[3] == 0xBA || mg443[3] == 0xB3)));
+        int isImg443 = mn443 >= 3 &&
+            ((mg443[0] == 0xFF && mg443[1] == 0xD8) ||
+             !memcmp(mg443, "\x89PNG", 4) ||
+             !memcmp(mg443, "GIF8", 4) ||
+             (mn443 >= 12 && !memcmp(mg443, "RIFF", 4) &&
+              !memcmp(mg443 + 8, "WEBP", 4)));
+        if (wantVid443 && !isVid443 && !isImg443) {
+            snprintf(why, whyCap,
+                     "下到的不是视频 bytes=%lld(错误页冒充)", size);
+            return 0;
+        }
+        int wantAud443 = extIs(nm, "mp3") || extIs(nm, "m4a") ||
+            extIs(nm, "aac") || extIs(nm, "wav") || extIs(nm, "ogg") ||
+            extIs(nm, "flac");
+        int isAud443 = mn443 >= 4 &&
+            (!memcmp(mg443, "ID3", 3) ||
+             (mg443[0] == 0xFF && (mg443[1] & 0xE0) == 0xE0) ||
+             (mn443 >= 12 && !memcmp(mg443 + 4, "ftyp", 4)) ||
+             (mn443 >= 12 && !memcmp(mg443, "RIFF", 4) &&
+              !memcmp(mg443 + 8, "WAVE", 4)) ||
+             !memcmp(mg443, "OggS", 4) || !memcmp(mg443, "fLaC", 4));
+        if (wantAud443 && !isAud443) {
+            snprintf(why, whyCap,
+                     "下到的不是音频 bytes=%lld(错误页冒充)", size);
+            return 0;
+        }
+        if (extIs(nm, "pdf") &&
+            !(mn443 >= 5 && !memcmp(mg443, "%PDF-", 5))) {
+            snprintf(why, whyCap,
+                     "下到的不是 PDF bytes=%lld(错误页冒充)", size);
+            return 0;
         }
     }
     /* 下错json:目标是zip时完整性门认目标名,不认落盘名/建议名。
@@ -1228,11 +1290,11 @@ static void dbMenuDone(int idx) {
 static const char *kSheetLabels[DB_SHEET_N] = {"照片", "拍摄", "视频", "文件",
     "图片", "发送ID库", "快捷短语", "",   /* 7=已删语音输入占位 */
     "下载管理", "每日推荐", "切换助手", "云电脑", "历史对话", "清除对话",
-    "失效扫描", "线路管理", "抠图换背景", "清空编辑", "换背景"};   /* 14=失效扫描 15=线路管理 16=抠图换背景 17=清空编辑 18=build278 Chat换背景(右卡) */
+    "失效扫描", "", "抠图换背景", "清空编辑", "换背景"};   /* 14=失效扫描 15=已删线路管理占位 16=抠图换背景 17=清空编辑 18=build278 Chat换背景(右卡) */
 static const char *kSheetQuickLabels[DB_SHEET_N] = {"照片", "拍摄", "视频", "文件",
     "图片", "发送 ID 库", "快捷短语", "",
     "下载管理", "每日推荐", "切换助手", "云电脑 关", "历史对话", "清除对话",
-    "失效扫描", "线路管理", "抠图换背景", "清空编辑", "Chat 背景"};
+    "失效扫描", "", "抠图换背景", "清空编辑", "Chat 背景"};
 /* 面板显示序:切换助手(10)只在左上角、语音输入(7)已删,面板都不放格;
    真实下标保留,已存快捷栏顺序不因删格错位 */
 /* 照片(0)/云电脑(11)面板移除(2026-12-26 02:51用户定):云电脑挪右上角。
@@ -1244,12 +1306,12 @@ static const char *kSheetQuickLabels[DB_SHEET_N] = {"照片", "拍摄", "视频"
 static const int kSheetShow[DB_SHEET_SHOW_N] = {5, 4, 2, 1, 3, 13, 6, 17}; /* ai.db78 重复功能去重:下载/每日/线路/抠图只在通用,+面板不重复保留 */
 /* ai.db78 通用只有下载管理+7每日推荐+9线路管理+10抠图换背景,其余从通用删
    (功能本身在快捷栏/+面板保留);四项重复去重:+面板/快捷栏不再保留 */
-#define DB_GEN_SHOW_N 5
-static const int kGenShow[DB_GEN_SHOW_N] = {8, 9, 15, 16, 18}; /* build278 右卡通用五项:下载管理/每日推荐/线路管理/抠图换背景/Chat换背景 */
+#define DB_GEN_SHOW_N 4
+static const int kGenShow[DB_GEN_SHOW_N] = {8, 9, 16, 18}; /* 右卡通用四项:下载管理/每日推荐/抠图换背景/Chat换背景(线路管理已删) */
 static const char *kSheetSyms[DB_SHEET_N] = {"photo", "camera.fill", "video.fill", "folder.fill",
     "photo.stack", "list.bullet.rectangle", "text.bubble", "",
     "arrow.down.circle", "sparkles", "person.2", "cloud",
-    "clock.arrow.circlepath", "trash", "checkmark.shield", "point.3.connected.trianglepath.dotted", "person.crop.rectangle", "eraser.fill", "photo.on.rectangle"};
+    "clock.arrow.circlepath", "trash", "checkmark.shield", "", "person.crop.rectangle", "eraser.fill", "photo.on.rectangle"};
 /* 快捷栏添加(2026-12-26 01:26用户定删中间水泡太卡):点「添加」直接
    勾选工具(原格不消失,可多选,按勾选先后顺序),点添加直接应用
    快捷栏顺序/删除并关面板;顺序存 SQLite KV。 */
@@ -1481,7 +1543,7 @@ static int dbQuickBarRevealTool(int idx, double dur) {
 static id_t dbQuickToolAnchor(int idx) {
     /* ai.db78 通用内展开锚通用行:子菜单从通用行展开缩回通用行,不锚中间快捷栏/+跨界面 */
     if (g_dbGenHostOn && g_dbGenHostAnchor &&
-        (idx == 8 || idx == 9 || idx == 15 || idx == 16 || idx == 18))
+        (idx == 8 || idx == 9 || idx == 16 || idx == 18))
         return g_dbGenHostAnchor;
     if (idx < 0 || idx >= DB_SHEET_N || dbQuickToolPos(idx) < 0)
         return g_dbPlusBtn;   /* 不在快捷栏:从+面板打开,锚+ */
@@ -1955,7 +2017,7 @@ static void onMuseSheetAct(id_t self, SEL_T cmd, id_t obj) {
     else if (idx == 12) dbShowConvList();          /* 历史对话:左菜单移入面板 */
     else if (idx == 13) dbClearConvConfirm();      /* 清除对话:左菜单移入面板 */
     /* idx==14 失效扫描已升格维护页,面板无入口 */
-    else if (idx == 15) vpnShowPanelAnchor(dbQuickToolAnchor(15)); /* 线路管理:统一展开界面 */
+    /* idx==15 线路管理已删:无入口,误达也不触发 */
     else if (idx == 16) cutShowPanelAnchor(dbQuickToolAnchor(16)); /* 抠图换背景:统一展开界面 */
     else if (idx == 17) clrShowPanelAnchor(dbQuickToolAnchor(17)); /* 清空编辑:统一展开界面 */
     else if (idx == 18) { crumbLog("build278 Chat换背景 右卡入口"); mineShowBackground(); } /* build278 右卡换背景:复用完整面板(预览Chat/缩放/选图/恢复默认) */
@@ -4713,6 +4775,7 @@ static int dbDlBegin(const char *name, const char *card,
     g_dbDlMsgIdx = msgIdx; g_dbDlAttIdx = attIdx;
     g_dbDlOccFromEnd = 0; g_dbDlOccTotal = 1;
     g_dbDlUiState = 1; g_dbDlFailDetail[0] = 0;
+    g_dbDlUrl[0] = 0;   /* 防 data:/本地下载记录串上一个 http 链接 */
     g_dbDlFid[0] = 0; g_dbDlThenAlbum = 0; g_dbDlThenPreview = 0;
     snprintf(g_dbDlApiStage, sizeof(g_dbDlApiStage), "HTTP");
     char t[260];
