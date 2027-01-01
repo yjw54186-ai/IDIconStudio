@@ -169,6 +169,7 @@ static int dbSelCount(void) {   /* 只数仍在库里的，删后计数自动对
 }
 
 static void pendLoad(void) {
+    pendRestoreOnce();   /* 启动恢复兜底:仓储晚就绪时在此补恢复,只跑一次 */
     g_pendN = 0;
     const char *p = g_batch;
     while (p && *p && g_pendN < PEND_MAX) {

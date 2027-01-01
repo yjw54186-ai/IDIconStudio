@@ -200,6 +200,7 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
     g_pendingCount = g_remainN;
     g_pendingLen = g_remainLen;
     g_remainLen = 0; g_remainN = 0; g_remainBuf[0] = 0;
+    pendPersist();   /* 入库后剩余未确认同步落盘(空则清存档) */
     pendSelReset();
     rebuildHomeList();
 
@@ -547,6 +548,7 @@ static void onClearDb(id_t self, SEL_T cmd, id_t sender) {
     memset(g_missNm, 0, sizeof(g_missNm));
     g_remainLen = 0; g_remainN = 0; g_remainBuf[0] = 0;
     g_pendN = 0; g_dbN = 0; g_missN = 0;
+    pendPersist();   /* 清空同步删未确认存档,重启不复活 */
     failClear();
     g_pendFilter[0] = 0; g_libFilterText[0] = 0;
     int savedLeft = clearSavedWipe();   /* 保存清单一并清,发送菜单不再显示 */

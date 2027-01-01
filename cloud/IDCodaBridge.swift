@@ -367,7 +367,7 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                 if capsule.width < 100 {
                     let long = longCapsule(for: capsule, in: bounds)
                     UIView.animateKeyframes(withDuration: duration, delay: 0,
-                                            options: [.calculationModeCubic]) {
+                                            options: [.calculationModeCubic], animations: {
                         UIView.addKeyframe(withRelativeStartTime: 0,
                                            relativeDuration: 0.38) {
                             clip.frame = long
@@ -379,14 +379,14 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                             clip.frame = bounds
                             snapshot.frame = bounds
                         }
-                    } completion: { _ in finish() }
+                    }, completion: { _ in finish() })
                 } else {
                     UIView.animate(withDuration: duration, delay: 0,
                                    usingSpringWithDamping: 0.88, initialSpringVelocity: 0.4,
-                                   options: [.curveEaseOut]) {
+                                   options: [.curveEaseOut], animations: {
                         clip.frame = bounds
                         snapshot.frame = bounds
-                    } completion: { _ in finish() }
+                    }, completion: { _ in finish() })
                 }
                 // 看门狗:回前台转场中动画可能被系统吞掉、completion
                 // 永不回调,to.view 一直 alpha=0 只剩空白裁切窗=白屏。
@@ -442,7 +442,7 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                     // 先缩成长胶囊,再缩短回 Chat 唱片原位。
                     let long = longCapsule(for: capsule, in: bounds)
                     UIView.animateKeyframes(withDuration: duration, delay: 0,
-                                            options: [.calculationModeCubic]) {
+                                            options: [.calculationModeCubic], animations: {
                         UIView.addKeyframe(withRelativeStartTime: 0,
                                            relativeDuration: 0.58) {
                             clip.frame = long
@@ -455,15 +455,15 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                             snapshot.frame = CGRect(x: -capsule.minX, y: -capsule.minY,
                                                     width: bounds.width, height: bounds.height)
                         }
-                    } completion: dismissDone
+                    }, completion: dismissDone)
                 } else {
                     UIView.animate(withDuration: duration, delay: 0,
                                    usingSpringWithDamping: 0.90, initialSpringVelocity: 0.3,
-                                   options: [.curveEaseInOut]) {
+                                   options: [.curveEaseInOut], animations: {
                         clip.frame = capsule
                         snapshot.frame = CGRect(x: -capsule.minX, y: -capsule.minY,
                                                 width: bounds.width, height: bounds.height)
-                    } completion: dismissDone
+                    }, completion: dismissDone)
                 }
                 // 最后 25% 才淡出,把胶囊位交接给真实顶部胶囊,不全程重影。
                 UIView.animate(withDuration: duration * 0.25,

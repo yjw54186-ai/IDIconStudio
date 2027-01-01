@@ -356,6 +356,7 @@ static int pendAddBatch512(ScanItem **items, int n, const char *region,
     (void)basePendN;
     g_pendingLen = cur;
     g_pendingCount = g_pendN;
+    if (batchAdded > 0) pendPersist();   /* 加入未确认同步落盘 */
     if (added) (*added) += batchAdded;
     crumbLog("加入未确认512路 n=%d lanes=%d added=%d pend512", n, lanes, batchAdded);
     free(slots); free(pendHash);

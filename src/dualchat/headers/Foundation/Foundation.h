@@ -190,6 +190,7 @@ void NSSetUncaughtExceptionHandler(NSUncaughtExceptionHandler handler);
 + (id)URLWithString:(NSString *)s;
 + (id)fileURLWithPath:(NSString *)p;
 - (NSString *)absoluteString;
+- (NSString *)scheme;
 - (NSString *)path;
 - (NSString *)host;
 @end

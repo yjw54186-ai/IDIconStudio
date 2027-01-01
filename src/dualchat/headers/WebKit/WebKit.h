@@ -4,15 +4,28 @@
 #define DA_WEBKIT_H
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
-@class WKWebView, WKNavigation, WKScriptMessage, WKUserContentController, WKWebViewConfiguration, WKFrameInfo, WKNavigationAction, WKWindowFeatures;
+@class WKWebView, WKNavigation, WKScriptMessage, WKUserContentController, WKWebViewConfiguration, WKFrameInfo, WKNavigationAction, WKWindowFeatures, WKSecurityOrigin;
 typedef enum { WKUserScriptInjectionTimeAtDocumentStart=0, WKUserScriptInjectionTimeAtDocumentEnd=1 } WKUserScriptInjectionTime;
 typedef enum { WKNavigationActionPolicyCancel=0, WKNavigationActionPolicyAllow=1 } WKNavigationActionPolicy;
+/* Values match real WebKit WKNavigationType. */
+typedef enum { WKNavigationTypeLinkActivated=0, WKNavigationTypeFormSubmitted=1,
+               WKNavigationTypeBackForward=2, WKNavigationTypeReload=3,
+               WKNavigationTypeFormResubmitted=4, WKNavigationTypeOther=-1 } WKNavigationType;
 @protocol WKScriptMessageHandler;
 @protocol WKNavigationDelegate;
 @protocol WKUIDelegate;
+/* Bridge origin allowlist: real signatures from WebKit (WKSecurityOrigin/
+   WKFrameInfo/WKScriptMessage frameInfo+webView). */
+@interface WKSecurityOrigin : NSObject
+- (NSString *)protocol;
+- (NSString *)host;
+- (NSInteger)port;
+@end
 @interface WKScriptMessage : NSObject
 - (NSString *)name;
 - (id)body;
+- (WKFrameInfo *)frameInfo;
+- (WKWebView *)webView;
 @end
 @interface WKUserScript : NSObject
 - (id)initWithSource:(NSString *)src injectionTime:(WKUserScriptInjectionTime)t forMainFrameOnly:(BOOL)mainOnly;
@@ -40,10 +53,15 @@ typedef enum { WKNavigationActionPolicyCancel=0, WKNavigationActionPolicyAllow=1
 @end
 @interface WKNavigationAction : NSObject
 - (NSURLRequest *)request;
+- (WKFrameInfo *)sourceFrame;
 - (WKFrameInfo *)targetFrame;
+- (WKNavigationType)navigationType;
 @end
 @interface WKFrameInfo : NSObject
 - (BOOL)isMainFrame;
+- (NSURLRequest *)request;
+- (WKSecurityOrigin *)securityOrigin;
+- (WKWebView *)webView;
 @end
 @interface WKWebView : UIView
 - (id)initWithFrame:(CGRect)f configuration:(WKWebViewConfiguration *)c;

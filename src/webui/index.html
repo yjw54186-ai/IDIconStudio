@@ -2540,7 +2540,8 @@ function setPendingOp(op){awaitingPendingOp=op;clearTimeout(pendingOpTimer);
 let ACCOUNT=null; /* __onNativeAccount: {ais:[{idx,known,loggedIn,unread}]} */
 let TRAY={n:0,names:[],items:[]};
 let PENDING_LIST=null,pendingSel=new Set(),pendingLoading=false;
-let PACKVIEW={pack:"",total:null,offset:0,icons:[],loading:false,bindFile:null,bindQuery:""};
+let PACKVIEW={pack:"",total:null,offset:0,icons:[],loading:false,bindFile:null,bindQuery:"",
+  hasMore:false,nextOffset:0};
 let statsThemeApplied=false;
 function applyCompany(raw){COMPANY=normGroups(raw);
   if(state.screen==="idlib")renderIdLib({keepScroll:true});}
@@ -2618,7 +2619,7 @@ const THEMES=[
  ["翠绿","#34c759"],["葡萄紫","#6d4ac8"],["海盐青","#0e7c86"],["珊瑚橙","#b45309"],
  ["玫瑰红","#c2185b"],["石墨灰","#3a3a3c"],["黑色","#050505"],["经典蓝","#377af6"],["青柠绿","#79b31b"],
  ["白色","#1d1d1f"]]; /* build433 白色=索引9,强调色中性深灰(深色模式 applyTheme 换浅灰) */
-const state={screen:"home",tab:{home:"推荐",idlib:"推荐",packs:"全部",mine:"外观",maintain:"扫描",tunnel:"网络中心",sources:"软件源",pending:"未确认",packicons:"图标",notify:"通知",compress:"压缩",desktop:"预览",wallpaper:"壁纸",rules:"规则",logs:"日志"},
+const state={screen:"home",tab:{home:"推荐",idlib:"推荐",packs:"全部",mine:"外观",maintain:"扫描",tunnel:"网络中心",sources:"软件源",pending:"未确认",packicons:"图标",notify:"通知",compress:"压缩",desktop:"预览",wallpaper:"壁纸",rules:"规则",logs:"日志",dlmgr:"下载",localmusic:"本地音乐"},
   ai:"muse",theme:9,mode:"system",region:"CN",idCat:null,idQuery:"",recMode:"精选",randSeed:1,searchGroup:null,batchOpen:false,
   selected:new Set(),pending:new Set(),thinking:false,customColor:null,glass:true,chatSound:true,
   glassTint:.5,glassFollow:true,glassSystem:null,glassKnown:false};
@@ -2938,16 +2939,19 @@ const TOP_TABS={home:["推荐","任务","待办"],idlib:["推荐","搜索","我�
   packs:["推荐","全部","当前包","已停用"],mine:["外观","账号","关于"],
   maintain:["扫描","备份","工具","危险"],tunnel:["网络中心"],sources:["软件源"],
   pending:["未确认"],packicons:["图标"],notify:["通知"],compress:["压缩"],
-  desktop:["预览"],wallpaper:["壁纸"],rules:["规则"],logs:["日志"]};
+  desktop:["预览"],wallpaper:["壁纸"],rules:["规则"],logs:["日志"],
+  dlmgr:["下载"],localmusic:["本地音乐"]};
 const SUBPAGE={maintain:"维护与工具",tunnel:"网络中心",sources:"软件源",pending:"未确认 ID",
   packicons:"图标包预览",notify:"消息通知",compress:"图标压缩",desktop:"桌面预览",
-  rules:"分流规则",logs:"网络日志",wallpaper:"壁纸库"};
+  rules:"分流规则",logs:"网络日志",wallpaper:"壁纸库",
+  dlmgr:"下载管理",localmusic:"本地音乐"};
 /* 统一返回：Dock 五主 tab 为根，子页一律入栈；模型/提示词/额度等 sheet 为 overlay 层 */
 const MAIN_TABS=new Set(TABS.map(t=>t.id));
 const SCREEN_TITLE={home:"工作台",idlib:"ID库",chat:"Chat",packs:"图标包",mine:"我的",...SUBPAGE};
 const FALLBACK_PARENT={maintain:"home",tunnel:"home",sources:"maintain",pending:"home",
   packicons:"packs",notify:"home",compress:"maintain",desktop:"packs",
-  rules:"tunnel",logs:"tunnel",wallpaper:"maintain"};
+  rules:"tunnel",logs:"tunnel",wallpaper:"maintain",
+  dlmgr:"maintain",localmusic:"home"};
 const navStack=[]; /* [{id,scroll}] 来源屏栈，栈顶为上一层 */
 const isMain=id=>MAIN_TABS.has(id);
 const screenTitle=id=>SCREEN_TITLE[id]||"上一层";
@@ -3151,6 +3155,8 @@ function onTopTab(name){
   else if(state.screen==="sources")renderSources();
   else if(state.screen==="rules")renderRules();
   else if(state.screen==="logs")renderLogs();
+  else if(state.screen==="dlmgr")renderDownloads();
+  else if(state.screen==="localmusic")renderLocalMusic();
   else if(SUBPAGE[state.screen]){renderSub(state.screen);scrollToSec(name);}
 }
 function go(id,opts={}){
@@ -3193,7 +3199,8 @@ function go(id,opts={}){
   renderTopTabs();
   ({home:renderHome,idlib:renderIdLib,packs:renderPacks,chat:renderChat,mine:renderMine,
     pending:renderPending,packicons:renderPackIcons,notify:renderNotify,
-    compress:renderCompress,desktop:renderDesktop,wallpaper:renderWallpaper,sources:renderSources,rules:renderRules,logs:renderLogs}[id]
+    compress:renderCompress,desktop:renderDesktop,wallpaper:renderWallpaper,sources:renderSources,rules:renderRules,logs:renderLogs,
+    dlmgr:renderDownloads,localmusic:renderLocalMusic}[id]
     ||(()=>renderSub(id)))();
   if(restoreScroll!==undefined)restoreScreenScroll(id,restoreScroll);
   else if(id!==prev&&_scrollCache[id]!=null)
@@ -3207,6 +3214,8 @@ function go(id,opts={}){
     bridge({action:"accountInfo"},{quiet:true});}
   if(id==="notify"||id==="mine")bridge({action:"accountInfo"},{quiet:true});
   if(id==="tunnel"||id==="rules"||id==="logs")requestSubInfo();
+  if(id==="dlmgr")refreshDownloads(); /* 打开下载管理先拉进行中任务 */
+  if(id==="localmusic")loadLocalMusic();
 }
 const PREVIEW_C=["#34c759","#007aff","#ff9500","#ff2d55","#af52de","#5e5ce6","#64d2ff","#8e8e93"];
 const rowHTML=(icon,color,title,sub,extra="")=>{
@@ -3614,19 +3623,25 @@ function renderIdLib(opts){
       :`<div class="empty">输入关键词，或点公司分组 / 系统应用浏览</div>`;
   }else{
     const lists=savedLists();
+    if(!STORED.loaded&&!STORED.loading&&!STORED.error)
+      setTimeout(()=>{if(state.screen==="idlib"&&state.tab.idlib==="我的库"
+        &&!STORED.loaded&&!STORED.loading)loadStored(true);},0);
     head=`<div class="recHead" style="margin-top:12px"><span><b>我的库</b>
       <span>已加入未确认 ${state.pending.size} 个</span></span><span class="sp"></span>
       <button id="goPending">去未确认处理</button></div>
       ${lists.length?`<div class="secLab" style="padding-left:14px">保存的名单</div>`+
         lists.map((l,i)=>`<div class="listCard"><span style="flex:1;min-width:0"><b>${esc(l.name)}</b>
           <span>${l.ids.length} 个 ID</span></span>
-          <button data-listapply="${i}">勾选</button><button data-listdel="${i}">删除</button></div>`).join(""):""}`;
+          <button data-listapply="${i}">勾选</button><button data-listdel="${i}">删除</button></div>`).join(""):""}
+      <div class="recHead" style="margin-top:16px"><span><b>未确认</b>
+      <span>还没确认入库 ${state.pending.size} 个</span></span></div>`;
     if(!apps.length)emptyHTML=`<div class="empty">还没有加入的 ID<br>在「推荐」勾选后点底部「加入未确认」，或在「搜索」批量添加</div>`;
   }
   const mainInner=`${head}
     <div id="idList">${emptyHTML}
       ${shown.map((a,i)=>idRowHTML(a,i,ranked)).join("")}
       ${apps.length>CAP?`<p class="empty" style="padding:16px">共 ${apps.length} 个，仅显示前 ${CAP} 个</p>`:""}
+      ${tab==="我的库"?storedHTML():""}
     </div>`;
   const main=`<div id="idMain">${mainInner}</div>`;
   /* build408 分类/模式切换局部更新:左栏 DOM 与滚动位置原地保留,
@@ -3754,6 +3769,7 @@ function renderIdLib(opts){
   const il=$("#importListBtn");if(il)il.onclick=()=>
     bridge({action:"tool",name:"restore"},{preview:"需在 App 内导入名单文件"});
   const gp=$("#goPending");if(gp)gp.onclick=()=>openPending();
+  if(tab==="我的库")bindStored(el);
   el.querySelectorAll("[data-listapply]").forEach(b=>b.onclick=()=>{
     const l=savedLists()[+b.dataset.listapply];if(!l)return;
     l.ids.forEach(id=>state.selected.add(id));renderIdLib({keepScroll:true});
@@ -3846,10 +3862,14 @@ function renderPacks(){
   const emptySub=!PACKS.length?"导入图标包后会显示在这里"
     :tab==="推荐"?"导入或启用图标包后会按图标数推荐，也可点上方每日推荐"
     :"切换到「全部」查看已导入的图标包";
+  queryPackScope();
+  const matched=matchedCount();
   let h=`<div style="display:flex;gap:10px;margin:2px 0 4px">
       <button class="btn" id="importBtn" style="flex:1">导入图标包</button>
-      <button class="btn ghost" id="exportBtn" style="flex:1">导出当前包</button>
+      <button class="btn ghost" id="exportBtn" style="flex:1">导出已匹配${matched!=null?`（${matched}）`:""}</button>
     </div>
+    <button class="btn ghost" id="exportFullBtn" style="width:100%;margin-top:10px"
+      ${PACKMGMT.exporting?"disabled":""}>${PACKMGMT.exporting?"正在导出整包…":"导出整包（当前包全部图标）"}</button>
     <div class="sec-t">${title}${PACKS.length?`<span class="more">${list.length} 个</span>`:""}</div>`
     +(tab==="推荐"?`<div class="card rows" style="margin-bottom:12px">
       ${rowHTML("star","var(--acc-d)","每日推荐","今日精选图标与应用，点按打开",'data-act="daily"')}
@@ -3871,7 +3891,8 @@ function renderPacks(){
         ${p.cur?`<span class="miniTag">当前包</span>`:""}
         ${p.disabled?`<span class="miniTag gray">已停用</span>`:""}</div>`:""}
       <div class="pfoot"><button data-setpack="${esc(p.name)}" ${p.disabled||p.cur?"disabled":""}>${p.cur?"当前包":"设为当前包"}</button>
-      <button class="alt" data-prevpack="${esc(p.name)}">预览</button></div></div>`).join("")}
+      <button class="alt" data-prevpack="${esc(p.name)}">预览</button>
+      <button class="alt" data-managepack="${esc(p.name)}">管理</button></div></div>`).join("")}
     </div>`;
   }
   h+=`<div class="sec-t">绑定与导出</div>
@@ -3880,16 +3901,23 @@ function renderPacks(){
       ${rowHTML("wand","var(--acc)","AI 设计缺失图标","用当前 AI 补齐没有的图标",'data-act="aidesign"')}
       ${rowHTML("eye","var(--acc-d)","桌面预览","预览当前包图标排到桌面上的效果",'data-act="desktop"')}
       ${rowHTML("image","var(--acc)","壁纸库",`当前「${curWall().name}」· ${WALLPREF.appBg?"App 背景已开":"换壁纸并同步桌面预览"}`,'data-act="wallpaper"')}
-      ${rowHTML("upload","color-mix(in srgb,var(--acc) 66%,#000)","导出图标包","导出为可分享的图标包文件",'data-act="export"')}
+      ${rowHTML("sliders","var(--acc-l)","匹配范围",
+        PACKMGMT.scopeAll==null?"正在读取当前范围…"
+        :PACKMGMT.scopeAll?"当前：全部包":"当前：只当前包",'data-act="scope"')}
+      ${rowHTML("upload","color-mix(in srgb,var(--acc) 66%,#000)","导出已匹配图标",
+        "只导出已匹配的图标"+(matched!=null?` · 已匹配 ${matched} 个`:""),'data-act="export"')}
+      ${rowHTML("box","var(--acc-d)","导出整包",
+        PACKMGMT.exporting?"正在导出，请稍候":"当前包全部图标打包导出",'data-act="exportFull"')}
     </div>`;
   el.innerHTML=h;
   const doImport=()=>bridge({action:"importPack"},{preview:"需在 App 内导入图标包"});
-  const doExport=()=>{
-    if(!PACKS.length&&!statVal(["curPack"])){toast("暂无图标包可导出");return;}
-    bridge({action:"exportPack"},{preview:"需在 App 内导出图标包"});};
+  const doExport=doExportMatched;
   $("#importBtn").onclick=doImport;
   const ei=$("#emptyImport");if(ei)ei.onclick=doImport;
   $("#exportBtn").onclick=doExport;
+  const efb=$("#exportFullBtn");if(efb)efb.onclick=()=>doExportFull();
+  el.querySelectorAll("[data-managepack]").forEach(b=>b.onclick=()=>
+    openPackManage(b.dataset.managepack));
   el.querySelectorAll("[data-setpack]").forEach(b=>b.onclick=()=>{
     if(bridge({action:"packSetCurrent",pack:b.dataset.setpack},
         {preview:"需在 App 内设为当前包"}))
@@ -3900,6 +3928,10 @@ function renderPacks(){
     const a=b.dataset.act;
     if(a==="daily")bridge({action:"tool",name:"daily"});
     else if(a==="export")doExport();
+    else if(a==="exportFull")doExportFull();
+    else if(a==="scope"){const cur=curPackName();
+      if(!cur){toast("还没有图标包，请先导入");return;}
+      openPackManage(cur);}
     else if(a==="desktop")go("desktop");
     else if(a==="wallpaper")go("wallpaper");
     else if(a==="aidesign")openChatWithPrompt("帮我设计一个缺失应用的图标：");
@@ -3913,10 +3945,11 @@ function openPackPreview(pack,bindHint=false){
   const myGen=++_packGen;
   const known=PACKS.find(x=>x.name===pack);
   if(known&&known.disabled){toast("这个图标包已停用，先启用再预览");return;}
-  PACKVIEW={pack,total:null,offset:0,icons:[],loading:true,bindFile:null,bindQuery:""};
+  PACKVIEW={pack,total:null,offset:0,icons:[],loading:true,bindFile:null,bindQuery:"",
+    hasMore:false,nextOffset:0};
   go("packicons");
   if(bindHint)toast("点一个图标，再选择要绑定的应用");
-  if(!bridge({action:"packPreview",pack,offset:0},{quiet:true})){
+  if(!bridge({action:"packPreview",pack,offset:0,limit:500},{quiet:true})){
     PACKVIEW.loading=false;renderPackIcons();
     toast("需在 App 内预览图标包");return;}
   const reqPack=pack;
@@ -3955,13 +3988,17 @@ function renderPackIcons(){
           <span class="chev">${ic("chev",16)}</span></button>`).join("")
         :`<div class="empty" style="padding:22px">没有匹配的应用</div>`)
         :`<p style="font-size:12.5px;color:var(--sub);margin:10px 2px 2px">输入关键词搜索应用，点按即绑定</p>`}
-      <button class="btn ghost" id="bindCancel" style="width:100%;margin-top:10px">取消绑定</button>
+      <div style="display:flex;gap:10px;margin-top:10px">
+        <button class="btn ghost" id="bindCancel" style="flex:1">取消绑定</button>
+        <button class="btn ghost" id="bindUnbind" style="flex:1;color:var(--danger)">解除这个图标的绑定</button>
+      </div>
     </div>`;
   }
-  const more=v.total!=null&&v.icons.length<v.total;
+  const more=v.hasMore||(v.total!=null&&v.icons.length<v.total);
   el.innerHTML=`<div class="subHead">
       <b>${esc(v.pack||"图标包预览")}</b>
-      <span style="font-size:12.5px;color:var(--sub)">${v.total==null?"":`共 ${v.total} 个`}</span></div>
+      <span style="font-size:12.5px;color:var(--sub)">${v.total==null?""
+        :`已加载 ${v.icons.length} / 共 ${v.total} 个`}</span></div>
     ${bindHTML}
     ${v.icons.length?`<div class="card"><div class="iconGrid">
       ${v.icons.map(ic2=>`<button class="iconCell ${v.bindFile===ic2.file?"sel":""}" data-iconfile="${esc(ic2.file)}" aria-label="${esc(ic2.file)}" title="${esc(ic2.file)}">
@@ -3972,6 +4009,11 @@ function renderPackIcons(){
     ${more?`<button class="btn ghost" id="packMore" style="width:100%;margin-top:12px">
       ${v.loading?"正在加载…":`加载更多（已显示 ${v.icons.length} / ${v.total}）`}</button>`:""}`;
   const bc=$("#bindCancel");if(bc)bc.onclick=()=>{v.bindFile=null;v.bindQuery="";renderPackIcons();};
+  const bu=$("#bindUnbind");if(bu)bu.onclick=()=>{
+    const file=v.bindFile,pack=v.pack;
+    confirmSheet("解除绑定",`解除图标「${file}」的绑定？图标文件保留。`,()=>{
+      if(bridge({action:"unbindIcon",file,pack},
+          {preview:"需在 App 内解除绑定"}))toast("正在解除绑定…");});};
   bindSearchInput($("#bindQ"),{get:()=>v.bindQuery,
     set:val=>{v.bindQuery=val;},render:renderPackIcons});
   el.querySelectorAll("[data-iconfile]").forEach(b=>b.onclick=()=>{
@@ -3984,7 +4026,8 @@ function renderPackIcons(){
   const pm=$("#packMore");
   if(pm)pm.onclick=()=>{if(v.loading)return;v.loading=true;renderPackIcons();
     const myGen=++_packGen,reqPack=v.pack;
-    if(!bridge({action:"packPreview",pack:v.pack,offset:v.icons.length},{quiet:true})){
+    if(!bridge({action:"packPreview",pack:v.pack,
+        offset:v.nextOffset||v.icons.length,limit:500},{quiet:true})){
       v.loading=false;renderPackIcons();toast("需在 App 内预览图标包");return;}
     setTimeout(()=>{if(myGen===_packGen&&v.loading&&v.pack===reqPack){
       v.loading=false;
@@ -4081,6 +4124,425 @@ function renderPending(){
   el.scrollTop=_st;
 }
 
+
+/* ================= 缺失功能网页层 =================
+   已入库 / 图标包管理 / 整包导出 / 下载任务 / 本地音乐 / 重置:
+   全部走原生 bridge,结果只认 __onNativeXxx 回调,不假成功 */
+/* ---- 已入库(ID 库真列表,与未确认分区) ---- */
+let STORED={q:"",list:[],total:null,totalAll:null,nextOffset:0,hasMore:false,
+  loading:false,loaded:false,error:"",gen:0};
+function loadStored(reset,limit){
+  const offset=reset?0:(STORED.nextOffset||STORED.list.length);
+  const gen=++STORED.gen;
+  STORED.loading=true;STORED.error="";
+  const payload={action:"dbList",offset,limit:limit||50};
+  if(STORED.q.trim())payload.q=STORED.q.trim();
+  if(!bridge(payload,{quiet:true})){
+    STORED.loading=false;STORED.loaded=true;
+    STORED.error="需在 App 内查看已入库 ID";
+    if(state.screen==="idlib")renderIdLib({keepScroll:true});return;}
+  setTimeout(()=>{if(STORED.loading&&STORED.gen===gen){
+    STORED.loading=false;STORED.error="已入库列表加载超时，请点重试";
+    if(state.screen==="idlib"&&state.tab.idlib==="我的库")
+      renderIdLib({keepScroll:true});}},20000);
+}
+window.__onNativeDbList=p=>{
+  if(!p||typeof p!=="object")return;
+  STORED.loading=false;STORED.loaded=true;
+  if(p.error){STORED.error=String(p.error);
+    if(state.screen==="idlib"&&state.tab.idlib==="我的库"){
+      renderIdLib({keepScroll:true});toast("已入库加载失败："+STORED.error);}
+    return;}
+  STORED.error="";
+  const list=(Array.isArray(p.list)?p.list:[])
+    .filter(x=>x&&typeof x==="object").map(x=>({
+      name:String(x.name||x.bid||""),bid:String(x.bid||x.bundleId||""),
+      region:String(x.region||""),developer:String(x.developer||""),
+      version:String(x.version||""),score:x.score,source:String(x.source||"")}))
+    .filter(x=>x.bid);
+  const offset=Number(p.offset)||0;
+  if(offset===0)STORED.list=list;
+  else{const seen=new Set(STORED.list.map(x=>x.bid+"|"+x.region));
+    STORED.list=STORED.list.concat(list.filter(x=>!seen.has(x.bid+"|"+x.region)));}
+  STORED.total=p.total!=null?Number(p.total):STORED.list.length;
+  STORED.totalAll=p.totalAll!=null?Number(p.totalAll):STORED.total;
+  STORED.hasMore=!!p.hasMore;
+  STORED.nextOffset=p.nextOffset!=null?Number(p.nextOffset):STORED.list.length;
+  if(state.screen==="idlib"&&state.tab.idlib==="我的库")
+    renderIdLib({keepScroll:true});
+};
+window.__onNativeDbDelete=p=>{
+  if(!p||typeof p!=="object")return;
+  if(p.ok){toast("已删除已入库 ID");
+    bridge({action:"getStats"},{quiet:true});
+    /* 刷新当前搜索结果,保留已展开的条数 */
+    loadStored(true,Math.min(200,Math.max(50,STORED.list.length)));}
+  else toast("删除失败："+String(p.error||"原生未确认删除"));
+};
+function storedHTML(){
+  const totalTxt=STORED.total==null?""
+    :STORED.q.trim()?`找到 ${STORED.total} 个`
+    :`共 ${STORED.totalAll!=null?STORED.totalAll:STORED.total} 个`;
+  let body="";
+  if(STORED.error&&!STORED.list.length)
+    body=`<div class="card empty" style="margin:10px 0 0;padding:26px 20px">
+      ${esc(STORED.error)}<br>
+      <button class="miniBtn" id="storedRetry" style="margin-top:10px">重试</button></div>`;
+  else if(!STORED.list.length)
+    body=`<div class="empty" style="padding:22px 16px">${STORED.loading
+      ?"正在加载已入库 ID…"
+      :STORED.q.trim()?"没有找到已入库 ID，换个关键词试试"
+      :"还没有已入库 ID<br>未确认 ID 确认入库后会出现在这里"}</div>`;
+  else body=`<div class="card rows" style="margin:10px 0 0">
+    ${STORED.list.map((it,i)=>`<div class="row" style="cursor:default">
+      <span class="rm"><b>${esc(it.name||it.bid)}</b>
+      <span>${esc(it.bid)}${it.region?" · "+esc(it.region):""}${
+        it.developer?" · "+esc(it.developer):""}${
+        it.version?" · v"+esc(it.version):""}${
+        it.source?" · "+esc(it.source):""}</span></span>
+      <button class="miniBtn" data-stored-unbind="${i}">解除绑定</button>
+      <button class="miniBtn dangerBtn" data-stored-del="${i}">删除</button>
+    </div>`).join("")}</div>
+    ${STORED.hasMore?`<div style="margin:10px 0 0">
+      <button class="btn ghost" id="storedMore" style="width:100%" ${STORED.loading?"disabled":""}>
+      ${STORED.loading?"正在加载…":`加载更多（已显示 ${STORED.list.length} / ${STORED.total}）`}</button></div>`:""}`;
+  return `<div class="recHead" style="margin:18px 0 0"><span><b>已入库</b>
+      <span>${totalTxt||"ID 库里已确认的 ID"}</span></span><span class="sp"></span>
+      <button id="storedRefresh">刷新</button></div>
+    <div style="margin:8px 0 0">
+      <label style="display:flex;align-items:center;gap:7px;background:var(--chip);
+        border-radius:11px;padding:0 11px;height:38px;color:var(--sub)">${ic("search",16)}
+        <input id="storedQ" type="search" maxlength="120" enterkeyhint="search"
+          autocomplete="off" placeholder="搜索已入库的应用名 / Bundle ID"
+          value="${esc(STORED.q)}"
+          style="flex:1;border:0;background:none;outline:0;font-size:14px;min-width:0"></label>
+    </div>${body}`;
+}
+function bindStored(el){
+  const q=el.querySelector("#storedQ");
+  if(q)bindSearchInput(q,{get:()=>STORED.q,
+    set:v=>{STORED.q=v;},
+    render:()=>{loadStored(true);renderIdLib({keepScroll:true});}});
+  const rf=el.querySelector("#storedRefresh");
+  if(rf)rf.onclick=()=>{loadStored(true);renderIdLib({keepScroll:true});};
+  const rt=el.querySelector("#storedRetry");
+  if(rt)rt.onclick=()=>{STORED.error="";loadStored(true);
+    renderIdLib({keepScroll:true});};
+  const more=el.querySelector("#storedMore");
+  if(more)more.onclick=()=>{if(STORED.loading)return;
+    loadStored(false);renderIdLib({keepScroll:true});};
+  el.querySelectorAll("[data-stored-del]").forEach(b=>b.onclick=()=>{
+    const it=STORED.list[+b.dataset.storedDel];if(!it)return;
+    confirmSheet("删除已入库 ID",
+      `删除「${it.name||it.bid}」（${it.bid}）？此操作不可恢复。`,()=>{
+        const payload={action:"dbDelete",bid:it.bid};
+        if(it.region)payload.region=it.region;
+        if(bridge(payload,{preview:"需在 App 内删除已入库 ID"}))
+          toast("正在删除…");},true);});
+  el.querySelectorAll("[data-stored-unbind]").forEach(b=>b.onclick=()=>{
+    const it=STORED.list[+b.dataset.storedUnbind];if(!it)return;
+    confirmSheet("解除绑定",
+      `解除「${it.name||it.bid}」的图标绑定？ID 记录保留，只解开图标。`,()=>{
+        if(bridge({action:"unbindIcon",bid:it.bid,name:it.name},
+            {preview:"需在 App 内解除绑定"}))toast("正在解除绑定…");});});
+}
+/* ---- 图标包管理 / 匹配范围 / 整包导出 / 解除绑定 ---- */
+let PACKMGMT={scopeAll:null,curPack:"",exporting:false,scopeAsking:false,
+  sheetPack:"",scopeUser:false};
+function queryPackScope(){
+  if(PACKMGMT.scopeAsking||PACKMGMT.scopeAll!=null||!hasBridge())return;
+  PACKMGMT.scopeAsking=true;
+  if(!bridge({action:"packScope"},{quiet:true}))PACKMGMT.scopeAsking=false;
+  setTimeout(()=>{PACKMGMT.scopeAsking=false;},15000);
+}
+function matchedCount(){
+  const v=statVal(["matchedN","matchN","matched","boundN","bindN"]);
+  return v==null?null:Number(v);
+}
+function doExportMatched(){
+  if(!PACKS.length&&!statVal(["curPack"])){toast("暂无图标包可导出");return;}
+  if(bridge({action:"exportPack"},{preview:"需在 App 内导出已匹配图标"}))
+    toast("正在导出已匹配图标…");
+}
+function doExportFull(pack){
+  const name=pack||curPackName();
+  if(!name){toast("还没有图标包可导出，请先导入");return;}
+  if(PACKMGMT.exporting){toast("整包正在导出，请稍候");return;}
+  if(bridge({action:"exportPackFull",pack:name,share:true},
+      {preview:"需在 App 内导出整包"})){
+    PACKMGMT.exporting=true;toast("正在导出整包「"+name+"」…");
+    if(state.screen==="packs")renderPacks();}
+}
+window.__onNativePackExport=p=>{
+  if(!p||typeof p!=="object")return;
+  const stage=String(p.stage||(p.ok?"done":"error"));
+  if(stage==="started"){PACKMGMT.exporting=true;
+    toast("正在导出整包"+(p.pack?"「"+p.pack+"」":"")+"…");}
+  else if(stage==="done"){PACKMGMT.exporting=false;
+    toast("整包已导出"+(p.pack?"「"+p.pack+"」":"")+
+      (p.count!=null?`，共 ${p.count} 个图标`:""));}
+  else{PACKMGMT.exporting=false;
+    toast("导出整包失败："+String(p.error||"原生未确认导出"));}
+  if(state.screen==="packs")renderPacks();
+};
+window.__onNativeUnbind=p=>{
+  if(!p||typeof p!=="object")return;
+  if(p.ok){toast("已解除绑定");
+    bridge({action:"getStats"},{quiet:true});}
+  else toast("解除绑定失败："+String(p.error||"原生未确认解除"));
+};
+window.__onNativePackManage=p=>{
+  if(!p||typeof p!=="object")return;
+  PACKMGMT.scopeAsking=false;
+  if(p.scopeAll!=null)PACKMGMT.scopeAll=!!p.scopeAll;
+  if(p.curPack!=null)PACKMGMT.curPack=String(p.curPack||"");
+  const op=String(p.op||"");
+  if(p.confirmRequired||(!p.ok&&p.error==="confirmRequired")){
+    const pack=String(p.pack||PACKMGMT.sheetPack||"");
+    confirmSheet("删除图标包",`删除图标包「${pack}」？此操作不可恢复。`,()=>{
+      if(bridge({action:"packDelete",pack,confirmed:true},
+          {preview:"需在 App 内删除图标包"}))toast("正在删除图标包…");},true);
+    return;}
+  if(!p.ok){PACKMGMT.scopeUser=false;
+    toast("操作失败："+String(p.error||"原生未确认"));
+    if(op==="scope")queryPackScope();
+    return;}
+  const sheet=$("#sheet");
+  const sheetOpen=sheet&&sheet.classList.contains("show")&&
+    sheet.dataset.kind==="packmanage";
+  if(op==="scope"||(!op&&p.scopeAll!=null)){
+    if(PACKMGMT.scopeUser){PACKMGMT.scopeUser=false;
+      toast(PACKMGMT.scopeAll?"匹配范围：全部包":"匹配范围：只当前包");}
+    if(sheetOpen)openPackManage(PACKMGMT.sheetPack);
+    else if(state.screen==="packs")renderPacks();
+    return;}
+  toast({delete:"图标包已删除",rename:"图标包已改名",
+    restore:"图标包已恢复"}[op]||"已完成");
+  if(sheetOpen)closeOverlays();
+  bridge({action:"getPacks"},{quiet:true});
+  bridge({action:"getStats"},{quiet:true});
+  if(state.screen==="packs")renderPacks();
+};
+function openPackManage(name){
+  const p=PACKS.find(x=>x.name===name)||
+    {name,count:null,cur:name===curPackName(),disabled:false};
+  PACKMGMT.sheetPack=name;queryPackScope();
+  const scope=PACKMGMT.scopeAll;
+  const s=showSheet(`<h3>${esc(name)}</h3>
+    <p style="font-size:13px;color:var(--sub);margin:0">
+      ${p.cur?"当前包":p.disabled?"已停用":"图标包"}${
+      p.count!=null?` · ${esc(p.count)} 个图标`:""}</p>
+    <div class="sec-t" style="margin-top:16px">匹配范围</div>
+    <div class="seg" id="pmScope">
+      <button data-scope="all" class="${scope===true?"on":""}"
+        ${scope==null?"disabled":""}>全部包</button>
+      <button data-scope="cur" class="${scope===false?"on":""}"
+        ${scope==null?"disabled":""}>只当前包</button>
+    </div>
+    <p style="font-size:12.5px;color:var(--sub);margin:9px 2px 0;line-height:1.6">
+      ${scope==null?"正在读取当前匹配范围…"
+        :scope?"当前：用全部图标包匹配图标"
+        :"当前：只用当前包匹配图标"}</p>
+    <div class="card rows" style="margin-top:14px">
+      ${!p.cur&&!p.disabled?rowHTML("check","var(--acc)","设为当前包",
+        "之后匹配与预览默认用这个包",'data-pm="setcur"'):""}
+      ${p.disabled?rowHTML("refresh","var(--acc)","恢复已停用包",
+        "恢复后可设为当前包并参与匹配",'data-pm="restore"'):""}
+      ${rowHTML("pen","var(--acc-d)","改名","修改这个图标包的名称",'data-pm="rename"')}
+      ${rowHTML("upload","var(--acc)","导出整包",
+        PACKMGMT.exporting?"正在导出，请稍候":"这个包的全部图标打包导出",'data-pm="exportFull"')}
+    </div>
+    <button class="btn ghost" id="pmDelete"
+      style="width:100%;margin-top:12px;color:var(--danger)">删除图标包</button>`,
+    "packmanage");
+  s.querySelectorAll("#pmScope button").forEach(b=>b.onclick=()=>{
+    const all=b.dataset.scope==="all";
+    if(PACKMGMT.scopeAll===all)return;
+    PACKMGMT.scopeUser=true;
+    if(!bridge({action:"packScope",scopeAll:all},
+        {preview:"需在 App 内切换匹配范围"}))PACKMGMT.scopeUser=false;
+    else toast("正在切换匹配范围…");});
+  s.querySelectorAll("[data-pm]").forEach(b=>b.onclick=()=>{
+    const m=b.dataset.pm;
+    if(m==="setcur"){closeOverlays();
+      if(bridge({action:"packSetCurrent",pack:name},
+          {preview:"需在 App 内设为当前包"}))toast("正在设为当前包…");}
+    else if(m==="restore"){
+      if(bridge({action:"packRestore",pack:name},
+          {preview:"需在 App 内恢复图标包"}))toast("正在恢复图标包…");}
+    else if(m==="rename"){
+      promptSheet("改名","新包名",name,newName=>{
+        if(!newName||newName===name)return;
+        if(bridge({action:"packRename",pack:name,newName},
+            {preview:"需在 App 内改名"}))toast("正在改名…");});}
+    else if(m==="exportFull")doExportFull(name);});
+  s.querySelector("#pmDelete").onclick=()=>
+    confirmSheet("删除图标包",
+      `删除图标包「${name}」${p.count!=null?`（${p.count} 个图标）`:""}？此操作不可恢复。`,
+      ()=>{if(bridge({action:"packDelete",pack:name,confirmed:true},
+          {preview:"需在 App 内删除图标包"}))toast("正在删除图标包…");},true);
+}
+/* ---- 下载管理:进行中任务(下载记录仍走原生页) ---- */
+let DL={list:[],loading:false,loaded:false,error:"",gen:0};
+function refreshDownloads(){
+  const gen=++DL.gen;DL.loading=true;DL.error="";
+  if(state.screen==="dlmgr")renderDownloads();
+  if(!bridge({action:"downloadList"},{quiet:true})){
+    DL.loading=false;DL.loaded=true;DL.error="需在 App 内查看下载任务";
+    if(state.screen==="dlmgr")renderDownloads();return;}
+  setTimeout(()=>{if(DL.loading&&DL.gen===gen){
+    DL.loading=false;DL.error="下载任务加载超时，请点刷新";
+    if(state.screen==="dlmgr")renderDownloads();}},20000);
+}
+window.__onNativeDownloads=p=>{
+  if(!p||typeof p!=="object")return;
+  DL.loading=false;DL.loaded=true;DL.error="";
+  DL.list=(Array.isArray(p.list)?p.list:[])
+    .filter(x=>x&&typeof x==="object").map(x=>({
+      id:String(x.id??""),source:String(x.source||""),
+      kind:String(x.kind||""),name:String(x.name||"未命名下载"),
+      got:Number(x.got)||0,total:Number(x.total)||0,
+      percent:x.percent!=null?Number(x.percent):null,
+      state:String(x.state||"")}));
+  if(state.screen==="dlmgr")renderDownloads();
+};
+window.__onNativeDownloadCancel=p=>{
+  if(!p||typeof p!=="object")return;
+  toast(p.ok?"已取消下载":"取消失败："+String(p.error||"原生未确认取消"));
+  refreshDownloads();
+};
+function renderDownloads(){
+  const el=$("#scr-dlmgr");if(!el)return;
+  const _st=el.scrollTop;
+  const doneStates=["done","completed","finished","error","failed","cancelled","canceled"];
+  let body="";
+  if(DL.error&&!DL.list.length)
+    body=`<div class="card empty" style="padding:30px 20px">${esc(DL.error)}</div>`;
+  else if(!DL.list.length)
+    body=`<div class="card empty" style="padding:34px 20px">
+      <div style="font-size:15px;font-weight:700;color:var(--ink)">暂无进行中的下载</div>
+      <div style="margin-top:4px">${DL.loading?"正在加载下载任务…":"开始下载后，进度会显示在这里"}</div></div>`;
+  else body=`<div class="card rows">${DL.list.map((t,i)=>{
+    const pct=t.percent!=null?Math.max(0,Math.min(100,t.percent))
+      :t.total>0?Math.min(100,Math.round(t.got/t.total*100)):null;
+    const sub=[t.source,t.kind,t.state].filter(Boolean).join(" · ");
+    const size=t.total>0?`${fmtBytes(t.got)} / ${fmtBytes(t.total)}`
+      :t.got>0?fmtBytes(t.got):"";
+    return `<div class="row" style="cursor:default">
+      <span class="rm"><b>${esc(t.name)}</b>
+      <span>${esc(sub||"下载中")}${size?" · "+esc(size):""}${
+        pct!=null?" · "+Math.round(pct)+"%":""}</span>
+      <span style="display:block;height:5px;border-radius:3px;background:var(--chip);
+        margin-top:7px;overflow:hidden"><i style="display:block;height:100%;
+        width:${pct!=null?pct:0}%;border-radius:3px;background:var(--acc)"></i></span></span>
+      ${doneStates.includes(t.state.toLowerCase())?""
+        :`<button class="miniBtn dangerBtn" data-dl-cancel="${i}">取消</button>`}
+    </div>`;}).join("")}</div>`;
+  el.innerHTML=`<div class="subHead"><b>下载管理</b>
+      <button class="miniBtn" id="dlRefresh">刷新</button></div>
+    <div class="sec-t" style="margin-top:4px">进行中任务${
+      DL.list.length?`<span class="more">${DL.list.length} 个</span>`:""}</div>
+    ${body}
+    <div class="sec-t">下载记录</div>
+    <div class="card rows">
+      ${rowHTML("download","var(--acc-d)","已下载文件",
+        "图片 / 视频 / 图标包 / IPA · 删除与签名安装",'data-dl-records="1"')}
+    </div>`;
+  el.querySelector("#dlRefresh").onclick=refreshDownloads;
+  el.querySelector("[data-dl-records]").onclick=()=>
+    bridge({action:"tool",name:"dlmgr"},{preview:"需在 App 内打开下载记录"});
+  el.querySelectorAll("[data-dl-cancel]").forEach(b=>b.onclick=()=>{
+    const t=DL.list[+b.dataset.dlCancel];if(!t||!t.id)return;
+    confirmSheet("取消下载",`取消「${t.name}」的下载？`,()=>{
+      if(bridge({action:"downloadCancel",id:t.id},
+          {preview:"需在 App 内取消下载"}))toast("正在取消下载…");},true);});
+  el.scrollTop=_st;
+}
+/* ---- 本地音乐(Documents/Music) ---- */
+let LM={list:[],loading:false,loaded:false,error:"",gen:0};
+function loadLocalMusic(){
+  const gen=++LM.gen;LM.loading=true;LM.error="";
+  if(state.screen==="localmusic")renderLocalMusic();
+  if(!bridge({action:"music",op:"list"},{quiet:true})){
+    LM.loading=false;LM.loaded=true;LM.error="需在 App 内查看本地音乐";
+    if(state.screen==="localmusic")renderLocalMusic();return;}
+  setTimeout(()=>{if(LM.loading&&LM.gen===gen){
+    LM.loading=false;LM.error="本地音乐加载超时，请点刷新";
+    if(state.screen==="localmusic")renderLocalMusic();}},20000);
+}
+function renderLocalMusic(){
+  const el=$("#scr-localmusic");if(!el)return;
+  const _st=el.scrollTop;
+  const cur=(typeof MUSIC!=="undefined")?MUSIC:{index:-1,playing:false};
+  let body="";
+  if(LM.error&&!LM.list.length)
+    body=`<div class="card empty" style="padding:30px 20px">${esc(LM.error)}</div>`;
+  else if(!LM.list.length)
+    body=`<div class="card empty" style="padding:34px 20px">
+      <div style="font-size:15px;font-weight:700;color:var(--ink)">还没有本地音乐</div>
+      <div style="margin-top:4px;line-height:1.65">${LM.loading
+        ?"正在加载本地音乐…"
+        :"把歌放到 Documents/Music 文件夹里，再点右上角刷新"}</div></div>`;
+  else body=`<div class="card rows">${LM.list.map((t,i)=>`
+    <button class="row" data-lm-play="${i}">
+      <span class="ric" style="--c:var(--acc)">${ic(
+        cur.index===i&&cur.playing?"pause":"play",17)}</span>
+      <span class="rm"><b>${esc(t.title||"未知歌曲")}</b>
+      <span>${esc(t.artist||"本地音乐")}${cur.index===i&&cur.playing?" · 正在播放":""}</span></span>
+      ${t.dur?`<span style="font-size:12px;color:var(--sub)">${fmtT(t.dur)}</span>`:""}
+    </button>`).join("")}</div>`;
+  el.innerHTML=`<div class="subHead"><b>本地音乐</b>
+      <button class="miniBtn" id="lmRefresh">刷新</button></div>
+    <p style="font-size:12.5px;color:var(--sub);margin:0 2px 12px;line-height:1.6">
+      Documents/Music 文件夹里的歌，点按播放${LM.list.length?` · 共 ${LM.list.length} 首`:""}</p>
+    ${body}`;
+  el.querySelector("#lmRefresh").onclick=loadLocalMusic;
+  el.querySelectorAll("[data-lm-play]").forEach(b=>b.onclick=()=>{
+    const i=+b.dataset.lmPlay,t=LM.list[i];if(!t)return;
+    bridge({action:"music",op:"playIndex",index:i},
+      {preview:"需在 App 内播放本地音乐"});});
+  el.scrollTop=_st;
+}
+/* ---- 重置全部 / 清除全部历史:只认原生回调 ---- */
+let _resetPending=false;
+window.__onNativeResetAll=p=>{
+  if(!p||typeof p!=="object")return;
+  const stage=String(p.stage||(p.ok?"done":"error"));
+  if(stage==="confirmRequired"){
+    confirmSheet("重置全部",
+      "将清空 ID 库和未确认 ID，并把主题恢复为默认（白色 · 跟随系统）。此操作不可恢复。",
+      ()=>{if(bridge({action:"resetAll",confirmed:true},
+          {preview:"需在 App 内重置"})){_resetPending=true;toast("正在重置…");}},true);
+    return;}
+  _resetPending=false;
+  if(stage==="done"){
+    state.pending.clear();state.selected.clear();
+    state.theme=9;state.customColor=null;state.mode="system";
+    STORED={q:"",list:[],total:null,totalAll:null,nextOffset:0,
+      hasMore:false,loading:false,loaded:false,error:"",gen:STORED.gen+1};
+    PENDING_LIST=null;pendingSel=new Set();
+    save();applyTheme();
+    bridge({action:"getStats"},{quiet:true});
+    bridge({action:"getPacks"},{quiet:true});
+    if(state.screen==="maintain")renderSub("maintain");
+    else if(state.screen==="idlib")renderIdLib();
+    else if(state.screen==="home")renderHome();
+    else if(state.screen==="mine")renderMine();
+    toast("已重置全部");
+  }else if(stage==="cancelled")toast("已取消重置");
+  else toast("重置失败："+String(p.error||"原生未确认重置"));
+};
+let _chatDelAllGen=0;
+window.__onNativeChatDeleteAll=p=>{
+  if(!p||typeof p!=="object")return;
+  if(String(p.stage||"")==="started"){
+    _chatDelAllGen=0;
+    const ai=typeof p.ai==="number"?p.ai:aiIdx();
+    toast("正在清除 "+((AIS[ai]&&AIS[ai].name)||"当前 AI")+" 全部历史…");
+    /* 本地列表不先清,以随后历史回调为准 */
+  }
+};
+
 /* ================= 维护 / 线路 / 工具 ================= */
 function renderSub(id){
   const el=$("#scr-"+id);if(!el)return;
@@ -4094,7 +4556,7 @@ function renderSub(id){
       <div class="sec-t" data-sec="备份">清单与备份</div><div class="card rows">
       ${rowHTML("save","color-mix(in srgb,var(--acc) 66%,#000)","导出 ID 清单","导出 ID 库名单为文件",'data-m="backup"')}
       ${rowHTML("download","var(--acc-l)","导入名单","从名单文件导入 ID",'data-m="restore"')}
-      ${rowHTML("upload","var(--acc)","导出全部","依次导出 ID 清单、当前图标包与登录态",'data-m="exportAll"')}
+      ${rowHTML("upload","var(--acc)","导出全部","依次导出 ID 清单、已匹配图标与登录态",'data-m="exportAll"')}
       </div>
       <div class="sec-t" data-sec="工具">图标工具</div><div class="card rows">
       ${rowHTML("download","var(--acc)","下载管理","图片 / 视频 / 图标包 / 文件下载记录",'data-tool="dlmgr"')}
@@ -4125,17 +4587,19 @@ function renderSub(id){
           if(bridge({action:"clearPending"},{preview:"需在 App 内清空未确认"}))
             setPendingOp("clear");},true);}
       else if(m==="resetAll"){
+        /* 网页确认前不先清未确认/主题:发 resetAll,按原生
+           __onNativeResetAll 的 done/cancelled/error 再更新界面 */
         confirmSheet("重置全部",
           "将清空 ID 库和未确认 ID，并把主题恢复为默认（白色 · 跟随系统）。图标包文件与 AI 登录态不在此范围内。此操作不可恢复。",
           ()=>{
-            if(!bridge({action:"tool",name:"resetDb"},{preview:"需在 App 内重置"}))return;
-            bridge({action:"clearPending"},{quiet:true});
-            state.theme=9;state.customColor=null;state.mode="system";
-            state.pending.clear();state.selected.clear();save();applyTheme();
-            toast("正在重置…");},true);}
+            if(bridge({action:"resetAll",confirmed:true},
+                {preview:"需在 App 内重置"})){
+              _resetPending=true;toast("正在重置…");
+              setTimeout(()=>{if(_resetPending){_resetPending=false;
+                toast("重置无响应，请重试");}},30000);}},true);}
       else if(m==="exportAll"){
         confirmSheet("导出全部",
-          "将依次导出：ID 清单、当前图标包、AI 登录态。每一步都会打开对应的导出 / 分享面板，请逐个完成。",
+          "将依次导出：ID 清单、已匹配图标、AI 登录态。每一步都会打开对应的导出 / 分享面板，请逐个完成。",
           ()=>{
             if(!hasBridge()){toast("需在 App 内导出全部");return;}
             bridge({action:"tool",name:"backup"},{quiet:true});
@@ -4149,6 +4613,7 @@ function renderSub(id){
       else if(t==="compress")go("compress");
       else if(t==="wallpaper")go("wallpaper");
       else if(t==="desktop")go("desktop");
+      else if(t==="dlmgr")go("dlmgr");
       else if(t==="sources")go("sources");
       else if(t==="scan"){
         if(bridge({action:"scanQR"},{preview:"需在 App 内扫码"}))
@@ -4358,7 +4823,7 @@ async function fetchSource(src){
 }
 
 /* ---- build433 证书与签名安装(原生桥) ---- */
-let _certInfo=null,_signApp=null,_signBusy=false;
+let _certInfo=null,_signApp=null,_signBusy=false,_certDeleting=false;
 const SIGN_STAGES=[["downloading","下载 IPA"],["unzipping","解包"],
   ["signing","签名"],["packaging","打包"],["installing","安装"],["done","完成"]];
 function certStatusHTML(){
@@ -4426,6 +4891,9 @@ let _signStageIdx=0;
 window.__onNativeCert=p=>{
   if(!p||typeof p!=="object")return;
   _certInfo=p;
+  if(_certDeleting){_certDeleting=false;
+    if(!p.hasP12&&!p.hasProvision)toast("证书已删除");
+    else toast("删除未完成："+String(p.error||"证书仍在，请重试"));}
   const sheet=$("#sheet");
   if(sheet&&sheet.classList.contains("show")&&sheet.dataset.kind==="sign"){
     /* 原地刷新证书区,不重播 sheet 滑入动画、不丢签名步骤 */
@@ -4437,8 +4905,11 @@ window.__onNativeCert=p=>{
       const go=sheet.querySelector("#signGo");
       if(go)go.disabled=_signBusy||!(_certInfo.hasP12&&_certInfo.hasProvision&&
         _signApp&&_signApp.downloadURL);
-      if((_certInfo.hasP12||_certInfo.hasProvision)&&
-          !sheet.querySelector("#certDel"))openSignSheet(_signApp,true);
+      if(((_certInfo.hasP12||_certInfo.hasProvision)&&
+          !sheet.querySelector("#certDel"))||
+         (!_certInfo.hasP12&&!_certInfo.hasProvision&&
+          sheet.querySelector("#certDel")))
+        openSignSheet(_signApp,true); /* 删完重建,删除钮随状态消失 */
     }else openSignSheet(_signApp,true);
   }
 };
@@ -4478,11 +4949,11 @@ function openSignSheet(app,keep){
     {preview:"需在 App 内导入描述文件"}));
   bind("#certDel",()=>confirmSheet("删除证书",
     "删除已导入的 p12 与描述文件？删除后需重新导入才能签名。",()=>{
-      bridge({action:"certDelete"},{preview:"需在 App 内删除证书"});
-      _certInfo=null;openSignSheet(_signApp,true);
-      /* 等原生删完再查状态,避免查到删除前的旧证书 */
-      if(hasBridge())setTimeout(()=>
-        bridge({action:"certInfo"},{quiet:true}),800);},true));
+      /* 界面只按 __onNativeCert 回调刷新,不定时查状态盖错误 */
+      if(bridge({action:"certDelete"},{preview:"需在 App 内删除证书"})){
+        _certDeleting=true;toast("正在删除证书…");
+        setTimeout(()=>{if(_certDeleting){_certDeleting=false;
+          toast("删除证书无响应，请重试");}},20000);}},true));
   bind("#certUidCopy",()=>{
     const v=_certInfo&&_certInfo.idfv;
     if(v)copyText(v,"本机标识已复制（不是 UDID）");
@@ -4734,8 +5205,7 @@ function renderSources(){
   el.querySelectorAll("[data-src-sign]").forEach(b=>b.onclick=()=>{
     const a=pkgOf(b.dataset.srcSign);if(a)openSignSheet(a);});
   el.querySelector("[data-src-cert]").onclick=()=>openSignSheet(null);
-  el.querySelector("[data-src-dlmgr]").onclick=()=>
-    bridge({action:"tool",name:"dlmgr"});
+  el.querySelector("[data-src-dlmgr]").onclick=()=>go("dlmgr");
   const sq=el.querySelector("#srcQ");
   if(sq)sq.oninput=()=>{_srcQuery=sq.value.trim();_srcShow=100;
     const pos=sq.selectionStart;renderSources();
@@ -4865,7 +5335,7 @@ function renderNotify(){
 
 /* ================= 图标压缩（网页 canvas） ================= */
 let COMP={img:null,name:"icon",origSize:0,size:512,quality:85,format:"png",
-  outUrl:"",outSize:0,packIcons:[],packLoading:false};
+  outUrl:"",outSize:0,packIcons:[],packLoading:false,packTotal:null,packAt:0};
 function fmtBytes(n){
   if(!n)return "—";
   return n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(2)+" MB";}
@@ -4898,8 +5368,8 @@ function renderCompress(){
       <button class="btn ghost" id="compPack" style="flex:1">选当前包图标</button>
     </div>
     <input type="file" id="compFile" accept="image/*" style="display:none">
-    ${c.packLoading?`<div class="card empty" style="margin-top:12px;padding:26px">正在加载当前包图标…</div>`:""}
-    ${c.packIcons.length?`<div class="sec-t">当前包图标（点按选择）</div>
+    ${c.packLoading?`<div class="card empty" style="margin-top:12px;padding:26px">正在加载当前包图标…${c.packTotal!=null?`已加载 ${c.packIcons.length} / ${c.packTotal}`:""}</div>`:""}
+    ${c.packIcons.length?`<div class="sec-t">当前包图标（${c.packTotal!=null?`已加载 ${c.packIcons.length} / 共 ${c.packTotal}，`:""}点按选择）</div>
       <div class="card"><div class="iconGrid">
       ${c.packIcons.map((ic2,ci)=>`<button class="iconCell" data-compicon="${esc(ic2.file)}"
           data-compidx="${ci}" aria-label="${esc(ic2.file)}" title="${esc(ic2.file)}">
@@ -4940,13 +5410,18 @@ function renderCompress(){
     img.src=url;};
   $("#compPack").onclick=()=>{
     if(!cur){toast("还没有当前包，请先导入图标包");return;}
-    c.packLoading=true;c.packFor=cur;const myGen=(c.packGen=(c.packGen||0)+1);renderCompress();
-    if(!bridge({action:"packPreview",pack:cur,offset:0},{quiet:true})){
+    c.packLoading=true;c.packFor=cur;c.packIcons=[];c.packTotal=null;
+    c.packAt=Date.now();
+    const myGen=(c.packGen=(c.packGen||0)+1);renderCompress();
+    if(!bridge({action:"packPreview",pack:cur,offset:0,limit:500},{quiet:true})){
       c.packLoading=false;renderCompress();toast("需在 App 内读取当前包图标");return;}
-    setTimeout(()=>{if(c.packLoading&&c.packFor===cur&&c.packGen===myGen){
+    const compTimeout=()=>setTimeout(()=>{
+      if(!c.packLoading||c.packFor!==cur||c.packGen!==myGen)return;
+      if(Date.now()-c.packAt<15000){compTimeout();return;} /* 分页在途,续等 */
       c.packLoading=false;
       if(state.screen==="compress")renderCompress();
-      toast("当前包图标加载超时，请重试");}},15000);};
+      toast("当前包图标加载超时，请重试");},15000);
+    compTimeout();};
   el.querySelectorAll("[data-compicon]").forEach(b=>b.onclick=()=>{
     const src=(c.packIcons[+b.dataset.compidx]||{}).img||"";
     if(!src){toast("图标读取失败");return;}
@@ -4985,7 +5460,7 @@ function renderCompress(){
    点组件展开详情、Dock 点按、灵动岛展开/收起。数据:原生 packPreview
    注入的当前图标包真实图标/文件名,不造假;电量取系统 Battery API,
    取不到只显示充电胶囊不编数字。 */
-let DESK={pack:"",icons:[],loading:false,wall:0,loadedFor:"",page:0,open:-1,
+let DESK={pack:"",icons:[],loading:false,wall:0,loadedFor:"",page:0,open:-1,total:null,at:0,
   edit:false,search:false,query:"",widget:"",island:true,highlight:-1,
   batt:null,suppress:0,clockTimer:null,battHooked:false};
 /* 壁纸库:前 5 张为原桌面预览壁纸(顺序不变,旧选择不漂移),后 5 张
@@ -5358,16 +5833,20 @@ function deskSearchResHTML(){
 }
 function loadDesktop(pack){
   DESK.pack=pack;DESK.icons=[];DESK.loading=true;DESK.loadedFor=pack;
+  DESK.total=null;DESK.at=Date.now();
   DESK.page=0;DESK.open=-1;DESK.edit=false;DESK.search=false;DESK.widget="";
   DESK.highlight=-1;renderDesktop();
-  if(!bridge({action:"packPreview",pack,offset:0},{quiet:true})){
+  if(!bridge({action:"packPreview",pack,offset:0,limit:500},{quiet:true})){
     DESK.loading=false;renderDesktop();DESK.loadedFor="";
     toast("需在 App 内预览桌面效果");return;}
-  setTimeout(()=>{
-    if(DESK.loading&&DESK.pack===pack){DESK.loading=false;
-      if(state.screen==="desktop")renderDesktop();
-      DESK.loadedFor=""; /* 下次进入重试,不假装暂无图标 */
-      toast("图标加载超时，请重试");}},15000);
+  const deskTimeout=()=>setTimeout(()=>{
+    if(!DESK.loading||DESK.pack!==pack)return;
+    if(Date.now()-DESK.at<15000){deskTimeout();return;} /* 分页在途,续等 */
+    DESK.loading=false;
+    if(state.screen==="desktop")renderDesktop();
+    DESK.loadedFor=""; /* 下次进入重试,不假装暂无图标 */
+    toast("图标加载超时，请重试");},15000);
+  deskTimeout();
 }
 /* ================= 带壳截图(桌面预览 / 上传截图套壳) =================
    思路借鉴开源 mockup 工具(截图按屏幕圆角裁切+壳框叠上+按分辨率
@@ -5840,7 +6319,9 @@ function renderDesktop(){
   };
   const overlayClose=(inner,id)=>`<div class="deskZoom" id="${id}">${inner}</div>`;
   el.innerHTML=`<div class="subHead">
-      <b>桌面预览</b></div>
+      <b>桌面预览</b>
+      <span style="font-size:12.5px;color:var(--sub)">${DESK.total==null?""
+        :`已加载 ${all.length} / 共 ${DESK.total} 个`}</span></div>
     ${PACKS.length?`<div class="hotwords" style="padding-top:0">
       ${PACKS.filter(p=>!p.disabled).map(p=>
         `<button data-deskpack="${esc(p.name)}" style="${p.name===DESK.pack?
@@ -5899,7 +6380,8 @@ function renderDesktop(){
         ${Array.from({length:pages},(_,pg)=>pageHTML(pg)).join("")}
       </div>
       ${!all.length?`<div class="deskEmpty" style="top:52%"><div>
-          ${DESK.loading?"正在加载图标…":DESK.pack?"这个图标包里暂时没有可预览的图标"
+          ${DESK.loading?`正在加载图标…${DESK.total!=null?`已加载 ${all.length} / ${DESK.total}`:""}`
+            :DESK.pack?"这个图标包里暂时没有可预览的图标"
             :"先导入一个图标包，再来看桌面效果"}</div></div>`:""}
       </div>
       <div class="deskDots">${pages>1?Array.from({length:pages},(_,i)=>
@@ -5945,7 +6427,8 @@ function renderDesktop(){
         </div>`,"deskZoom"):""}
     </div></div>
     ${all.length?`<p style="text-align:center;font-size:12px;color:var(--sub);margin-top:12px">
-      共 ${all.length} 个图标${pages>1?"，共 "+pages+" 页，左右滑翻页":""} · 点图标看大图 · 长按拖动换位</p>`:""}`;
+      ${DESK.loading&&DESK.total!=null?`正在加载图标，已加载 ${all.length} / 共 ${DESK.total} 个`
+        :`共 ${DESK.total!=null?DESK.total:all.length} 个图标`}${pages>1?"，共 "+pages+" 页，左右滑翻页":""} · 点图标看大图 · 长按拖动换位</p>`:""}`;
   /* ---- 操作绑定(逻辑与 UI 分开:这里只管状态与桥接) ---- */
   el.querySelectorAll("[data-deskpack]").forEach(b=>b.onclick=()=>
     loadDesktop(b.dataset.deskpack));
@@ -6222,8 +6705,7 @@ function renderMine(){
     else if(m==="pending")openPending();
     else if(m==="messages")go("notify");
     else if(m==="onlineupdate")openOnlineUpdate();
-    else if(m==="dlmgr")bridge({action:"tool",name:"dlmgr"},
-      {preview:"需在 App 内打开下载管理"});
+    else if(m==="dlmgr")go("dlmgr");
     else if(m==="login")openAccountSheet();
     else if(m==="uploadlog")openLogSheet();
     else bridge({action:"mine",name:m},
@@ -6245,7 +6727,9 @@ const curToggle=()=>toggleState[aiIdx()]||{thinking:false,web:false};
 function setToggle(name,on){
   const ai=aiIdx(),sup=TOGGLE_SUPPORT[state.ai]||[false,false];
   const idx=name==="thinking"?0:1;
-  if(!sup[idx]){toast(curAI().name+(name==="thinking"?"不支持深度思考开关":"不支持联网搜索开关"));return;}
+  if(!sup[idx]){toast(state.ai==="chatgpt"
+    ?"ChatGPT 网页版暂未适配"+(name==="thinking"?"深度思考":"联网搜索")+"开关"
+    :curAI().name+(name==="thinking"?"不支持深度思考开关":"不支持联网搜索开关"));return;}
   if(!bridge({action:"chatToggle",ai,name,on},{preview:"需在 App 内切换"}))return;
   toggleState[ai]={...curToggle(),[name==="thinking"?"thinking":"web"]:on};
   renderQuick();renderDrawerRIfOpen();
@@ -8566,13 +9050,14 @@ function renderHistDrawer(d){
       `只清除 ${name} 的 ${cids.length} 条历史？其他 AI 不受影响，此操作不可恢复。`,()=>{
       if(chatSession){toast("正在回复，先停止再清除历史");return;}
       const gen=++chatClearGen;
-      if(!bridge({action:"chatDelete",ai,cids,gen,clearCurrent:1},
+      /* 真通道 chatDeleteAll:started 只提示正在清除,不假报已清除;
+         本地列表/当前视图以随后历史回调为准,不先清 */
+      if(!bridge({action:"chatDeleteAll",ai,gen},
           {preview:"需在 App 内清除历史"}))return;
-      HIST[ai]=[];histQuery="";
-      resetChatClearState(ai,gen);
-      const empty=clearChatView();
-      renderHistDrawer(d);
-      toast(empty?name+" 历史已清除":"历史已清除，当前消息还在，请重试");},
+      _chatDelAllGen=gen;
+      chatClearGuard={ai,gen,until:Date.now()+30000};
+      setTimeout(()=>{if(_chatDelAllGen===gen){_chatDelAllGen=0;
+        toast("清除历史请求无响应，请重试");}},20000);},
       "只清 "+name);};
   d.querySelector("#newChat").onclick=()=>{
     closeOverlays();startChatClear("new");};
@@ -8596,9 +9081,11 @@ function toggleRowHTML(name,label,sub,on,supported){
 function renderDrawerR(d){
   const _dst=d.scrollTop;
   const ai=curAI(),sup=TOGGLE_SUPPORT[state.ai]||[false,false],tg=curToggle();
-  const thinkSub=!sup[0]?ai.name+" 不支持此开关"
+  const unsupSub=state.ai==="chatgpt"?"ChatGPT 网页版暂未适配此开关"
+    :ai.name+" 不支持此开关";
+  const thinkSub=!sup[0]?unsupSub
     :state.ai==="kimi"?"进阶思考（Kimi 网页版）":"回答前先深入思考";
-  const webSub=!sup[1]?ai.name+" 不支持此开关":"联网搜索最新信息";
+  const webSub=!sup[1]?unsupSub:"联网搜索最新信息";
   d.innerHTML=`${drawerHead(ai.name+" 设置")}
     <div class="card rows" style="margin-bottom:12px">
       <button class="row" id="drawerLogin">
@@ -8795,7 +9282,7 @@ function openLogSheet(){
 function buildScreens(){
   const main=$("#screens");
   ["home","idlib","packs","mine","maintain","tunnel","sources","pending","packicons",
-   "notify","compress","desktop","wallpaper","rules","logs"].forEach(id=>{
+   "notify","compress","desktop","wallpaper","rules","logs","dlmgr","localmusic"].forEach(id=>{
     const s=document.createElement("section");s.className="screen";s.id="scr-"+id;
     if(id==="idlib")s.classList.add("flush");
     main.appendChild(s);});
@@ -8968,21 +9455,39 @@ function registerCallbacks(){
         art:[x.art,x.artworkUrl100,x.artworkUrl,x.icon]
           .find(v=>typeof v==="string"&&v)||""}));
     const offset=Number(p.offset)||0;
+    const total=p.total!=null&&isFinite(Number(p.total))?Number(p.total):null;
+    const hasMore=!!p.hasMore;
+    const nextOffset=p.nextOffset!=null?Number(p.nextOffset):offset+icons.length;
     /* 按包名路由,切屏期间到达也不丢、不串(旧版按当前屏路由,
-       在压缩屏收到包预览回调会被直接丢掉,loading 常驻) */
+       在压缩屏收到包预览回调会被直接丢掉,loading 常驻)。
+       桌面/压缩自动按 nextOffset 拉全量(limit=500/页)。 */
     let routed=false;
     if(COMP.packLoading&&(!p.pack||p.pack===COMP.packFor)){
-      COMP.packLoading=false;COMP.packIcons=icons;routed=true;
+      routed=true;COMP.packAt=Date.now();
+      if(total!=null)COMP.packTotal=total;
+      if(offset===0)COMP.packIcons=icons;
+      else{const seen=new Set(COMP.packIcons.map(x=>x.file));
+        COMP.packIcons=COMP.packIcons.concat(icons.filter(x=>!seen.has(x.file)));}
+      if(hasMore)bridge({action:"packPreview",pack:COMP.packFor,
+        offset:nextOffset,limit:500},{quiet:true});
+      else COMP.packLoading=false;
       if(state.screen==="compress")renderCompress();}
     if(p.pack&&DESK.pack&&p.pack===DESK.pack&&DESK.loading){
-      DESK.loading=false;routed=true;
-      DESK.icons=offset===0?icons:DESK.icons.concat(icons);
+      routed=true;DESK.at=Date.now();
+      if(total!=null)DESK.total=total;
+      if(offset===0)DESK.icons=icons;
+      else{const seen=new Set(DESK.icons.map(x=>x.file));
+        DESK.icons=DESK.icons.concat(icons.filter(x=>!seen.has(x.file)));}
+      if(hasMore)bridge({action:"packPreview",pack:DESK.pack,
+        offset:nextOffset,limit:500},{quiet:true});
+      else DESK.loading=false;
       if(state.screen==="desktop")renderDesktop();}
     if(p.pack&&PACKVIEW.pack&&p.pack!==PACKVIEW.pack)return;
     if(!PACKVIEW.pack)return;
     if(routed&&!PACKVIEW.loading&&state.screen!=="packicons")return;
     PACKVIEW.loading=false;
-    if(p.total!=null&&isFinite(Number(p.total)))PACKVIEW.total=Number(p.total);
+    if(total!=null)PACKVIEW.total=total;
+    PACKVIEW.hasMore=hasMore;PACKVIEW.nextOffset=nextOffset;
     PACKVIEW.offset=offset;
     if(offset===0)PACKVIEW.icons=icons;
     else{const seen=new Set(PACKVIEW.icons.map(x=>x.file));
@@ -9326,6 +9831,12 @@ function openSongSearch(){
       <input id="songQ" maxlength="60" enterkeyhint="search"
         placeholder="输入歌名 / 歌手">
       <button id="songGo">搜索</button></div>
+    <button id="songLocal" style="display:flex;align-items:center;gap:9px;width:100%;
+      padding:11px 4px 3px;text-align:left">
+      <span class="ric" style="--c:var(--acc)">${ic("disc",18)}</span>
+      <span style="flex:1;min-width:0"><b style="font-size:14px;display:block">本地音乐</b>
+      <span style="font-size:12px;color:var(--sub)">Documents/Music 文件夹里的歌</span></span>
+      <span class="chev">${ic("chev",16)}</span></button>
     ${rec.length?`<div class="ssRecentHead"><span>最近搜过</span>
       <button id="songRecClear">清空</button></div>
     <div id="songRecent">${rec.map(q=>
@@ -9381,6 +9892,8 @@ function openSongSearch(){
     box.querySelector(".ssRecentHead")?.remove();
     box.querySelector("#songRecent")?.remove();};
   box.querySelector("#songClose").onclick=closeSongSearch;
+  box.querySelector("#songLocal").onclick=()=>{closeSongSearch();
+    go("localmusic");};
   scrim.onclick=closeSongSearch;
   setTimeout(()=>{if(myGen===songSearchGen&&box.classList.contains("show"))
     input.focus();},380);
@@ -9564,7 +10077,11 @@ window.__onNativeMusic=d=>{
     MUSIC.stream&&MUSIC.stream.title].join("|");
   if(listChanged)MUSIC.list=d.list.filter(x=>x&&typeof x==="object")
     .map(x=>({title:String(x.title||"未知歌曲"),artist:String(x.artist||""),
-      url:x.url}));
+      url:x.url,file:String(x.file||""),dur:Number(x.dur)||0}));
+  if(listChanged){LM.list=MUSIC.list;LM.loaded=true;LM.loading=false;
+    LM.error="";if(state.screen==="localmusic")renderLocalMusic();}
+  else if(d.error&&state.screen==="localmusic"){
+    LM.loading=false;LM.error=String(d.error);renderLocalMusic();}
   MUSIC.index=Number.isInteger(d.index)?d.index:MUSIC.index;
   if(d.isStream!=null)MUSIC.isStream=!!d.isStream;
   if(d.stream&&typeof d.stream==="object")
@@ -9577,6 +10094,7 @@ window.__onNativeMusic=d=>{
   else if(listChanged)MUSIC.lyrics="";
   const nowKey=[MUSIC.index,MUSIC.playing,MUSIC.isStream,
     MUSIC.stream&&MUSIC.stream.title].join("|");
+  if(state.screen==="localmusic"&&!listChanged)renderLocalMusic();
   {
     if(listChanged||nowKey!==prevKey||!$("#miniSub"))renderMini();
     else{ /* tick 只推进度:整胶囊重建会打断按压/旋转/挤压动画 */

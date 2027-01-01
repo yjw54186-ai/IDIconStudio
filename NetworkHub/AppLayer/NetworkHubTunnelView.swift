@@ -92,6 +92,14 @@ final class NetworkHubTunnelController {
     private var lastSample: ContinuousClock.Instant?
     private var manager: NETunnelProviderManager?
     private var stopping = false
+    /// 连接成功后才落盘的待应用状态(activeNodeName 与
+    /// appliedFingerprint):启动失败回滚显示,不冒充已应用。
+    private struct PendingAppliedState {
+        let token: UUID
+        let nodeName: String?
+        let fingerprint: String?
+    }
+    private var pendingApplied: PendingAppliedState?
 
     init() {
         let defaults = UserDefaults.standard
@@ -109,6 +117,8 @@ final class NetworkHubTunnelController {
     }
 
     func load() async {
+        // 自动读取而非用户操作:busy 时进行中的连接会同步状态,
+        // 这里不报错打扰;用户主动连接的 busy 提示见 start()。
         guard !busy else { return }
         guard let identifier = Self.providerIdentifier else {
             error = hubText("隧道扩展不在包里，无法连接。请确认企业签保留了扩展。", "The tunnel extension is missing from the bundle. Keep it when re-signing.")
@@ -189,8 +199,15 @@ final class NetworkHubTunnelController {
         if newStatus == .connected || newStatus == .connecting {
             pendingDisconnectReason = nil
         }
+        let enteringConnected = newStatus == .connected && previousStatus != .connected
         previousStatus = newStatus
         status = newStatus
+        // 真正连上才把本次节点名/指纹落盘为已应用状态,并清掉
+        // 启动期旧错误(含 busy 未执行提示),不挂在已连接状态下。
+        if newStatus == .connected {
+            commitPendingApplied()
+            if enteringConnected { error = nil }
+        }
         connectedAt = manager?.connection.connectedDate
         if status == .connected, let sessionStart = connectedAt,
            egressCheckSession != sessionStart, !measuring {
@@ -225,12 +242,42 @@ final class NetworkHubTunnelController {
                      forKey: Self.lastDisconnectAtKey)
     }
 
+    private func commitPendingApplied(token: UUID? = nil) {
+        guard let pending = pendingApplied,
+              token == nil || pending.token == token else { return }
+        pendingApplied = nil
+        activeNodeName = pending.nodeName
+        let defaults = UserDefaults.standard
+        if let name = pending.nodeName {
+            defaults.set(name, forKey: Self.activeNodeNameKey)
+        } else {
+            defaults.removeObject(forKey: Self.activeNodeNameKey)
+        }
+        if let fingerprint = pending.fingerprint {
+            defaults.set(fingerprint, forKey: Self.appliedFingerprintKey)
+        }
+    }
+
+    private func rollbackPendingApplied(token: UUID) {
+        guard pendingApplied?.token == token else { return }
+        pendingApplied = nil
+        // 回滚显示到落盘的上一已应用状态,没有则清空。
+        activeNodeName = UserDefaults.standard.string(forKey: Self.activeNodeNameKey)
+    }
+
     func start(
         mode: HubTunnelMode, node: HubNode?, dns: HubTunnelDNS, rules: String,
         filter: HubDNSFilter, automaticNodes: [HubNode], directDNS: HubTunnelDNSProvider, proxyDNS: HubTunnelDNSProvider,
         ruleSources: String, fingerprint: String = ""
     ) async {
-        guard !busy else { return }
+        guard !busy else {
+            error = hubText("正在处理上一次连接操作,本次连接未执行,请稍后再试。",
+                            "A connection operation is already in progress, so this connect was not run. Try again shortly.")
+            return
+        }
+        // 上次尝试若还没等到连接成功就被新连接取代,其待应用
+        // 状态作废并回滚显示,不能等这次连上后误提交旧的。
+        if let stale = pendingApplied { rollbackPendingApplied(token: stale.token) }
         guard let identifier = Self.providerIdentifier else {
             error = hubText("隧道扩展不在包里，无法连接。请确认企业签保留了扩展。", "The tunnel extension is missing from the bundle. Keep it when re-signing.")
             return
@@ -303,16 +350,24 @@ final class NetworkHubTunnelController {
                 throw HubError.unavailable
             }
             self.manager = manager
-            activeNodeName = mode == .direct
+            let appliedName = mode == .direct
                 ? hubText("全局直连", "Global direct")
                 : automaticNodes.isEmpty
                     ? (node?.displayName ?? hubText("未选节点", "No node selected"))
                     : hubText("自动优选（\(automaticNodes.count) 个候选）",
                               "Automatic (\(automaticNodes.count) candidates)")
-            UserDefaults.standard.set(activeNodeName, forKey: Self.activeNodeNameKey)
-            try session.startTunnel(options: ["LilaShift.configuration": configuration as NSData])
-            if !fingerprint.isEmpty {
-                UserDefaults.standard.set(fingerprint, forKey: Self.appliedFingerprintKey)
+            let appliedToken = UUID()
+            pendingApplied = PendingAppliedState(
+                token: appliedToken, nodeName: appliedName,
+                fingerprint: fingerprint.isEmpty ? nil : fingerprint)
+            // 连接中先显示本次选择,但不落盘;连接成功才提交
+            // (见 updateStatus 与下方盯守),失败回滚显示。
+            activeNodeName = appliedName
+            do {
+                try session.startTunnel(options: ["LilaShift.configuration": configuration as NSData])
+            } catch {
+                rollbackPendingApplied(token: appliedToken)
+                throw error
             }
             updateStatus()
             // 启动后盯 20 秒:扩展没起来/被系统拒/核心启动失败时
@@ -325,6 +380,7 @@ final class NetworkHubTunnelController {
                     guard let self else { return }
                     self.updateStatus()
                     if self.status == .connected {
+                        self.commitPendingApplied(token: appliedToken)
                         // 已连接不等于节点通:实测代理出口,确认真不通
                         // 才自动断开恢复直连。防误杀:智能分流下国内
                         // 直连不被死节点拖死,多给几次机会(间隔16秒
@@ -349,7 +405,7 @@ final class NetworkHubTunnelController {
                             guard self.status == .connected,
                                   self.connectedAt == sessionStart else { return }
                             self.stop(reason: .antiBlackhole)
-                            self.error = hubText("候选节点多次检测出口都不通，已自动断开恢复直连。可能是订阅节点失效或当前网络封了节点端口，更新订阅或换网络后再连。",
+                            self.error = hubText("所选节点多次检测出口都不通，已自动断开恢复直连。可能是订阅节点失效或当前网络封了节点端口，更新订阅或换网络后再连。",
                                                  "The selected node failed repeated checks and was disconnected to restore direct access. Try another node.")
                         }
                         return
@@ -357,6 +413,8 @@ final class NetworkHubTunnelController {
                     if self.status == .disconnected || self.status == .invalid { break }
                 }
                 guard let self, self.status != .connected else { return }
+                // 启动失败:待应用状态不落盘,显示回滚到上一状态。
+                self.rollbackPendingApplied(token: appliedToken)
                 self.error = hubText("隧道没能启动（状态：\(self.statusText)）。多半是签名没保留网络扩展权限，或节点配置被核心拒绝；换个节点再连，或检查企业签是否保留扩展。",
                                      "The tunnel did not start. Check the Network Extension entitlement in the signing profile, or try another node.")
             }
@@ -394,6 +452,7 @@ final class NetworkHubTunnelController {
     func stopAndEraseConfiguration() {
         pendingDisconnectReason = nil
         suppressDisconnectRecord = true
+        pendingApplied = nil
         activeNodeName = nil
         lastDisconnectReason = nil
         lastDisconnectAt = nil
@@ -791,8 +850,12 @@ struct NetworkHubTunnelView: View {
 
     private var currentFingerprint: String {
         let manual = model.nodes.first { $0.id == nodeID }.map(HubNodeIdentity.hash(for:)) ?? ""
-        let candidates = model.nodes.filter { candidateIDs.contains($0.id) }
-            .map(HubNodeIdentity.hash(for:)).sorted().joined(separator: ",")
+        // 手动模式实际只用所选节点,残留候选不进指纹,免得
+        // 误报当前选择尚未生效。
+        let candidates = automatic
+            ? model.nodes.filter { candidateIDs.contains($0.id) }
+                .map(HubNodeIdentity.hash(for:)).sorted().joined(separator: ",")
+            : ""
         let material = [mode.rawValue, dns.rawValue, directDNS.rawValue, proxyDNS.rawValue,
                         automatic ? "auto" : "manual", manual, candidates, rules,
                         filterEnabled ? allow + "|" + deny : ""].joined(separator: "\u{0}")
@@ -802,20 +865,12 @@ struct NetworkHubTunnelView: View {
 
     private func startCurrent() async {
         let filter = HubDNSFilter(enabled: filterEnabled, allowedDomains: allow, blockedDomains: deny)
-        // 出口不通自动换节点:手动选的节点排第一,再从其余节点
-        // 补到 8 个候选走 urltest 故障切换,不再单节点死扛。
-        // 用户开了自动优选且选了候选时尊重其选择。
-        let selected = model.nodes.first { $0.id == nodeID }
-        let candidates: [HubNode]
-        if automatic, candidateIDs.count >= 2 {
-            candidates = model.nodes.filter { candidateIDs.contains($0.id) }
-        } else if let selected {
-            let rest = model.nodes.filter { $0.id != selected.id }
-            let stride = max(1, rest.count / 7)
-            candidates = [selected] + stride(from: 0, to: rest.count, by: stride).prefix(7).map { rest[$0] }
-        } else {
-            candidates = []
-        }
+        // 手动选节点就只用选的那个:automaticNodes 传空走单
+        // 节点出站,不再静默补成多候选自动优选。只有用户打开
+        // 自动优选且选了至少 2 个候选时才多候选故障切换。
+        let candidates = automatic && candidateIDs.count >= 2
+            ? model.nodes.filter { candidateIDs.contains($0.id) }
+            : []
         await tunnel.start(mode: mode, node: model.nodes.first { $0.id == nodeID }, dns: dns,
                            rules: rules, filter: filter, automaticNodes: candidates,
                            directDNS: directDNS, proxyDNS: proxyDNS,
@@ -831,7 +886,11 @@ struct NetworkHubTunnelView: View {
                 tunnel.updateStatus()
                 if tunnel.status == .disconnected || tunnel.status == .invalid { break }
             }
-            guard tunnel.status == .disconnected || tunnel.status == .invalid else { return }
+            guard tunnel.status == .disconnected || tunnel.status == .invalid else {
+                tunnel.error = hubText("上一次连接还没完全断开,本次重新连接未执行,请稍后再试。",
+                                       "The previous connection has not fully disconnected yet, so reconnect was not run. Try again shortly.")
+                return
+            }
             await startCurrent()
         }
     }

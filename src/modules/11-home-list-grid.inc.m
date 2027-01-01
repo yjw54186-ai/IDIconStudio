@@ -811,6 +811,7 @@ static void onBatchDelConfirm(id_t self, SEL_T cmd, id_t sender) {
         memcpy(g_batch, nb, len + 1);
         g_pendingCount = keep;
         g_pendingLen = len;
+        pendPersist();   /* 删除选中后剩余未确认同步落盘 */
         pendSelReset();
     } else return;
     rebuildHomeList();

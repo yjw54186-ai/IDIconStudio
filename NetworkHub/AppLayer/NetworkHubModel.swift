@@ -71,6 +71,9 @@ final class NetworkHubModel {
     private(set) var pendingRestore: NetworkHubVault.PreparedRestore?
     private var restorePreviewTicket: UUID?
     private var pendingOpen = false
+    /// busy 时被丢弃操作的提示:进行中操作收尾后若没有更新的
+    /// notice/error,再显示它,避免提示被成功收尾覆盖吞掉。
+    private var pendingBusyNotice: String?
     var protectedExport: URL?
     var changeToken = 0
 
@@ -141,15 +144,16 @@ final class NetworkHubModel {
             return
         }
         if loaded {
-            // 已打开过但内置订阅缺失,或仍有订阅 0 节点(首拉失败/
-            // 切后台被取消/上次打开中途抛错):每次进网络中心都重试。
+            // 已打开过但内置订阅缺失(用户未退出内置订阅时),或仍
+            // 有订阅 0 节点(首拉失败/切后台被取消/上次打开中途
+            // 抛错):每次进网络中心都重试。已退出则不种回来。
             let builtinURL = try? HubSubscriptionParser.subscriptionURL(Self.builtinSubscriptionURL)
-            let builtinMissing = builtinURL.map { url in
+            let builtinMissing = !Self.builtinOptedOut && (builtinURL.map { url in
                 !library.subscriptions.contains(where: { $0.source == url })
-            } ?? false
+            } ?? false)
             if builtinMissing
                 || library.subscriptions.contains(where: { $0.enabled && $0.source != nil && $0.nodes.isEmpty }) {
-                perform(hubText("更新订阅", "Refreshing subscriptions")) {
+                perform(hubText("更新订阅", "Refreshing subscriptions"), notifyIfBusy: false) {
                     try await self.ensureBuiltinSubscription()
                     let failures = try await self.refreshSubscriptions(dueOnly: true)
                     self.recordSubUpdateResult(failures: failures)
@@ -264,26 +268,51 @@ final class NetworkHubModel {
         return removedIDs
     }
 
-    // 内置订阅:打开网络中心时确保存在(删掉下次打开会回来),
-    // 6 小时自动更新;首次为空节点,由 open 的到期刷新拉取解析。
+    // 内置订阅:首次打开时种入,6 小时自动更新,首次为空节点,
+    // 由 open 的到期刷新拉取解析。用户停用/删除后写 tombstone
+    // 持久标记,之后打开、更新、清除全部数据都不再恢复启用或
+    // 重新种入;只有用户手动重新启用或重新导入才清除标记。
+    // tombstone 只存布尔、不存订阅地址,清除全部数据不删此键。
     private nonisolated static let builtinSubscriptionName = "紫序免费订阅"
+    private nonisolated static let builtinOptedOutKey = "idhub.builtinSubscriptionOptedOut.v1"
+
+    private static var builtinOptedOut: Bool {
+        UserDefaults.standard.bool(forKey: builtinOptedOutKey)
+    }
+
+    private static func setBuiltinOptedOut(_ optedOut: Bool) {
+        if optedOut {
+            UserDefaults.standard.set(true, forKey: builtinOptedOutKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: builtinOptedOutKey)
+        }
+    }
+
+    /// 是否内置订阅来源(只比对,不把地址写进日志或提示)。
+    private static func isBuiltinSource(_ source: URL?) -> Bool {
+        guard let source,
+              let builtin = try? HubSubscriptionParser.subscriptionURL(builtinSubscriptionURL)
+        else { return false }
+        return source == builtin
+    }
     private static let builtinSubscriptionURL =
         "https://isdbh.xueshanlink.com/api/xueshanlink/68d7cf11b5ce57f9349a61a130c3addd"
 
     private func ensureBuiltinSubscription() async throws {
+        // 用户已停用/删除内置订阅:不恢复启用、不重新种入。
+        guard !Self.builtinOptedOut else { return }
         let url = try HubSubscriptionParser.subscriptionURL(Self.builtinSubscriptionURL)
         if let existing = library.subscriptions.first(where: { $0.source == url }) {
+            // 旧版本里已被停用的同样视为用户选择:补写 tombstone
+            // 后保持停用,不再强制恢复启用,也不改其更新间隔。
+            guard existing.enabled else {
+                Self.setBuiltinOptedOut(true)
+                return
+            }
             let generic = ["我的订阅", "已导入节点", "My subscription", "Imported nodes"]
-            // 内置订阅被停用时节点数与隧道节点都会变 0:打开网络中心
-            // 时恢复启用(与删掉后自动回来同一语义)。
-            guard !existing.enabled || existing.autoRefreshHours == nil
-                || generic.contains(existing.name) else { return }
+            guard generic.contains(existing.name) else { return }
             library = try await vault.update { library in
                 guard let index = library.subscriptions.firstIndex(where: { $0.source == url }) else { return }
-                library.subscriptions[index].enabled = true
-                if library.subscriptions[index].autoRefreshHours == nil {
-                    library.subscriptions[index].autoRefreshHours = 6
-                }
                 if generic.contains(library.subscriptions[index].name) {
                     library.subscriptions[index].name = Self.builtinSubscriptionName
                 }
@@ -306,8 +335,8 @@ final class NetworkHubModel {
     // 下次重试并如实提示,不假装已导入。
     func importWebSubscriptions() {
         // 网页「更新订阅」入口:不管旧库有没有链接都真刷新全部
-        // 订阅(含内置)。未加载时 open() 会种内置并刷新到期项
-        // (0 节点恒到期),结果同样落盘回网页。
+        // 已启用订阅(内置订阅已退出时不恢复)。未加载时 open()
+        // 会种内置(未退出时)并刷新到期项,结果落盘回网页。
         guard loaded else { open(); return }
         perform(hubText("更新订阅", "Refreshing subscriptions")) {
             try await self.ensureBuiltinSubscription()
@@ -327,6 +356,8 @@ final class NetworkHubModel {
         for text in saved {
             do {
                 let url = try HubSubscriptionParser.subscriptionURL(text)
+                // 已退出内置订阅时旧库里的同源链接直接丢弃,不迁回。
+                if Self.builtinOptedOut, Self.isBuiltinSource(url) { continue }
                 if library.subscriptions.contains(where: { $0.source == url }) { continue }
                 let response = try await NetworkHubRequests.subscription(url, userAgent: nil)
                 guard let parsed = response.parsed, !parsed.nodes.isEmpty else { throw HubError.invalidFormat }
@@ -395,7 +426,9 @@ final class NetworkHubModel {
     }
 
     func runDueRefresh() {
-        if library.subscriptions.contains(where: { $0.isDue(at: Date()) }) { updateAll(dueOnly: true) }
+        if library.subscriptions.contains(where: { $0.isDue(at: Date()) }) {
+            updateAll(dueOnly: true, notifyIfBusy: false)
+        }
     }
 
     func cancel() {
@@ -422,6 +455,7 @@ final class NetworkHubModel {
                 Self.applyImport(to: &subscription, parsed: parsed, quota: response.quota ?? HubQuota(header: nil), at: Date())
                 subscription.validators = response.validators
                 try await self.add(subscription, parsed: parsed)
+                if Self.isBuiltinSource(url) { Self.setBuiltinOptedOut(false) }
             } else {
                 let parsed = try await Self.parseSubscription { Data(text.utf8) }
                 try Task.checkCancellation()
@@ -467,8 +501,8 @@ final class NetworkHubModel {
         announce(parsed)
     }
 
-    func updateAll(dueOnly: Bool = false) {
-        perform(hubText("更新订阅", "Refreshing subscriptions")) {
+    func updateAll(dueOnly: Bool = false, notifyIfBusy: Bool = true) {
+        perform(hubText("更新订阅", "Refreshing subscriptions"), notifyIfBusy: notifyIfBusy) {
             let failures = try await self.refreshSubscriptions(dueOnly: dueOnly)
             self.recordSubUpdateResult(failures: failures)
         }
@@ -634,12 +668,25 @@ final class NetworkHubModel {
                     library.subscriptions[index].validators = nil
                 }
             }
+            // 内置订阅以用户这次保存为准:停用、清空或改走来源
+            // 都写 tombstone 不再自动恢复;重新启用清除标记。
+            if Self.isBuiltinSource(old) || Self.isBuiltinSource(url) {
+                Self.setBuiltinOptedOut(!(enabled && Self.isBuiltinSource(url)))
+            }
             if let parsed = fetched?.parsed { self.announce(parsed) }
         }
     }
 
     func removeSubscription(_ id: UUID) {
-        change { $0.subscriptions.removeAll { $0.id == id } }
+        let wasBuiltin = library.subscriptions.first(where: { $0.id == id })
+            .map { Self.isBuiltinSource($0.source) } ?? false
+        perform(hubText("保存变更", "Saving changes")) {
+            self.library = try await self.vault.update { library in
+                library.subscriptions.removeAll { $0.id == id }
+            }
+            // 删除成功后才写 tombstone,下次打开不再种回来。
+            if wasBuiltin { Self.setBuiltinOptedOut(true) }
+        }
     }
 
     func removeNodes(_ ids: Set<UUID>) {
@@ -794,6 +841,9 @@ final class NetworkHubModel {
             self.stopInboxScan()
             defer { self.changingInbox = false }
             self.library = try await self.vault.clear()
+            // 清除全部数据后内置订阅不复活:tombstone 不随清除
+            // 删除,清除本身也写标记;手动重新导入仍可恢复。
+            Self.setBuiltinOptedOut(true)
             NetworkHubLocalSettings.eraseRoutingSettings()
             HubNodeSelectionStore.erase()
             self.sharedConfiguration = nil
@@ -818,7 +868,7 @@ final class NetworkHubModel {
     }
 
     func previewBackup(_ url: URL, recoveryKey: String) {
-        guard !busy else { return }
+        guard !busy else { reportBusy(); return }
         pendingRestore = nil
         let ticket = UUID()
         restorePreviewTicket = ticket
@@ -843,11 +893,17 @@ final class NetworkHubModel {
     }
 
     func restorePreparedBackup() {
-        guard !busy, let prepared = pendingRestore else { return }
+        guard !busy else { reportBusy(); return }
+        guard let prepared = pendingRestore else { return }
         discardBackupPreview()
         perform(hubText("恢复加密备份", "Restoring encrypted backup"), canCancel: false) {
             self.library = try await self.vault.restore(prepared)
             self.loaded = true
+            // 备份里有内置订阅时以其启用状态为准;没有则保留
+            // 原 tombstone,恢复后不把内置订阅种回来。
+            if let builtin = self.library.subscriptions.first(where: { Self.isBuiltinSource($0.source) }) {
+                Self.setBuiltinOptedOut(!builtin.enabled)
+            }
             self.notice = hubText("网络资料已读取验证。未更改系统 VPN、DNS 或设备钥匙串设置。", "Network library read back. System VPN, DNS and device Keychain settings were not restored.")
         }
     }
@@ -896,8 +952,24 @@ final class NetworkHubModel {
         perform(hubText("保存变更", "Saving changes")) { self.library = try await self.vault.update(transaction) }
     }
 
-    private func perform(_ title: String, canCancel: Bool = true, _ body: @escaping @MainActor () async throws -> Void) {
-        guard task == nil else { return }
+    /// busy 时被丢弃的操作必须让用户看见:现有反馈条先显示
+    /// 进行中的操作,它结束后这条 notice 随即显示。
+    private func reportBusy(droppedTitle: String? = nil) {
+        let current = activity ?? hubText("其他操作", "another operation")
+        notice = droppedTitle.map {
+            hubText("正在进行「\(current)」,本次「\($0)」未执行,请等完成后再试。",
+                    "Another operation is in progress, so this one was not run. Try again when it finishes.")
+        } ?? hubText("正在进行「\(current)」,请等完成后再试。",
+                     "Another operation is in progress. Try again when it finishes.")
+        pendingBusyNotice = notice
+    }
+
+    private func perform(_ title: String, canCancel: Bool = true, notifyIfBusy: Bool = true,
+                         _ body: @escaping @MainActor () async throws -> Void) {
+        guard task == nil else {
+            if notifyIfBusy { reportBusy(droppedTitle: title) }
+            return
+        }
         canCancelOperation = canCancel
         activity = title
         error = nil
@@ -908,6 +980,12 @@ final class NetworkHubModel {
                 self.activity = nil
                 self.progress = nil
                 self.canCancelOperation = true
+                if let pendingBusyNotice = self.pendingBusyNotice {
+                    self.pendingBusyNotice = nil
+                    if self.notice == nil, self.error == nil {
+                        self.notice = pendingBusyNotice
+                    }
+                }
                 if self.pendingOpen {
                     self.pendingOpen = false
                     self.open()

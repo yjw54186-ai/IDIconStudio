@@ -66,7 +66,9 @@
      exportPack{name?}当前包导出(重名走 openDupPanel 覆盖/追加/换名)
      pendingList/pendingCommit{items}/pendingDelete{items}/
      clearPending     未确认列表注入/勾选入库/确认删除/真清空
-     packPreview{pack,offset} 包内图标分页注入(60/页)
+     packPreview/packIcons{pack,offset,limit?} 包内图标分页注入
+                      (缺省60/页,limit上限500,回 total/limit/
+                      hasMore/nextOffset,循环拉全量)
      bindIcon{bid,pack,file} 校验后 bindIconTo 真绑定
      packSetCurrent{pack} 设当前包+scanIcons/loadManifest+刷新
      chatAttach{kind,ai}/trayClear 附件托盘(发送ID库/照片/文件)
@@ -98,12 +100,36 @@
      reloadWeb        加载失败错误页的重试按钮(重置重试计数重载)
      log{msg}         页面日志进 crumbLog
      sourceFetch{url,reqId} 原生抓软件源(无CORS),回 __onNativeSource
-     certImport{kind}/certInfo/certDelete{kind} 证书导入/状态/删除,
-                      回 __onNativeCert(密码只存Keychain)
+     certImport{kind}/certInfo/certDelete{kind?} 证书导入/状态/删除
+                      (kind 缺省/both/all=全删),回 __onNativeCert
+                      (密码只存Keychain,删后回最新状态刷新)
      signInstall{url,name,bundleId,version} 下载+签名+安装,
                       阶段回 __onNativeSign
      avatarPick/avatarGet/avatarClear 自定义头像,回 __onNativeAvatar
      theme 扩展:color=9 白色 / color=-1+custom:"#rrggbb" 自定义色
+     审计补缺(契约详见文件尾「审计补缺」块注释):
+     dbList{q?,offset?,limit?}/dbDelete{bid,region?} 已入库列表
+                      (分页/搜索)/删单条,回 __onNativeDbList/
+                      __onNativeDbDelete
+     packDelete{pack,confirmed:true}/packRename{pack,newName}/
+     packRestore{pack?}/packScope{scopeAll?|scope?} 删包/改名/
+                      恢复已停用内置包/匹配范围,回
+                      __onNativePackManage+__PACKS__/__STATS__
+     unbindIcon{bid?,name?,file?,pack?} 解除绑定,回 __onNativeUnbind
+     exportPackFull{pack?,share?} 真整包导出全部图标 zip(旧
+                      exportPack 只导已匹配保留),回
+                      __onNativePackExport(stage started/done/error)
+     downloadList/downloadCancel{id} 进行中下载(附件/每日推荐/
+                      网盘/软件源/签名安装)列表+取消,回
+                      __onNativeDownloads/__onNativeDownloadCancel
+     music/localMusic{op:list|localList|playFile{file}|playIndex
+                      {index}|...} 本地音乐列表/播放,回 __onNativeMusic
+     chatDeleteAll{ai,gen?} 真 delete-all(主聊天除外,异步串行,
+                      只回 stage:started 不假报删完);
+                      chatDelete{all:true} 同路
+     resetAll{confirmed?} 重置全部:未确认只弹原生确认面板不删
+                      数据,确认后才执行,回 __onNativeResetAll;
+                      tool{name:"resetAll"} 同路
    页面加载完成(didFinishNavigation)自动注入种子/包/统计并调
    回调,1s 后再补注入一次防框架挂载滞后。加载失败留在网页层
    限次重试(3 次退避),仍失败显网页层错误页带重试按钮,绝不
@@ -1463,7 +1489,13 @@ static void wuiChatClearedInject(int idx, int gen) {
     wuiEval(js);
 }
 /* build415 历史对话删除/清除:单删 hostDeleteConversation,全清逐个删 */
+static void wuiChatDeleteAll(id_t body);
 static void wuiChatDelete(id_t body) {
+    const char *ak[1] = { "all" };
+    if (body && wuiGetBool(body, ak, 1, 0)) {
+        wuiChatDeleteAll(body);   /* 真 delete-all 通道 */
+        return;
+    }
     int valid = 0;
     int idx = wuiAiValue(body, &valid);
     if (!valid) { wuiToast("AI 参数不对"); return; }
@@ -2664,6 +2696,15 @@ static void wuiCertAction(const char *action, id_t body) {
     const char *kk[1] = { "kind" };
     const char *kind = wuiGetStr(body, kk, 1);
     if (!kind) kind = "";
+    /* 删证书失效修复:网页 certDelete 不带 kind -> 缺省 both
+       (p12+provision+Keychain 密码全删);别名统一口径。
+       删后 Swift 回最新 certStateDict,__onNativeCert 刷新。 */
+    if (!strcmp(action, "certDelete") &&
+        (!kind[0] || !strcmp(kind, "all")))
+        kind = "both";
+    else if (!strcmp(kind, "mobileprovision") ||
+             !strcmp(kind, "prov"))
+        kind = "provision";
     const char *sel = !strcmp(action, "certImport")
         ? "certImportWithKind:completion:"
         : !strcmp(action, "certDelete")
@@ -2885,10 +2926,8 @@ static void wuiPendingDelete(id_t body) {
     wuiPendRefreshLater(4.0);
 }
 static void wuiClearPending(void) {
-    /* 真清未确认:pending 无独立落盘文件,状态全在内存
-       g_batch/g_pendingCount/g_pendingLen/g_pend*(onClearDb 06
-       与 batch 删除 11 同口径);清这组即真清,重启不复活。
-       不动 ID 库/保存清单(那是 resetDb 的事)。 */
+    /* 真清未确认:清内存组 + 同步删落盘存档(pendPersist),
+       重启不复活。不动 ID 库/保存清单(那是 resetDb 的事)。 */
     pendLoad();
     int before = g_pendN > 0 ? g_pendN : g_pendingCount;
     g_pendingCount = 0;
@@ -2903,6 +2942,7 @@ static void wuiClearPending(void) {
     memset(g_pendDup, 0, sizeof(g_pendDup));
     g_pendN = 0;
     pendSelReset();
+    pendPersist();       /* 清空同步落盘,防重启恢复出已清结果 */
     rebuildHomeList();   /* 原生列表/计数同步,防回原生残留 */
     crumbLog("webui clearPending before=%d webui.pend", before);
     char msg[128];
@@ -2961,6 +3001,12 @@ static void wuiPackPreview(id_t body) {
     const char *ok2[2] = { "offset", "start" };
     int offset = wuiGetInt(body, ok2, 2, 0, NULL);
     if (offset < 0) offset = 0;
+    /* 审计补缺:分页拉全量 limit(缺省60,上限500),网页按
+       offset=nextOffset 循环至 hasMore=false */
+    const char *lk[2] = { "limit", "pageSize" };
+    int pageSize = wuiGetInt(body, lk, 2, 60, NULL);
+    if (pageSize <= 0) pageSize = 60;
+    if (pageSize > 500) pageSize = 500;
     char packCopy[160] = "";
     if (pack) snprintf(packCopy, sizeof(packCopy), "%s", pack);
     int idx = wuiPackIndexByName(packCopy);
@@ -2975,7 +3021,7 @@ static void wuiPackPreview(id_t body) {
     char **files = wuiPackImageFiles(idx, &total);
     if (offset > total) offset = total;
     int pageN = total - offset;
-    if (pageN > 60) pageN = 60;
+    if (pageN > pageSize) pageN = pageSize;
     char ep[512], head[900];
     wuiJsonEscape(ep, sizeof(ep), g_packName[idx]);
     snprintf(head, sizeof(head),
@@ -3020,7 +3066,15 @@ static void wuiPackPreview(id_t body) {
         }
         if (ok) ok = wuiBufAdd(&js, &len, &cap, "\"}");
     }
-    if (ok) ok = wuiBufAdd(&js, &len, &cap, "]});");
+    if (ok) {
+        int nextOff = offset + pageN;
+        char tail[220];
+        snprintf(tail, sizeof(tail),
+                 "],limit:%d,hasMore:%s,nextOffset:%d});",
+                 pageSize, nextOff < total ? "true" : "false",
+                 nextOff);
+        ok = wuiBufAdd(&js, &len, &cap, tail);
+    }
     if (ok && js) wuiEval(js);
     else wuiToast("图标预览没能生成,稍后再试");
     free(js);
@@ -4283,6 +4337,7 @@ static void wuiDouyin(id_t body){
     crumbLog("webui douyin 打开 webui.douyin");
 }
 /* ---------- tool / mine 按 name 真分发 ---------- */
+static void wuiResetAll(id_t body);
 static void wuiTool(id_t body) {
     const char *nk[2] = { "name", "tool" };
     const char *name = wuiGetStr(body, nk, 2);
@@ -4325,6 +4380,7 @@ static void wuiTool(id_t body) {
     else if (!strcmp(nameCopy, "backup")) mineShowBackup();
     else if (!strcmp(nameCopy, "restore")) onImportPicker(NULL, NULL, NULL);
     else if (!strcmp(nameCopy, "resetDb")) mineShowDangerConfirm(0);
+    else if (!strcmp(nameCopy, "resetAll")) wuiResetAll(body);
     else if (!strcmp(nameCopy, "cutout")) cutShowPanelAnchor(NULL);
     else if (!strcmp(nameCopy, "daily")) dpShow();
     else if (!strcmp(nameCopy, "dlmgr")) dlShow(); /* build416 下载管理入口补回工具页(DawnUI) */
@@ -5380,7 +5436,22 @@ static void wuiOnMusicPick(id_t self,SEL_T cmd,id_t picker,id_t urls){
 static void wuiMusic(id_t body){
     const char *ok_[1]={"op"}; const char *op=wuiGetStr(body,ok_,1);
     if(!op)op="state";
-    if(!strcmp(op,"state")){wuiMusicScan();wuiMusicEmit(1);}
+    if(!strcmp(op,"state")||!strcmp(op,"list")||
+       !strcmp(op,"localList")||!strcmp(op,"local")){
+        /* 本地音乐入口:扫 Documents/Music 回列表(__onNativeMusic.list) */
+        wuiMusicScan();wuiMusicEmit(1);}
+    else if(!strcmp(op,"playFile")){
+        const char *fk[3]={"file","name","title"};
+        const char *file=wuiGetStr(body,fk,3);
+        char fileCopy[256]="";
+        if(file)snprintf(fileCopy,sizeof(fileCopy),"%s",file);
+        wuiMusicScan();
+        int found=-1;
+        for(int i=0;i<g_musN;i++)
+            if(fileCopy[0]&&!strcmp(g_musFiles[i],fileCopy)){found=i;break;}
+        if(found>=0)wuiMusicPlayIdx(found,1);
+        else{wuiToast("本地音乐里没找到这首,先导入");wuiMusicEmit(1);}
+    }
     else if(!strcmp(op,"import"))wuiMusicImport();
     else if(!strcmp(op,"stream")){
         const char *uk[1]={"url"};const char *tk[1]={"title"};const char *ak[1]={"artist"};
@@ -5399,7 +5470,7 @@ static void wuiMusic(id_t body){
     }
     else if(!strcmp(op,"next"))wuiMusicNext(1);
     else if(!strcmp(op,"prev"))wuiMusicNext(-1);
-    else if(!strcmp(op,"play")){
+    else if(!strcmp(op,"play")||!strcmp(op,"playIndex")){
         const char *ik[1]={"index"};int f=0;
         int idx=wuiGetInt(body,ik,1,g_musIdx,&f);
         wuiMusicPlayIdx(idx,1);
@@ -5719,6 +5790,1162 @@ static void wuiGlassTintAction(id_t body) {
     wuiGlassObserveOnce();
     wuiEmitGlassTint();
 }
+/* ================= 审计补缺:已入库/包管理/整包导出/下载/重置 =================
+   网页对接契约(动作 -> 回调):
+   dbList{q?,offset?,limit?} -> __onNativeDbList({list:[{name,bid,
+     region,developer,version,score,source,created,updated}],
+     total,totalAll,offset,limit,hasMore,nextOffset})
+     q 匹配 name/bid/developer(不分大小写子串);limit 缺省100
+     上限500;score 未知为 null;created/updated 为 epoch 秒。
+   dbDelete{bid,region?} -> __onNativeDbDelete({ok,removed,bid,
+     region,error});region 须与列表条目一致(缺省空区服),删后
+     同 bid 无其他区服才解除绑定(同原生批量删口径)。
+   packDelete{pack,confirmed:true} / packRename{pack,newName} /
+   packRestore{pack?} / packScope{scopeAll?:bool,scope?:"all"|
+     "current"} -> __onNativePackManage({ok,op,pack,error,
+     scopeAll,curPack}) + __PACKS__/__STATS__ 刷新。packDelete
+     未带 confirmed:true 只回 error:"confirmRequired" 不删。
+     packScope 不带参数=只查询当前范围。
+   unbindIcon{bid?,name?,file?,pack?} ->
+     __onNativeUnbind({ok,bid,file,error});bid 优先(手动+自动
+     匹配同口径取消,备份可恢复);只给 file+pack 按图反查 bid。
+   exportPackFull{pack?,share?:bool(缺省true)} 真整包导出:
+     包内全部图标(原始包优先,含 manifest.csv/json)打 zip 到
+     Documents/导出图标包/<包名>-整包.zip(重名加序号不覆盖),
+     后台打包 -> __onNativePackExport({ok,pack,count,path,
+     file,error,stage:"started"|"done"|"error"});旧 exportPack
+     (只导已匹配)保留不变。
+   downloadList -> __onNativeDownloads({list:[{id,source,kind,
+     name,got,total,percent,state}],total});percent 未知=-1;
+     source=attach(附件)/bg(每日推荐/网盘)/swift(软件源抓取/
+     签名安装下载)。downloadCancel{id} ->
+     __onNativeDownloadCancel({ok,id,error}) + 刷新下载列表。
+   chatDeleteAll{ai,gen?} 真 delete-all 通道(daDelAllStart346
+     -> hostDeleteAllConversations,主聊天除外,串行异步删):
+     只回 __onNativeChatDeleteAll({ai,ok,stage:"started"}),
+     不假报已删完;完成以随后 __onNativeChatHistory 为准。
+   resetAll{confirmed?:bool}:未确认只弹原生确认面板并回
+     __onNativeResetAll({stage:"confirmRequired",ok:false}),
+     确认前不删任何数据;原生确认后才执行(清 ID 库+未确认+
+     保存清单,备份成功才清;成功后主题恢复白色/跟随系统),
+     回 {stage:"done"|"cancelled",ok,error}。confirmed:true
+     表示网页已做二次确认,直接执行不重复弹原生面板。 */
+static int wuiContainsNoCase(const char *hay, const char *needle) {
+    if (!needle || !needle[0]) return 1;
+    if (!hay) return 0;
+    size_t nl = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nl && p[i]) {
+            char a = p[i], b = needle[i];
+            if (a >= 'A' && a <= 'Z') a += 32;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b) break;
+            i++;
+        }
+        if (i == nl) return 1;
+    }
+    return 0;
+}
+/* ---------- 已入库列表/删除 ---------- */
+typedef struct {
+    char bid[160], name[200], region[8], dev[160], ver[60], src[60];
+    double score; long long created, updated;
+} WuiDbRow;
+typedef struct { WuiDbRow *rows; int n, cap, bad; const char *q; int totalAll; } WuiDbCollect;
+static int wuiDbCollectCb(void *ctx, const IDSIdEntry *r,
+                          long long created, long long updated) {
+    WuiDbCollect *c = (WuiDbCollect *)ctx;
+    c->totalAll++;
+    const char *name = (r->store_name && r->store_name[0]) ? r->store_name
+                     : (r->input_name ? r->input_name : "");
+    if (c->q && c->q[0] &&
+        !wuiContainsNoCase(name, c->q) &&
+        !wuiContainsNoCase(r->bundle_id, c->q) &&
+        !wuiContainsNoCase(r->developer, c->q))
+        return 0;
+    if (c->n >= c->cap) {
+        int nc = c->cap ? c->cap * 2 : 256;
+        WuiDbRow *nr = (WuiDbRow *)realloc(c->rows,
+                                           sizeof(WuiDbRow) * (size_t)nc);
+        if (!nr) { c->bad = 1; return 1; }
+        c->rows = nr; c->cap = nc;
+    }
+    WuiDbRow *w = &c->rows[c->n++];
+    memset(w, 0, sizeof(*w));
+    snprintf(w->bid, sizeof(w->bid), "%s", r->bundle_id ? r->bundle_id : "");
+    snprintf(w->name, sizeof(w->name), "%s", name[0] ? name : w->bid);
+    snprintf(w->region, sizeof(w->region), "%s", r->region ? r->region : "");
+    snprintf(w->dev, sizeof(w->dev), "%s", r->developer ? r->developer : "");
+    snprintf(w->ver, sizeof(w->ver), "%s", r->version ? r->version : "");
+    snprintf(w->src, sizeof(w->src), "%s", r->source ? r->source : "");
+    w->score = r->score; w->created = created; w->updated = updated;
+    return 0;
+}
+static void wuiDbList(id_t body) {
+    const char *qk[3] = { "q", "query", "keyword" };
+    const char *ok_[2] = { "offset", "start" };
+    const char *lk[2] = { "limit", "pageSize" };
+    const char *q = body ? wuiGetStr(body, qk, 3) : NULL;
+    char qCopy[160] = "";
+    if (q) snprintf(qCopy, sizeof(qCopy), "%s", q);
+    int offset = body ? wuiGetInt(body, ok_, 2, 0, NULL) : 0;
+    int limit = body ? wuiGetInt(body, lk, 2, 100, NULL) : 100;
+    if (offset < 0) offset = 0;
+    if (limit <= 0) limit = 100;
+    if (limit > 500) limit = 500;
+    storeEnsureOpen();
+    WuiDbCollect c; memset(&c, 0, sizeof(c)); c.q = qCopy;
+    int listRc = -1;
+    if (storeReady()) listRc = ids_id_list(g_store, wuiDbCollectCb, &c);
+    if (listRc != 0 || c.bad) {
+        /* 仓储不可用/查询失败:如实回空+error,不拿内存旧值冒充 */
+        free(c.rows);
+        wuiEval("window.__onNativeDbList&&window.__onNativeDbList("
+                "{list:[],total:0,totalAll:0,offset:0,limit:0,"
+                "hasMore:false,nextOffset:0,error:\"本地数据库不可用\"});");
+        crumbLog("webui dbList 仓储不可用 webui.db");
+        return;
+    }
+    int total = c.n;
+    if (offset > total) offset = total;
+    int pageN = total - offset;
+    if (pageN > limit) pageN = limit;
+    char *js = NULL; size_t len = 0, cap = 0;
+    int ok = wuiBufAdd(&js, &len, &cap,
+                       "window.__onNativeDbList&&window.__onNativeDbList({list:[");
+    for (int i = 0; ok && i < pageN; i++) {
+        WuiDbRow *w = &c.rows[offset + i];
+        char en[1300], eb[1100], er[64], ed[1100], ev[420], es[420];
+        wuiJsonEscape(en, sizeof(en), w->name);
+        wuiJsonEscape(eb, sizeof(eb), w->bid);
+        wuiJsonEscape(er, sizeof(er), w->region);
+        wuiJsonEscape(ed, sizeof(ed), w->dev);
+        wuiJsonEscape(ev, sizeof(ev), w->ver);
+        wuiJsonEscape(es, sizeof(es), w->src);
+        char scoreBuf[32];
+        if (w->score < 0) snprintf(scoreBuf, sizeof(scoreBuf), "null");
+        else snprintf(scoreBuf, sizeof(scoreBuf), "%.3f", w->score);
+        char item[5200];
+        snprintf(item, sizeof(item),
+                 "%s{\"name\":\"%s\",\"bid\":\"%s\",\"region\":\"%s\","
+                 "\"developer\":\"%s\",\"version\":\"%s\",\"score\":%s,"
+                 "\"source\":\"%s\",\"created\":%lld,\"updated\":%lld}",
+                 i ? "," : "", en, eb, er, ed, ev, scoreBuf, es,
+                 w->created, w->updated);
+        ok = wuiBufAdd(&js, &len, &cap, item);
+    }
+    if (ok) {
+        char tail[320];
+        int next = offset + pageN;
+        snprintf(tail, sizeof(tail),
+                 "],total:%d,totalAll:%d,offset:%d,limit:%d,"
+                 "hasMore:%s,nextOffset:%d,error:\"\"});",
+                 total, c.totalAll, offset, limit,
+                 next < total ? "true" : "false", next);
+        ok = wuiBufAdd(&js, &len, &cap, tail);
+    }
+    if (ok && js) wuiEval(js);
+    else wuiToast("已入库列表没能生成,稍后再试");
+    free(js); free(c.rows);
+    crumbLog("webui dbList q=%s total=%d all=%d offset=%d page=%d webui.db",
+             qCopy[0] ? qCopy : "-", total, c.totalAll, offset, pageN);
+}
+static void wuiDbDelete(id_t body) {
+    const char *bk[3] = { "bid", "bundleId", "id" };
+    const char *rk[1] = { "region" };
+    const char *bid = body ? wuiGetStr(body, bk, 3) : NULL;
+    const char *region = body ? wuiGetStr(body, rk, 1) : NULL;
+    char bidCopy[180] = "", regionCopy[8] = "";
+    if (bid) snprintf(bidCopy, sizeof(bidCopy), "%s", bid);
+    if (region) snprintf(regionCopy, sizeof(regionCopy), "%s", region);
+    int removed = -1;
+    const char *err = "";
+    if (!bidCopy[0]) err = "缺少 bid,没有删除";
+    else {
+        removed = removeDbEntryByBid(bidCopy, regionCopy);
+        if (removed > 0) {
+            loadDbEntries();
+            if (!dbHasBid(bidCopy) && !mapRemoveBid(bidCopy))
+                err = "条目已删,但绑定解除失败";
+            dbSelRemove(bidCopy, regionCopy);
+            rebuildHomeList();
+        } else if (removed == 0)
+            err = "库里没有这条(区服须与列表一致),没有删除";
+        else err = "删除失败,数据库未改动";
+    }
+    char eb[1200], er[64], ee[512], js[2400];
+    wuiJsonEscape(eb, sizeof(eb), bidCopy);
+    wuiJsonEscape(er, sizeof(er), regionCopy);
+    wuiJsonEscape(ee, sizeof(ee), err);
+    snprintf(js, sizeof(js),
+             "window.__onNativeDbDelete&&window.__onNativeDbDelete("
+             "{ok:%s,removed:%d,bid:\"%s\",region:\"%s\",error:\"%s\"});",
+             removed > 0 ? "true" : "false",
+             removed > 0 ? removed : 0, eb, er, ee);
+    wuiEval(js);
+    if (removed > 0) { wuiToast("已删除这条 ID"); wuiInjectStats(); }
+    else wuiToast(err);
+    crumbLog("webui dbDelete bid=%s region=%s removed=%d webui.db",
+             bidCopy, regionCopy[0] ? regionCopy : "-", removed);
+}
+/* ---------- 图标包管理:删包/改名/恢复/范围/解除绑定 ---------- */
+static void wuiEmitPackManage(const char *op, const char *pack,
+                              int ok, const char *err) {
+    char eo[128], ep[900], ee[900], curJson[960], js[3400];
+    wuiJsonEscape(eo, sizeof(eo), op ? op : "");
+    wuiJsonEscape(ep, sizeof(ep), pack ? pack : "");
+    wuiJsonEscape(ee, sizeof(ee), err ? err : "");
+    if (g_curPack >= 0 && g_curPack < g_packN && g_curPack < MAX_PACK &&
+        g_packName[g_curPack][0] && !g_packDisabled[g_curPack]) {
+        char ec[900];
+        wuiJsonEscape(ec, sizeof(ec), g_packName[g_curPack]);
+        snprintf(curJson, sizeof(curJson), "\"%s\"", ec);
+    } else snprintf(curJson, sizeof(curJson), "null");
+    snprintf(js, sizeof(js),
+             "window.__onNativePackManage&&window.__onNativePackManage("
+             "{ok:%s,op:\"%s\",pack:\"%s\",error:\"%s\",scopeAll:%s,"
+             "curPack:%s});",
+             ok ? "true" : "false", eo, ep, ee,
+             g_scopeAll ? "true" : "false", curJson);
+    wuiEval(js);
+    wuiRefreshPacksStats(1);
+}
+static void wuiPackDelete(id_t body) {
+    const char *pk[3] = { "pack", "name", "packName" };
+    const char *ck[1] = { "confirmed" };
+    const char *pack = body ? wuiGetStr(body, pk, 3) : NULL;
+    char packCopy[160] = "";
+    if (pack) snprintf(packCopy, sizeof(packCopy), "%s", pack);
+    if (!body || !wuiGetBool(body, ck, 1, 0)) {
+        wuiEmitPackManage("delete", packCopy, 0, "confirmRequired");
+        crumbLog("webui packDelete 未确认不删 pack=%s webui.pack", packCopy);
+        return;
+    }
+    int idx = wuiPackIndexByName(packCopy);
+    if (idx < 0) {
+        wuiEmitPackManage("delete", packCopy, 0, "这个图标包已不在");
+        return;
+    }
+    if (g_packDisabled[idx]) {
+        wuiEmitPackManage("delete", packCopy, 0,
+                          "这个包已停用,要恢复请用 packRestore");
+        return;
+    }
+    /* 同原生删包(13 mode4):原始包+去 ID 副本都删,内置包写停用
+       标记保持移除;删后按名找回选中,不指向已删包。 */
+    int wasBuiltin = strEqNoCase(g_packName[idx], BUILTIN_PACK_NAME);
+    char delName[140], keepCur[140] = "", keepInner[140] = "";
+    snprintf(delName, sizeof(delName), "%s", g_packName[idx]);
+    if (g_curPack >= 0 && g_curPack < g_packN && g_curPack != idx)
+        snprintf(keepCur, sizeof(keepCur), "%s", g_packName[g_curPack]);
+    if (g_innerPack >= 0 && g_innerPack < g_packN && g_innerPack != idx)
+        snprintf(keepInner, sizeof(keepInner), "%s",
+                 g_packName[g_innerPack]);
+    char rawPath[MAX_PATH], cleanPath[MAX_PATH], usePath[MAX_PATH];
+    snprintf(rawPath, sizeof(rawPath), "%s", g_packRawPath[idx]);
+    snprintf(cleanPath, sizeof(cleanPath), "%s", g_packCleanPath[idx]);
+    snprintf(usePath, sizeof(usePath), "%s", g_packPath[idx]);
+    hidePackDrop();
+    id_t fm = filesDefaultManager();
+    if (strEqNoCase(usePath, g_iconDir)) {
+        id_t list = m2(fm, "contentsOfDirectoryAtPath:error:",
+                       ns(g_iconDir), NULL);
+        if (list) {
+            unsigned long n = countOf(list);
+            for (unsigned long k = 0; k < n; k++) {
+                const char *nm = utf8(atIndex(list, k));
+                if (!nm || !nm[0] || nm[0] == '.' || !isImgName(nm))
+                    continue;
+                char full[MAX_PATH];
+                snprintf(full, sizeof(full), "%s/%s", g_iconDir, nm);
+                m2(fm, "removeItemAtPath:error:", ns(full), NULL);
+            }
+        }
+    } else {
+        if (rawPath[0])
+            m2(fm, "removeItemAtPath:error:", ns(rawPath), NULL);
+        if (cleanPath[0])
+            m2(fm, "removeItemAtPath:error:", ns(cleanPath), NULL);
+        if (usePath[0])
+            m2(fm, "removeItemAtPath:error:", ns(usePath), NULL);
+    }
+    if (wasBuiltin) builtinSetDisabled(1);
+    g_curPack = -1; g_innerPack = -1; g_packView = 1;
+    packsScan();
+    if (keepCur[0])
+        for (int q = 0; q < g_packN; q++)
+            if (strEqNoCase(g_packName[q], keepCur)) { g_curPack = q; break; }
+    if (keepInner[0])
+        for (int q = 0; q < g_packN; q++)
+            if (strEqNoCase(g_packName[q], keepInner)) { g_innerPack = q; break; }
+    if (g_curPack < 0 || g_curPack >= g_packN ||
+        strEqNoCase(g_packName[g_curPack], delName)) {
+        g_curPack = -1;
+        for (int q = 0; q < g_packN; q++)
+            if (!g_packDisabled[q]) { g_curPack = q; break; }
+    }
+    if (g_curPack >= 0) writeLastPack(g_packName[g_curPack]);
+    scanIcons(); loadManifest(-1);
+    refreshPackButtons(0); rebuildIconList();
+    int gone = 1;
+    for (int q = 0; q < g_packN; q++)
+        if (strEqNoCase(g_packName[q], delName) && !g_packDisabled[q])
+            gone = 0;
+    crumbLog("webui packDelete pack=%s builtin=%d gone=%d webui.pack",
+             delName, wasBuiltin, gone);
+    if (gone) wuiToast("已删除图标包");
+    wuiEmitPackManage("delete", delName, gone,
+                      gone ? "" : "删除没删干净,包还在列表里");
+}
+static void wuiPackRename(id_t body) {
+    const char *pk[3] = { "pack", "name", "packName" };
+    const char *nk[3] = { "newName", "to", "renameTo" };
+    const char *pack = body ? wuiGetStr(body, pk, 3) : NULL;
+    const char *newName = body ? wuiGetStr(body, nk, 3) : NULL;
+    char packCopy[160] = "", newCopy[160] = "";
+    if (pack) snprintf(packCopy, sizeof(packCopy), "%s", pack);
+    if (newName) snprintf(newCopy, sizeof(newCopy), "%s", newName);
+    /* 去首尾空白 */
+    char *b = newCopy;
+    while (*b == ' ' || *b == '\t') b++;
+    if (b != newCopy) memmove(newCopy, b, strlen(b) + 1);
+    size_t nl = strlen(newCopy);
+    while (nl > 0 && (newCopy[nl-1] == ' ' || newCopy[nl-1] == '\t'))
+        newCopy[--nl] = 0;
+    int idx = wuiPackIndexByName(packCopy);
+    const char *err = NULL;
+    if (idx < 0) err = "这个图标包已不在";
+    else if (g_packDisabled[idx]) err = "已停用的包不能改名,先恢复";
+    else if (strEqNoCase(g_packName[idx], BUILTIN_PACK_NAME))
+        err = "内置素材包不能改名";
+    else if (strEqNoCase(g_packPath[idx], g_iconDir))
+        err = "未分组散图不能改名";
+    else if (!newCopy[0] || nl >= 120 || strchr(newCopy, '/') ||
+             strchr(newCopy, '\\') || strchr(newCopy, ':') ||
+             !strcmp(newCopy, ".") || !strcmp(newCopy, "..") ||
+             newCopy[0] == '.')
+        err = "新包名不对(不能为空/不能带路径符号/不能以点开头)";
+    else if (strEqNoCase(newCopy, packCopy)) err = "新包名和原来一样";
+    else {
+        for (int q = 0; q < g_packN; q++)
+            if (q != idx && strEqNoCase(g_packName[q], newCopy)) {
+                err = "已经有同名图标包"; break;
+            }
+    }
+    if (err) { wuiEmitPackManage("rename", packCopy, 0, err); return; }
+    char oldName[140], rawPath[MAX_PATH], cleanPath[MAX_PATH];
+    snprintf(oldName, sizeof(oldName), "%s", g_packName[idx]);
+    snprintf(rawPath, sizeof(rawPath), "%s", g_packRawPath[idx]);
+    snprintf(cleanPath, sizeof(cleanPath), "%s", g_packCleanPath[idx]);
+    int wasCur = (idx == g_curPack);
+    char newRaw[MAX_PATH] = "", newClean[MAX_PATH] = "";
+    if (rawPath[0]) {
+        char parent[MAX_PATH];
+        snprintf(parent, sizeof(parent), "%s", rawPath);
+        char *sl = strrchr(parent, '/');
+        if (sl) *sl = 0;
+        snprintf(newRaw, sizeof(newRaw), "%s/%s", parent, newCopy);
+    }
+    if (cleanPath[0]) {
+        char parent[MAX_PATH];
+        snprintf(parent, sizeof(parent), "%s", cleanPath);
+        char *sl = strrchr(parent, '/');
+        if (sl) *sl = 0;
+        snprintf(newClean, sizeof(newClean), "%s/%s", parent, newCopy);
+    }
+    if ((newRaw[0] && access(newRaw, F_OK) == 0) ||
+        (newClean[0] && access(newClean, F_OK) == 0)) {
+        wuiEmitPackManage("rename", packCopy, 0, "目标包名目录已存在");
+        return;
+    }
+    int movedRaw = 0, ok = 1;
+    if (newRaw[0]) {
+        if (rename(rawPath, newRaw) == 0) movedRaw = 1;
+        else ok = 0;
+    }
+    if (ok && newClean[0] && rename(cleanPath, newClean) != 0) {
+        if (movedRaw) rename(newRaw, rawPath);   /* 回滚,不留半改名 */
+        ok = 0;
+    }
+    if (!ok) {
+        wuiEmitPackManage("rename", packCopy, 0, "改名失败,包名未改动");
+        return;
+    }
+    char last[140]; readLastPack(last, sizeof(last));
+    if (strEqNoCase(last, oldName)) writeLastPack(newCopy);
+    packsScan();
+    int nidx = -1;
+    for (int q = 0; q < g_packN; q++)
+        if (strEqNoCase(g_packName[q], newCopy)) { nidx = q; break; }
+    if (wasCur && nidx >= 0) {
+        g_curPack = nidx;
+        writeLastPack(newCopy);
+    }
+    scanIcons(); loadManifest(-1);
+    refreshPackButtons(0); rebuildIconList();
+    crumbLog("webui packRename %s -> %s idx=%d webui.pack",
+             oldName, newCopy, nidx);
+    if (nidx >= 0) wuiToast("已改名");
+    wuiEmitPackManage("rename", newCopy, nidx >= 0,
+                      nidx >= 0 ? "" : "改名后包没扫到,列表已刷新");
+}
+static void wuiPackRestore(id_t body) {
+    const char *pk[3] = { "pack", "name", "packName" };
+    const char *pack = body ? wuiGetStr(body, pk, 3) : NULL;
+    char packCopy[160] = "";
+    if (pack) snprintf(packCopy, sizeof(packCopy), "%s", pack);
+    if (packCopy[0] && !strEqNoCase(packCopy, BUILTIN_PACK_NAME)) {
+        wuiEmitPackManage("restore", packCopy, 0,
+                          "只有已停用的内置素材包能恢复");
+        return;
+    }
+    packsScan();
+    int disabled = 0;
+    for (int q = 0; q < g_packN; q++)
+        if (g_packDisabled[q]) disabled = 1;
+    if (!disabled && !builtinIsDisabled()) {
+        wuiEmitPackManage("restore", BUILTIN_PACK_NAME, 0,
+                          "内置素材包没有停用,不用恢复");
+        return;
+    }
+    builtinSetDisabled(0);
+    ensureBuiltinPack();
+    packsScan(); scanIcons(); loadManifest(-1);
+    int ri = -1;
+    for (int q = 0; q < g_packN; q++)
+        if (strEqNoCase(g_packName[q], BUILTIN_PACK_NAME) &&
+            !g_packDisabled[q]) { ri = q; break; }
+    if (ri >= 0) {
+        g_curPack = ri; g_scopeAll = 0;
+        writeLastPack(g_packName[ri]);
+        loadManifest(ri);
+    }
+    refreshPackButtons(0); rebuildIconList();
+    crumbLog("webui packRestore idx=%d webui.pack", ri);
+    if (ri >= 0) wuiToast("内置素材已恢复");
+    wuiEmitPackManage("restore", BUILTIN_PACK_NAME, ri >= 0,
+                      ri >= 0 ? "" : "恢复没成功,素材包没释放出来");
+}
+static void wuiPackScope(id_t body) {
+    scopeLoad();
+    const char *sk[2] = { "scopeAll", "all" };
+    const char *vk[1] = { "scope" };
+    int has = 0;
+    int want = -1;
+    if (body && (wuiGet(body, sk[0]) || wuiGet(body, sk[1]))) {
+        want = wuiGetBool(body, sk, 2, g_scopeAll);
+        has = 1;
+    } else if (body) {
+        const char *v = wuiGetStr(body, vk, 1);
+        if (v) {
+            has = 1;
+            want = (!strcmp(v, "all") || !strcmp(v, "全部包")) ? 1 : 0;
+        }
+    }
+    if (has && want != g_scopeAll) {
+        g_scopeAll = want ? 1 : 0;
+        scopePersist();
+        scanIcons(); loadManifest(-1);
+        refreshPackButtons(0); rebuildIconList();
+        wuiToast(g_scopeAll ? "匹配范围:全部包" : "匹配范围:只当前包");
+    }
+    crumbLog("webui packScope set=%d scopeAll=%d webui.pack",
+             has, g_scopeAll);
+    wuiEmitPackManage("scope", "", 1, "");
+}
+static void wuiUnbindIcon(id_t body) {
+    const char *bk[3] = { "bid", "bundleId", "id" };
+    const char *nk[2] = { "name", "title" };
+    const char *fk[3] = { "file", "icon", "fileName" };
+    const char *pk[3] = { "pack", "packName", "name2" };
+    const char *bid = body ? wuiGetStr(body, bk, 3) : NULL;
+    const char *name = body ? wuiGetStr(body, nk, 2) : NULL;
+    const char *file = body ? wuiGetStr(body, fk, 3) : NULL;
+    const char *pack = body ? wuiGetStr(body, pk, 2) : NULL;
+    char bidCopy[180] = "", nameCopy[200] = "", fileCopy[220] = "";
+    char packCopy[160] = "", iconPath[MAX_PATH] = "";
+    if (bid) snprintf(bidCopy, sizeof(bidCopy), "%s", bid);
+    if (name) snprintf(nameCopy, sizeof(nameCopy), "%s", name);
+    if (file) snprintf(fileCopy, sizeof(fileCopy), "%s", file);
+    if (pack) snprintf(packCopy, sizeof(packCopy), "%s", pack);
+    int ok = 0;
+    const char *err = "";
+    if (!bidCopy[0] && fileCopy[0] && !strchr(fileCopy, '/')) {
+        int idx = packCopy[0] ? wuiPackIndexByName(packCopy) : -1;
+        if (idx < 0) { packsScan(); idx = g_curPack; }
+        if (idx >= 0 && idx < MAX_PACK && g_packPath[idx][0]) {
+            snprintf(iconPath, sizeof(iconPath), "%s/%s",
+                     g_packPath[idx], fileCopy);
+            const char *found = mapGetSrc(iconPath);
+            if (found) snprintf(bidCopy, sizeof(bidCopy), "%s", found);
+        }
+    }
+    if (bidCopy[0]) {
+        if (!iconPath[0]) {
+            const char *ic = iconForBid(bidCopy,
+                                        nameCopy[0] ? nameCopy : NULL);
+            if (ic) snprintf(iconPath, sizeof(iconPath), "%s", ic);
+        }
+        /* 手动+自动匹配同口径取消(备份+排除集),可经恢复找回 */
+        ok = mapCancelBid(bidCopy, nameCopy[0] ? nameCopy : NULL,
+                          iconPath[0] ? iconPath : NULL);
+        if (!ok) err = "解除绑定失败,绑定未改动";
+    } else if (iconPath[0]) {
+        ok = mapRemoveIconExact(iconPath);
+        if (!ok) err = "这张图没有绑定记录";
+    } else err = "参数不全:要 bid,或 file+pack";
+    if (ok) {
+        loadManifest(-1);
+        rebuildIconList();
+        wuiToast("已解除绑定");
+    } else wuiToast(err);
+    char eb[1200], ef[1500], ee[700], js[3800];
+    wuiJsonEscape(eb, sizeof(eb), bidCopy);
+    wuiJsonEscape(ef, sizeof(ef), fileCopy);
+    wuiJsonEscape(ee, sizeof(ee), err);
+    snprintf(js, sizeof(js),
+             "window.__onNativeUnbind&&window.__onNativeUnbind("
+             "{ok:%s,bid:\"%s\",file:\"%s\",error:\"%s\"});",
+             ok ? "true" : "false", eb, ef, ee);
+    wuiEval(js);
+    wuiRefreshPacksStats(1);
+    crumbLog("webui unbindIcon bid=%s file=%s ok=%d webui.pack",
+             bidCopy, fileCopy, ok);
+}
+/* ---------- 真整包导出(全部图标 zip,后台打包) ---------- */
+static volatile int g_wuiFullExportBusy;
+typedef struct {
+    char pack[160], srcDir[MAX_PATH], zipPath[MAX_PATH], file[220];
+    char **files; int fileN, share;
+} WuiFullExportJob;
+static void wuiEmitPackExport(const char *pack, int ok, int count,
+                              const char *path, const char *file,
+                              const char *stage, const char *err) {
+    char ep[900], epath[4200], ef[1500], es[64], ee[900];
+    wuiJsonEscape(ep, sizeof(ep), pack ? pack : "");
+    wuiJsonEscape(epath, sizeof(epath), path ? path : "");
+    wuiJsonEscape(ef, sizeof(ef), file ? file : "");
+    wuiJsonEscape(es, sizeof(es), stage ? stage : "");
+    wuiJsonEscape(ee, sizeof(ee), err ? err : "");
+    size_t cap = strlen(ep) + strlen(epath) + strlen(ef) +
+                 strlen(ee) + 320;
+    char *js = (char *)malloc(cap);
+    if (!js) return;
+    snprintf(js, cap,
+             "window.__onNativePackExport&&window.__onNativePackExport("
+             "{ok:%s,pack:\"%s\",count:%d,path:\"%s\",file:\"%s\","
+             "stage:\"%s\",error:\"%s\"});",
+             ok ? "true" : "false", ep, count, epath, ef, es, ee);
+    wuiEval(js);
+    free(js);
+}
+static int wuiZipStoreFiles(const char *zipPath, const char *srcDir,
+                            char **files, int fileN, int *outCount,
+                            char *err, size_t errCap) {
+    *outCount = 0;
+    if (!g_crcReady) crcInit();
+    static volatile int fullZipSeq;
+    char tmpPath[MAX_PATH + 48];
+    if (snprintf(tmpPath, sizeof(tmpPath), "%s.tmp%lu-%d", zipPath,
+                 (unsigned long)pthread_self(),
+                 __sync_add_and_fetch(&fullZipSeq, 1)) >=
+        (int)sizeof(tmpPath)) {
+        snprintf(err, errCap, "导出路径过长");
+        return 0;
+    }
+    int fd = open(tmpPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) { snprintf(err, errCap, "zip 建不出来(目录不可写)"); return 0; }
+    unsigned *crcs = (unsigned *)calloc((size_t)fileN, sizeof(unsigned));
+    unsigned *sizes = (unsigned *)calloc((size_t)fileN, sizeof(unsigned));
+    unsigned *offs = (unsigned *)calloc((size_t)fileN, sizeof(unsigned));
+    unsigned *dts = (unsigned *)calloc((size_t)fileN, sizeof(unsigned));
+    unsigned *dds = (unsigned *)calloc((size_t)fileN, sizeof(unsigned));
+    unsigned char *buf = (unsigned char *)malloc(1 << 16);
+    if (!crcs || !sizes || !offs || !dts || !dds || !buf) {
+        free(crcs); free(sizes); free(offs); free(dts); free(dds);
+        free(buf); close(fd); unlink(tmpPath);
+        snprintf(err, errCap, "内存不足");
+        return 0;
+    }
+    int rec = 0, bad = 0;
+    unsigned offset = 0;
+    for (int i = 0; i < fileN && !bad; i++) {
+        char src[MAX_PATH + 240];
+        snprintf(src, sizeof(src), "%s/%s", srcDir, files[i]);
+        int in = open(src, 0);
+        if (in < 0) { bad = 1; break; }
+        unsigned crc = 0xFFFFFFFFu, total = 0;
+        long got; int readErr = 0;
+        for (;;) {
+            got = read(in, buf, 1 << 16);
+            if (got < 0 && errno == 4) continue;
+            if (got < 0) { readErr = 1; break; }
+            if (got == 0) break;
+            crc = crcUpdate(crc, buf, (size_t)got);
+            total += (unsigned)got;
+        }
+        close(in);
+        if (readErr || total == 0) { bad = 1; break; }
+        crc ^= 0xFFFFFFFFu;
+        unsigned dd = 0, dt = 0;
+        dosStamp(nowLocal(), &dd, &dt);
+        unsigned nameLen = (unsigned)strlen(files[i]);
+        unsigned char hdr[30];
+        memset(hdr, 0, sizeof(hdr));
+        put32(hdr + 0, 0x04034B50); put16(hdr + 4, 20);
+        put16(hdr + 6, 0x0800); put16(hdr + 8, 0);
+        put16(hdr + 10, dt); put16(hdr + 12, dd);
+        put32(hdr + 14, crc); put32(hdr + 18, total);
+        put32(hdr + 22, total); put16(hdr + 26, nameLen);
+        put16(hdr + 28, 0);
+        if (!ceWriteAll(fd, (const char *)hdr, sizeof(hdr)) ||
+            !ceWriteAll(fd, files[i], nameLen)) { bad = 1; break; }
+        in = open(src, 0);
+        if (in < 0) { bad = 1; break; }
+        unsigned wrote = 0;
+        for (;;) {
+            got = read(in, buf, 1 << 16);
+            if (got < 0 && errno == 4) continue;
+            if (got < 0) { bad = 1; break; }
+            if (got == 0) break;
+            if (!ceWriteAll(fd, (const char *)buf, (size_t)got)) {
+                bad = 1; break;
+            }
+            wrote += (unsigned)got;
+        }
+        close(in);
+        if (bad || wrote != total) { bad = 1; break; }
+        crcs[rec] = crc; sizes[rec] = total; offs[rec] = offset;
+        dts[rec] = dt; dds[rec] = dd;
+        offset += (unsigned)sizeof(hdr) + nameLen + total;
+        rec++;
+    }
+    unsigned cdStart = offset, cdSize = 0;
+    for (int i = 0; i < rec && !bad; i++) {
+        unsigned nameLen = (unsigned)strlen(files[i]);
+        unsigned char cd[46];
+        memset(cd, 0, sizeof(cd));
+        put32(cd + 0, 0x02014B50); put16(cd + 4, 0x031E);
+        put16(cd + 6, 20); put16(cd + 8, 0x0800); put16(cd + 10, 0);
+        put16(cd + 12, dts[i]); put16(cd + 14, dds[i]);
+        put32(cd + 16, crcs[i]); put32(cd + 20, sizes[i]);
+        put32(cd + 24, sizes[i]); put16(cd + 28, nameLen);
+        put32(cd + 38, 0x81A40000u); put32(cd + 42, offs[i]);
+        if (!ceWriteAll(fd, (const char *)cd, sizeof(cd)) ||
+            !ceWriteAll(fd, files[i], nameLen)) { bad = 1; break; }
+        cdSize += (unsigned)sizeof(cd) + nameLen;
+    }
+    if (!bad) {
+        unsigned char eocd[22];
+        memset(eocd, 0, sizeof(eocd));
+        put32(eocd + 0, 0x06054B50);
+        put16(eocd + 8, (unsigned)rec); put16(eocd + 10, (unsigned)rec);
+        put32(eocd + 12, cdSize); put32(eocd + 16, cdStart);
+        if (!ceWriteAll(fd, (const char *)eocd, sizeof(eocd))) bad = 1;
+    }
+    if (close(fd) != 0) bad = 1;
+    if (!bad && rec == 0) bad = 1;
+    if (!bad && rename(tmpPath, zipPath) != 0) bad = 1;
+    if (bad) {
+        unlink(tmpPath);
+        snprintf(err, errCap, "整包打包失败,没留坏包");
+    }
+    free(crcs); free(sizes); free(offs); free(dts); free(dds); free(buf);
+    *outCount = rec;
+    return !bad;
+}
+static void *wuiFullExportWorker(void *arg) {
+    WuiFullExportJob *j = (WuiFullExportJob *)arg;
+    id_t pool = m0(m0(K("NSAutoreleasePool"), "alloc"), "init");
+    int count = 0;
+    char err[200] = "";
+    int ok = wuiZipStoreFiles(j->zipPath, j->srcDir, j->files, j->fileN,
+                              &count, err, sizeof(err));
+    g_wuiFullExportBusy = 0;
+    /* block 不能捕获数组:堆拷贝,block 内释放 */
+    char *pack = wuiDup(j->pack);
+    char *zipPath = wuiDup(j->zipPath);
+    char *file = wuiDup(j->file);
+    char *errCopy = wuiDup(err);
+    int share = j->share;
+    for (int i = 0; i < j->fileN; i++) free(j->files[i]);
+    free(j->files); free(j);
+    dispatch_after(dispatch_time(0, 0), (void *)&_dispatch_main_q, ^{
+        if (ok) {
+            char msg[320];
+            snprintf(msg, sizeof(msg), "整包已导出 %d 张图标", count);
+            wuiToast(msg);
+            wuiEmitPackExport(pack, 1, count, zipPath, file, "done", "");
+            if (share) {
+                wuiPrepNativePanel("exportPackFull");
+                id_t p = ns(zipPath);
+                discSharePaths(&p, 1);
+            }
+        } else {
+            wuiToast(errCopy[0] ? errCopy : "整包导出失败");
+            wuiEmitPackExport(pack, 0, 0, "", file, "error",
+                              errCopy[0] ? errCopy : "整包导出失败");
+        }
+        crumbLog("webui exportPackFull pack=%s ok=%d count=%d webui.pack",
+                 pack, ok, count);
+        free(pack); free(zipPath); free(file); free(errCopy);
+    });
+    if (pool) v0(pool, "release");
+    return NULL;
+}
+static void wuiExportPackFull(id_t body) {
+    const char *pk[3] = { "pack", "name", "packName" };
+    const char *sk[1] = { "share" };
+    const char *pack = body ? wuiGetStr(body, pk, 3) : NULL;
+    char packCopy[160] = "";
+    if (pack) snprintf(packCopy, sizeof(packCopy), "%s", pack);
+    int share = body ? wuiGetBool(body, sk, 1, 1) : 1;
+    int idx = packCopy[0] ? wuiPackIndexByName(packCopy) : -1;
+    if (idx < 0) {
+        packsScan();
+        idx = g_curPack;
+        if (idx >= 0 && idx < MAX_PACK)
+            snprintf(packCopy, sizeof(packCopy), "%s", g_packName[idx]);
+    }
+    if (idx < 0 || idx >= MAX_PACK || g_packDisabled[idx] ||
+        !g_packPath[idx][0]) {
+        wuiToast("还没有可导出的图标包");
+        wuiEmitPackExport(packCopy, 0, 0, "", "", "error",
+                          "还没有可导出的图标包");
+        wuiRefreshPacksStats(1);
+        return;
+    }
+    if (g_wuiFullExportBusy || g_exportBusy) {
+        wuiToast("正在导出中,等这次完成再导");
+        wuiEmitPackExport(packCopy, 0, 0, "", "", "error", "正在导出中");
+        return;
+    }
+    if (g_importBusy) {
+        wuiToast("正在导入图标包,等导入完成再导出");
+        wuiEmitPackExport(packCopy, 0, 0, "", "", "error", "正在导入中");
+        return;
+    }
+    /* 原始包(带 ID 原名)优先,整包原样可再导入;无原始包用当前目录 */
+    char srcDir[MAX_PATH];
+    snprintf(srcDir, sizeof(srcDir), "%s",
+             g_packRawPath[idx][0] ? g_packRawPath[idx]
+                                   : g_packPath[idx]);
+    id_t fm = filesDefaultManager();
+    id_t list = fm ? m2(fm, "contentsOfDirectoryAtPath:error:",
+                        ns(srcDir), NULL) : NULL;
+    unsigned long sn = list ? countOf(list) : 0;
+    char **files = (char **)calloc(sn ? sn : 1, sizeof(char *));
+    if (!files) {
+        wuiEmitPackExport(packCopy, 0, 0, "", "", "error", "内存不足");
+        return;
+    }
+    int n = 0;
+    for (unsigned long k = 0; k < sn && n < 10000; k++) {
+        const char *nm = utf8(atIndex(list, k));
+        if (!nm || !nm[0] || nm[0] == '.') continue;
+        if (!isImgName(nm) && strEqNoCase(nm, "manifest.csv") == 0 &&
+            strEqNoCase(nm, "manifest.json") == 0) continue;
+        char fp[MAX_PATH + 200];
+        snprintf(fp, sizeof(fp), "%s/%s", srcDir, nm);
+        if (!fileOk(fp)) continue;
+        files[n] = wuiDup(nm);
+        if (files[n]) n++;
+    }
+    for (int i = 1; i < n; i++) {
+        char *key = files[i]; int j = i - 1;
+        while (j >= 0 && strcmp(files[j], key) > 0) {
+            files[j + 1] = files[j]; j--;
+        }
+        files[j + 1] = key;
+    }
+    if (n == 0) {
+        free(files);
+        wuiToast("这个包里没有图标可导出");
+        wuiEmitPackExport(packCopy, 0, 0, "", "", "error",
+                          "包内没有图标");
+        return;
+    }
+    char safe[140];
+    safeFolderName(packCopy, safe, sizeof(safe));
+    if (!safe[0]) snprintf(safe, sizeof(safe), "图标包");
+    char base[MAX_PATH];
+    exportBase(base, sizeof(base));
+    mkdir(base, 0755);
+    char file[220], zipPath[MAX_PATH];
+    snprintf(file, sizeof(file), "%s-整包.zip", safe);
+    snprintf(zipPath, sizeof(zipPath), "%s/%s", base, file);
+    for (int k = 2; access(zipPath, F_OK) == 0 && k < 200; k++) {
+        snprintf(file, sizeof(file), "%s-整包-%d.zip", safe, k);
+        snprintf(zipPath, sizeof(zipPath), "%s/%s", base, file);
+    }
+    if (!g_crcReady) crcInit();   /* 主线程预初始化,worker 只读 CRC 表 */
+    WuiFullExportJob *j =
+        (WuiFullExportJob *)calloc(1, sizeof(WuiFullExportJob));
+    if (!j) {
+        for (int i = 0; i < n; i++) free(files[i]);
+        free(files);
+        wuiEmitPackExport(packCopy, 0, 0, "", "", "error", "内存不足");
+        return;
+    }
+    snprintf(j->pack, sizeof(j->pack), "%s", packCopy);
+    snprintf(j->srcDir, sizeof(j->srcDir), "%s", srcDir);
+    snprintf(j->zipPath, sizeof(j->zipPath), "%s", zipPath);
+    snprintf(j->file, sizeof(j->file), "%s", file);
+    j->files = files; j->fileN = n; j->share = share;
+    g_wuiFullExportBusy = 1;
+    wuiToast("正在打包整包…");
+    wuiEmitPackExport(packCopy, 1, n, zipPath, file, "started", "");
+    unsigned long th = 0;
+    if (pthread_create(&th, NULL, wuiFullExportWorker, j) == 0)
+        pthread_detach(th);
+    else wuiFullExportWorker(j);   /* 线程起不来主线程同步打完 */
+    crumbLog("webui exportPackFull 开始 pack=%s files=%d webui.pack",
+             packCopy, n);
+}
+/* ---------- 进行中下载列表/取消 ---------- */
+static void wuiCancelTasksByKey(id_t session, char keys[][64], int nKeys) {
+    if (!session || !nKeys ||
+        !respondsTo(session, "getAllTasksWithCompletionHandler:"))
+        return;
+    /* keys 拷贝进堆,block 异步用 */
+    char (*copy)[64] = (char (*)[64])calloc((size_t)nKeys, sizeof(char[64]));
+    if (!copy) return;
+    memcpy(copy, keys, sizeof(char[64]) * (size_t)nKeys);
+    void (^done)(id_t) = ^(id_t tasks) {
+        for (unsigned long i = 0; tasks && i < countOf(tasks); i++) {
+            id_t t = atIndex(tasks, i);
+            const char *k = t ? utf8(m0(t, "taskDescription")) : "";
+            for (int q = 0; q < nKeys; q++)
+                if (k[0] && !strcmp(k, copy[q]) &&
+                    respondsTo(t, "cancel"))
+                    v0(t, "cancel");
+        }
+        free(copy);
+    };
+    ((void (*)(id_t, SEL_T, void *))objc_msgSend)(
+        session, S("getAllTasksWithCompletionHandler:"),
+        _Block_copy(done));
+}
+static void wuiEmitDownloadsWithSwift(const char *swiftJsonArray) {
+    char *js = NULL; size_t len = 0, cap = 0;
+    int ok = wuiBufAdd(&js, &len, &cap,
+                       "window.__onNativeDownloads&&"
+                       "window.__onNativeDownloads({list:[");
+    int emitted = 0;
+    /* 附件后台下载(35) */
+    attLock(); attLoadLocked();
+    AttBgJob attSnap[ATTBG_MAX]; int attN = 0;
+    for (int i = 0; i < g_attJobN; i++)
+        if (g_attJobs[i].state == 0) attSnap[attN++] = g_attJobs[i];
+    attUnlock();
+    for (int i = 0; ok && i < attN; i++) {
+        char en[1300], ek[500], item[2400];
+        wuiJsonEscape(en, sizeof(en), attSnap[i].name);
+        wuiJsonEscape(ek, sizeof(ek), attSnap[i].key);
+        long long pct = attSnap[i].total > 0
+            ? attSnap[i].got * 100 / attSnap[i].total : -1;
+        snprintf(item, sizeof(item),
+                 "%s{\"id\":\"att:%s\",\"source\":\"attach\","
+                 "\"kind\":\"attach\",\"name\":\"%s\",\"got\":%lld,"
+                 "\"total\":%lld,\"percent\":%lld,"
+                 "\"state\":\"downloading\"}",
+                 emitted ? "," : "", ek, en, attSnap[i].got,
+                 attSnap[i].total, pct);
+        ok = wuiBufAdd(&js, &len, &cap, item);
+        if (ok) emitted++;
+    }
+    /* 每日推荐/网盘后台下载(35e) */
+    bgLock(); bgJobsLoadLocked();
+    BgJob bgSnap[BGDL_MAX]; int bgN = 0;
+    for (int i = 0; i < g_bgJobN; i++)
+        if (g_bgJobs[i].state == 0) bgSnap[bgN++] = g_bgJobs[i];
+    bgUnlock();
+    for (int i = 0; ok && i < bgN; i++) {
+        char en[1300], ek[500], item[2400];
+        wuiJsonEscape(en, sizeof(en),
+                      bgSnap[i].name[0] ? bgSnap[i].name : "后台下载");
+        wuiJsonEscape(ek, sizeof(ek), bgSnap[i].key);
+        long long tot = bgSnap[i].kind == BGDL_SEG
+            ? (bgSnap[i].segEnd - bgSnap[i].segStart + 1)
+            : bgSnap[i].total;
+        long long pct = tot > 0 ? bgSnap[i].got * 100 / tot : -1;
+        const char *kind = bgSnap[i].kind == BGDL_DP ? "dailyPack"
+                         : bgSnap[i].kind == BGDL_SEG ? "panSeg" : "pan";
+        snprintf(item, sizeof(item),
+                 "%s{\"id\":\"bg:%s\",\"source\":\"bg\","
+                 "\"kind\":\"%s\",\"name\":\"%s\",\"got\":%lld,"
+                 "\"total\":%lld,\"percent\":%lld,"
+                 "\"state\":\"downloading\"}",
+                 emitted ? "," : "", ek, kind, en, bgSnap[i].got,
+                 tot, pct);
+        ok = wuiBufAdd(&js, &len, &cap, item);
+        if (ok) emitted++;
+    }
+    /* Swift 侧:软件源抓取/签名安装下载(IDSignBridge 注册表) */
+    int swiftN = 0;
+    if (ok && swiftJsonArray && swiftJsonArray[0] == '[' &&
+        swiftJsonArray[1] != ']') {
+        size_t sl = strlen(swiftJsonArray);
+        if (sl > 2) {
+            char *inner = (char *)malloc(sl);
+            if (inner) {
+                memcpy(inner, swiftJsonArray + 1, sl - 2);
+                inner[sl - 2] = 0;
+                ok = wuiBufAdd(&js, &len, &cap, emitted ? "," : "") &&
+                     wuiBufAdd(&js, &len, &cap, inner);
+                if (ok) {
+                    emitted++;
+                    /* total 按条目数计,不按批 */
+                    const char *scan = inner;
+                    while ((scan = strstr(scan, "\"swift:")) != NULL) {
+                        swiftN++; scan += 7;
+                    }
+                    if (swiftN == 0) swiftN = 1;
+                }
+                free(inner);
+            }
+        }
+    }
+    if (ok) {
+        char tail[160];
+        snprintf(tail, sizeof(tail), "],total:%d});",
+                 attN + bgN + swiftN);
+        ok = wuiBufAdd(&js, &len, &cap, tail);
+    }
+    if (ok && js) wuiEval(js);
+    else wuiEval("window.__onNativeDownloads&&"
+                 "window.__onNativeDownloads({list:[],total:0});");
+    free(js);
+    crumbLog("webui downloadList att=%d bg=%d swift=%d webui.dl",
+             attN, bgN, swiftN);
+}
+static void wuiDownloadList(void) {
+    id_t cls = wuiSignBridgeCls("downloadsJSONWithCompletion:");
+    if (!cls) { wuiEmitDownloadsWithSwift(NULL); return; }
+    void (^done)(id_t) = ^(id_t json) {
+        const char *j = json ? utf8(json) : "[]";
+        wuiEmitDownloadsWithSwift(j[0] == '[' ? j : "[]");
+    };
+    ((void (*)(id_t, SEL_T, void *))objc_msgSend)(
+        cls, S("downloadsJSONWithCompletion:"), (void *)done);
+}
+static void wuiEmitDownloadCancel(const char *idStr, int ok,
+                                  const char *err) {
+    char ei[700], ee[700], js[1800];
+    wuiJsonEscape(ei, sizeof(ei), idStr ? idStr : "");
+    wuiJsonEscape(ee, sizeof(ee), err ? err : "");
+    snprintf(js, sizeof(js),
+             "window.__onNativeDownloadCancel&&"
+             "window.__onNativeDownloadCancel({ok:%s,id:\"%s\","
+             "error:\"%s\"});",
+             ok ? "true" : "false", ei, ee);
+    wuiEval(js);
+}
+static void wuiDownloadCancel(id_t body) {
+    const char *ik[2] = { "id", "key" };
+    const char *idStr = body ? wuiGetStr(body, ik, 2) : NULL;
+    char idCopy[160] = "";
+    if (idStr) snprintf(idCopy, sizeof(idCopy), "%s", idStr);
+    if (!idCopy[0]) {
+        wuiEmitDownloadCancel(idCopy, 0, "缺少下载 id");
+        return;
+    }
+    if (!strncmp(idCopy, "att:", 4)) {
+        const char *key = idCopy + 4;
+        attLock(); attLoadLocked();
+        AttBgJob *j = attFindLocked(key);
+        if (!j || j->state != 0) {
+            attUnlock();
+            wuiEmitDownloadCancel(idCopy, 0, "这个下载已不在进行中");
+            wuiDownloadList();
+            return;
+        }
+        AttBgJob snap = *j;
+        attRemoveLocked(key);   /* 先删 job,防对账/取消回调复活重下 */
+        attUnlock();
+        char keys[1][64];
+        snprintf(keys[0], sizeof(keys[0]), "%s", key);
+        wuiCancelTasksByKey(g_attSession, keys, 1);
+        if (snap.gen == g_dbDlGen && g_dbDlActive)
+            dbDlCancel();       /* 当前胶囊同步收尾+记录已取消 */
+        else
+            dlRecOnCancel(snap.name);
+        wuiToast("已取消下载");
+        wuiEmitDownloadCancel(idCopy, 1, "");
+        wuiDownloadList();
+        crumbLog("webui downloadCancel att key=%s webui.dl", key);
+        return;
+    }
+    if (!strncmp(idCopy, "bg:", 3)) {
+        const char *key = idCopy + 3;
+        bgLock(); bgJobsLoadLocked();
+        BgJob *j = bgFindLocked(key);
+        if (!j || j->state != 0) {
+            bgUnlock();
+            wuiEmitDownloadCancel(idCopy, 0, "这个下载已不在进行中");
+            wuiDownloadList();
+            return;
+        }
+        BgJob snap = *j;
+        char keys[BGDL_MAX][64]; int nKeys = 0;
+        /* 分片下载:同 dest 全部分片一并取消,不留半截续下 */
+        for (int i = 0; i < g_bgJobN; i++) {
+            BgJob *o = &g_bgJobs[i];
+            if (o->state != 0) continue;
+            int same = !strcmp(o->key, key) ||
+                (snap.kind == BGDL_SEG && o->kind == BGDL_SEG &&
+                 !strcmp(o->dest, snap.dest));
+            if (same && nKeys < BGDL_MAX)
+                snprintf(keys[nKeys++], sizeof(keys[0]), "%s", o->key);
+        }
+        for (int i = 0; i < nKeys; i++) bgRemoveLocked(keys[i]);
+        bgUnlock();
+        wuiCancelTasksByKey(g_bgSession, keys, nKeys);
+        dlRecOnCancel(snap.name[0] ? snap.name : "后台下载");
+        wuiToast("已取消下载");
+        wuiEmitDownloadCancel(idCopy, 1, "");
+        wuiDownloadList();
+        crumbLog("webui downloadCancel bg key=%s segs=%d webui.dl",
+                 key, nKeys);
+        return;
+    }
+    if (!strncmp(idCopy, "swift:", 6)) {
+        id_t cls = wuiSignBridgeCls("downloadCancelWithId:completion:");
+        if (!cls) {
+            wuiEmitDownloadCancel(idCopy, 0,
+                                  "此安装包不含软件源/签名下载模块");
+            return;
+        }
+        char *idBuf = wuiDup(idCopy);   /* block 不能捕获数组 */
+        void (^done)(id_t) = ^(id_t json) {
+            const char *j = json ? utf8(json) : "";
+            int ok = strstr(j, "\"ok\":true") != NULL ||
+                     strstr(j, "\"ok\": true") != NULL;
+            wuiEmitDownloadCancel(idBuf, ok,
+                                  ok ? "" : "这个下载已不在进行中");
+            if (ok) wuiToast("已取消下载");
+            free(idBuf);
+            wuiDownloadList();
+        };
+        ((void (*)(id_t, SEL_T, id_t, void *))objc_msgSend)(
+            cls, S("downloadCancelWithId:completion:"),
+            ns(idCopy + 6), (void *)done);
+        crumbLog("webui downloadCancel swift id=%s webui.dl", idCopy);
+        return;
+    }
+    wuiEmitDownloadCancel(idCopy, 0, "下载 id 不对");
+}
+/* ---------- 清除全部历史(真 delete-all)/重置全部 ---------- */
+static void wuiChatDeleteAll(id_t body) {
+    int valid = 0;
+    int idx = wuiAiValue(body, &valid);
+    if (!valid) { wuiToast("AI 参数不对"); return; }
+    id_t vc = wuiChatEnsureAI(idx);   /* 切到该 AI,delete-all 按当前 AI 走 */
+    if (!vc) {
+        wuiEval("window.__onNativeChatDeleteAll&&"
+                "window.__onNativeChatDeleteAll({ok:false,"
+                "stage:\"error\",error:\"聊天页没就绪\"});");
+        return;
+    }
+    wuiChatClearPoll(idx);
+    daDelAllStart346();   /* 真通道:墓碑+hostDeleteAllConversations 串行删 */
+    const char *gk[1] = { "gen" };
+    int gen = body ? wuiGetInt(body, gk, 1, 0, NULL) : 0;
+    char js[256];
+    snprintf(js, sizeof(js),
+             "window.__onNativeChatDeleteAll&&"
+             "window.__onNativeChatDeleteAll({ai:%d,ok:true,"
+             "stage:\"started\",gen:%d});", idx, gen);
+    wuiEval(js);
+    wuiToast("正在清除全部历史…");
+    wuiChatHistoryLater(idx, 1.2);
+    wuiChatHistoryLater(idx, 4.0);
+    crumbLog("webui chatDeleteAll ai=%s 已下发真delete-all webui.chat",
+             daKeyOf(idx));
+}
+static void wuiEmitResetAll(const char *stage, int ok, const char *err) {
+    char es[64], ee[700], js[1100];
+    wuiJsonEscape(es, sizeof(es), stage ? stage : "");
+    wuiJsonEscape(ee, sizeof(ee), err ? err : "");
+    snprintf(js, sizeof(js),
+             "window.__onNativeResetAll&&window.__onNativeResetAll("
+             "{stage:\"%s\",ok:%s,error:\"%s\"});",
+             es, ok ? "true" : "false", ee);
+    wuiEval(js);
+}
+static void wuiResetAllExecute(void) {
+    /* 确认后才执行:先清 ID 库+未确认+保存清单(onClearDb 内
+       备份成功才清,失败原样保留),成功后才恢复主题。 */
+    wuiPrepNativePanel("resetAll");
+    onClearDb(NULL, NULL, NULL);
+    if (g_clearDbBackedUp == 0) {
+        wuiEmitResetAll("done", 0,
+                        "备份没写成功,已取消重置,数据原样保留");
+        wuiEmitPendingAndStats();
+        crumbLog("webui resetAll 备份失败取消,主题未动 webui.reset");
+        return;
+    }
+    id_t d = m0(K("NSMutableDictionary"), "dictionary");
+    m2(d, "setObject:forKey:",
+       mLong(K("NSNumber"), "numberWithInt:", 9), ns("color"));
+    m2(d, "setObject:forKey:", ns("system"), ns("mode"));
+    wuiTheme(d);   /* 白色+跟随系统,回调 __onNativeTheme */
+    wuiEmitResetAll("done", 1, "");
+    wuiEmitPendingAndStats();
+    wuiToast("已重置全部");
+    crumbLog("webui resetAll 已执行 webui.reset");
+}
+static void wuiOnResetTap(id_t self, SEL_T cmd, id_t sender) {
+    (void)self; (void)cmd;
+    long t = (sender && respondsTo(sender, "tag"))
+             ? (long)m0(sender, "tag") : -1;
+    mineCloseModal();
+    if (t == 1) wuiResetAllExecute();
+    else {
+        wuiEmitResetAll("cancelled", 0, "");
+        crumbLog("webui resetAll 原生确认取消,未删数据 webui.reset");
+    }
+}
+static void wuiResetAll(id_t body) {
+    const char *ck[1] = { "confirmed" };
+    if (body && wuiGetBool(body, ck, 1, 0)) {
+        wuiResetAllExecute();   /* 网页已二次确认,直接执行 */
+        return;
+    }
+    /* 未确认:只弹原生确认面板,确认前不删任何数据 */
+    wuiPrepNativePanel("resetAll");
+    id_t card = mineOpenModal("重置全部？", 330);
+    if (!card) {
+        wuiEmitResetAll("error", 0, "确认面板打不开,没有重置");
+        return;
+    }
+    double cw = g_mineCardW, ch = g_mineCardH;
+    newLabel(card, 22, 60, cw - 44, 84,
+             "将清空全部已入库 ID、未确认结果和保存清单"
+             "(清空前自动备份),并把主题恢复为默认"
+             "(白色 · 跟随系统)。图标包文件与 AI 登录态"
+             "不在此范围内。",
+             13.5, 0.06, ceMuted());
+    double bw = (cw - 28 - 12) / 2.0;
+    id_t del = btnDanger("确认重置", RECT(14, ch - 54, bw, 44), 15);
+    mLong(del, "setTag:", 1);
+    if (g_wuiBridge)
+        vTarget(del, "addTarget:action:forControlEvents:",
+                g_wuiBridge, S("wuiResetTap:"), BTN_EVENT_TOUCH_UP);
+    v1(card, "addSubview:", del);
+    id_t cancel = btnSecondary("取消",
+                               RECT(14 + bw + 12, ch - 54, bw, 44), 15);
+    mLong(cancel, "setTag:", 0);
+    if (g_wuiBridge)
+        vTarget(cancel, "addTarget:action:forControlEvents:",
+                g_wuiBridge, S("wuiResetTap:"), BTN_EVENT_TOUCH_UP);
+    v1(card, "addSubview:", cancel);
+    minePresentModal();
+    wuiEmitResetAll("confirmRequired", 0, "");
+    crumbLog("webui resetAll 已弹原生确认,未删数据 webui.reset");
+}
+
 static void wuiHandleAction(const char *action, id_t body) {
     if (!action || !action[0]) return;
     if (!strcmp(action, "importPack")) {
@@ -5758,7 +6985,25 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "pendingCommit")) wuiPendingCommit(body);
     else if (!strcmp(action, "pendingDelete")) wuiPendingDelete(body);
     else if (!strcmp(action, "clearPending")) wuiClearPending();
-    else if (!strcmp(action, "packPreview")) wuiPackPreview(body);
+    else if (!strcmp(action, "packPreview") ||
+             !strcmp(action, "packIcons")) wuiPackPreview(body);
+    else if (!strcmp(action, "dbList") ||
+             !strcmp(action, "storedList")) wuiDbList(body);
+    else if (!strcmp(action, "dbDelete") ||
+             !strcmp(action, "storedDelete")) wuiDbDelete(body);
+    else if (!strcmp(action, "packDelete")) wuiPackDelete(body);
+    else if (!strcmp(action, "packRename")) wuiPackRename(body);
+    else if (!strcmp(action, "packRestore")) wuiPackRestore(body);
+    else if (!strcmp(action, "packScope")) wuiPackScope(body);
+    else if (!strcmp(action, "unbindIcon")) wuiUnbindIcon(body);
+    else if (!strcmp(action, "exportPackFull"))
+        wuiExportPackFull(body);
+    else if (!strcmp(action, "downloadList")) wuiDownloadList();
+    else if (!strcmp(action, "downloadCancel"))
+        wuiDownloadCancel(body);
+    else if (!strcmp(action, "chatDeleteAll"))
+        wuiChatDeleteAll(body);
+    else if (!strcmp(action, "resetAll")) wuiResetAll(body);
     else if (!strcmp(action, "bindIcon")) wuiBindIcon(body);
     else if (!strcmp(action, "packSetCurrent"))
         wuiPackSetCurrent(body, NULL);
@@ -5779,7 +7024,8 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "saveMedia")) wuiSaveMedia(body);
     else if (!strcmp(action, "scanQR")) wuiScanQR();
     else if (!strcmp(action, "exportLog")) wuiExportLog(body);
-    else if (!strcmp(action, "music")) wuiMusic(body);
+    else if (!strcmp(action, "music") ||
+             !strcmp(action, "localMusic")) wuiMusic(body);
     else if (!strcmp(action, "musicWeb")) wuiMusicWeb(body);
     else if (!strcmp(action, "musicWebRestore")) wuiMusicWebRestore();
     else if (!strcmp(action, "douyinOpen")) wuiDouyin(body);
@@ -6134,6 +7380,7 @@ static id_t wuiBridgeEnsure(void) {
         class_addMethod(cls, S("wuiChatHistoryLater:"), (void *)wuiOnChatHistoryLater, "v24@0:8@16");
         class_addMethod(cls, S("wuiChatMessagesLater:"), (void *)wuiOnChatMessagesLater, "v24@0:8@16");
         class_addMethod(cls, S("wuiPendRefreshLater:"), (void *)wuiOnPendRefreshLater, "v24@0:8@16");
+        class_addMethod(cls, S("wuiResetTap:"), (void *)wuiOnResetTap, "v24@0:8@16");
         class_addMethod(cls, S("wuiLoginCloseTap:"), (void *)wuiOnLoginCloseTap, "v24@0:8@16");
         class_addMethod(cls, S("wuiScanCloseTap:"), (void *)wuiOnScanCloseTap, "v24@0:8@16");
         class_addMethod(cls, S("wuiMusicWebCloseTap:"), (void *)wuiOnMusicWebCloseTap, "v24@0:8@16");

@@ -63,6 +63,102 @@ static size_t bapf(size_t *pos, const char *fmt, ...) {
     return r;
 }
 
+/* ===== 未确认落盘持久化(审计修复:此前只存内存,杀进程全丢) =====
+   跟随现有存储方式:SQLite KV(ns=pending,key=batch_v1),与
+   scope_all/binding_backup 同仓。值格式:
+   "#pend1\t<count>\t<isNew>\t<human>\n" + g_batch 原文。
+   勾选状态不落盘:恢复后全不勾选(同新一批查询口径)。
+   同步点:查询出结果(splitAndQuery)/加入(pendAddBatch512 21)/
+   删除选中(11)/确认入库后剩余(06 onCommitDb)/清空(06
+   onClearDb、38 wuiClearPending)。启动恢复:appLaunched(37)
+   storeEnsureOpen 后调 pendRestoreOnce,pendLoad(10)入口再兜底
+   一次(仓储晚就绪时重试);恢复只跑一次,清空后不复活。 */
+static volatile int g_pendRestored;
+static int pendPersist(void) {
+    storeEnsureOpen();
+    if (!storeReady()) {
+        crumbLog("未确认落盘跳过:仓储不可用 pend.persist");
+        return 0;
+    }
+    size_t blen = 0;
+    while (blen < sizeof(g_batch) && g_batch[blen]) blen++;
+    if (blen == 0 || g_pendingCount <= 0) {
+        int rc = ids_kv_delete(g_store, "pending", "batch_v1");
+        crumbLog("未确认落盘清空 rc=%d pend.persist", rc);
+        return rc == 0;
+    }
+    char head[160];
+    int hn = snprintf(head, sizeof(head), "#pend1\t%d\t%d\t%s\n",
+                      g_pendingCount, g_pendingIsNew ? 1 : 0,
+                      g_pendingHuman);
+    if (hn <= 0 || hn >= (int)sizeof(head)) return 0;
+    char *buf = (char *)malloc((size_t)hn + blen);
+    if (!buf) return 0;
+    memcpy(buf, head, (size_t)hn);
+    memcpy(buf + hn, g_batch, blen);
+    int rc = ids_kv_set(g_store, "pending", "batch_v1", buf,
+                        (unsigned long)((size_t)hn + blen));
+    free(buf);
+    crumbLog("未确认落盘 count=%d bytes=%lu rc=%d pend.persist",
+             g_pendingCount, (unsigned long)blen, rc);
+    return rc == 0;
+}
+static void pendRestoreOnce(void) {
+    if (g_pendRestored) return;
+    if (g_batch[0] || g_pendingCount > 0) {   /* 已有内存数据(软重启等)不覆盖 */
+        g_pendRestored = 1;
+        return;
+    }
+    storeEnsureOpen();
+    if (!storeReady()) return;   /* 不置位,仓储就绪后 pendLoad 兜底重试 */
+    long len = 0;
+    char *v = storeKvGet("pending", "batch_v1", &len);
+    g_pendRestored = 1;          /* 仓储可读后只恢复一次,防清空后复活 */
+    if (!v || len <= 0) { free(v); return; }
+    const char *body = v;
+    long bodyLen = len;
+    int count = -1, isNew = 0;
+    char human[80] = "";
+    if (len > 7 && !strncmp(v, "#pend1\t", 7)) {
+        const char *eol = strchr(v, '\n');
+        if (eol && eol - v < 160) {
+            char head[160];
+            size_t hl = (size_t)(eol - v);
+            memcpy(head, v, hl); head[hl] = 0;
+            char *f[4]; int fc = 0;
+            f[fc++] = head;
+            for (char *q = head; *q && fc < 4; q++)
+                if (*q == '\t') { *q = 0; f[fc++] = q + 1; }
+            if (fc >= 3) {
+                count = atoi(f[1]);
+                isNew = atoi(f[2]) ? 1 : 0;
+                if (fc >= 4) snprintf(human, sizeof(human), "%s", f[3]);
+                body = eol + 1;
+                bodyLen = len - (long)(body - v);
+            }
+        }
+    }
+    if (bodyLen <= 0) { free(v); return; }
+    if (bodyLen >= (long)sizeof(g_batch)) {
+        bodyLen = (long)sizeof(g_batch) - 1;
+        while (bodyLen > 0 && body[bodyLen - 1] != '\n') bodyLen--;
+        crumbLog("未确认恢复超上限截断到 %ld 字节 pend.restore", bodyLen);
+    }
+    memcpy(g_batch, body, (size_t)bodyLen);
+    g_batch[bodyLen] = 0;
+    if (count < 0) {   /* 无头/头坏:按行数重数 */
+        count = 0;
+        for (long i = 0; i < bodyLen; i++) if (g_batch[i] == '\n') count++;
+    }
+    g_pendingLen = (size_t)bodyLen;
+    g_pendingCount = count;
+    g_pendingIsNew = isNew;
+    snprintf(g_pendingHuman, sizeof(g_pendingHuman), "%s", human);
+    free(v);
+    crumbLog("未确认已恢复 count=%d bytes=%ld pend.restore",
+             g_pendingCount, bodyLen);
+}
+
 /* 该名字是否已经在这个 txt 里：只看每一行的第 2 列（输入名称列），
    避免开发者列（如"腾讯"）等于某个 App 名字时被误判为已存在 */
 static const char *findTab(const char *start, const char *end) {
@@ -418,6 +514,7 @@ static void splitAndQuery(const char *csv) {
     g_pendingCount = cnt;
     g_pendingIsNew = isNewFile;
     snprintf(g_pendingHuman, sizeof(g_pendingHuman), "%s", human);
+    pendPersist();   /* 查询结果落盘,杀进程不丢未确认 */
 
     if (cnt > 0) {
         apf(&plen, ">>> 有 %d 条新结果未确认，尚未写入数据库\n", cnt);

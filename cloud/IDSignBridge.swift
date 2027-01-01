@@ -4,7 +4,11 @@
 // __onNativeSign/__onNativeAvatar 回网页):
 //   sourceFetch{url,reqId}        NSURLSession 直连抓取,绕开 WKWebView CORS
 //   certImport{kind}              p12 / mobileprovision 系统文件选择+校验+落盘
-//   certInfo / certDelete{kind}   证书状态查询 / 删除
+//   certInfo / certDelete{kind?}  证书状态查询 / 删除(kind 缺省/both/all
+//                                 =p12+provision+Keychain 密码全删;
+//                                 p12/provision 只删单个)
+//   downloadList/downloadCancel   进行中下载(软件源抓取/签名安装下载)
+//                                 列表+取消,经 38 合并回 __onNativeDownloads
 //   signInstall{url,name,bundleId,version}
 //                                 下载 IPA -> 解包 -> Zsign 签名 -> 重打包 ->
 //                                 本地 HTTP 服务 + plistserver 中转清单 -> itms-services 安装
@@ -43,6 +47,12 @@ public final class IDSignBridge: NSObject {
     fileprivate nonisolated(unsafe) static var certPickerDelegate: IDCertPickerDelegate?
     fileprivate nonisolated(unsafe) static var avatarPickerDelegate: IDAvatarPickerDelegate?
     fileprivate nonisolated(unsafe) static var signBusy = false
+    // 进行中下载注册表:sourceFetch/signInstall 的 URLSessionTask 在此登记,
+    // 供 downloadList/downloadCancel 枚举与取消(38 合并附件/后台下载)。
+    fileprivate nonisolated(unsafe) static var dlTasks: [String: URLSessionTask] = [:]
+    fileprivate nonisolated(unsafe) static var dlKinds: [String: String] = [:]
+    fileprivate nonisolated(unsafe) static var dlNames: [String: String] = [:]
+    fileprivate static let dlLock = NSLock()
     fileprivate nonisolated(unsafe) static var installServer: IDLocalInstallServer?
 
     // MARK: - 通用
@@ -52,6 +62,81 @@ public final class IDSignBridge: NSObject {
         let data = (try? JSONSerialization.data(withJSONObject: dict)) ?? Data("{}".utf8)
         let json = String(decoding: data, as: UTF8.self) as NSString
         DispatchQueue.main.async { completion(json) }
+    }
+
+    fileprivate static func dlRegister(task: URLSessionTask, kind: String,
+                                       name: String) -> String {
+        let id = kind + "-" + String(UUID().uuidString.prefix(8)).lowercased()
+        dlLock.lock()
+        dlTasks[id] = task
+        dlKinds[id] = kind
+        dlNames[id] = name
+        dlLock.unlock()
+        return id
+    }
+
+    fileprivate static func dlUnregister(_ id: String) {
+        guard !id.isEmpty else { return }
+        dlLock.lock()
+        dlTasks.removeValue(forKey: id)
+        dlKinds.removeValue(forKey: id)
+        dlNames.removeValue(forKey: id)
+        dlLock.unlock()
+    }
+
+    /// 进行中下载列表 JSON 数组字符串,条目与 38 原生侧同构:
+    /// {id:"swift:<id>",source:"swift",kind:"source"|"sign",name,
+    ///  got,total,percent,state:"downloading"};total/percent 未知=-1。
+    /// name 只给主机名/应用名,不回带 token 的完整链接。
+    @objc(downloadsJSONWithCompletion:) public static func downloadsJSON(
+            completion: @escaping (NSString) -> Void) {
+        dlLock.lock()
+        var items: [[String: Any]] = []
+        var stale: [String] = []
+        for (id, task) in dlTasks {
+            guard task.state == .running || task.state == .suspended else {
+                stale.append(id)
+                continue
+            }
+            let got = task.countOfBytesReceived
+            let total = task.countOfBytesExpectedToReceive
+            items.append([
+                "id": "swift:" + id,
+                "source": "swift",
+                "kind": dlKinds[id] ?? "swift",
+                "name": dlNames[id] ?? "下载中",
+                "got": got,
+                "total": total > 0 ? total : -1,
+                "percent": total > 0 ? Int(got * 100 / total) : -1,
+                "state": "downloading",
+            ])
+        }
+        for id in stale {
+            dlTasks.removeValue(forKey: id)
+            dlKinds.removeValue(forKey: id)
+            dlNames.removeValue(forKey: id)
+        }
+        dlLock.unlock()
+        let data = (try? JSONSerialization.data(withJSONObject: items))
+            ?? Data("[]".utf8)
+        let json = String(decoding: data, as: UTF8.self) as NSString
+        DispatchQueue.main.async { completion(json) }
+    }
+
+    /// 取消进行中下载(id 不带 swift: 前缀)。取消后原任务 completion
+    /// 以 -999 错误收尾(sourceFetch 回 ok:false,signInstall 回
+    /// stage:error),不假报成功。
+    @objc(downloadCancelWithId:completion:) public static func downloadCancel(
+            id: NSString, completion: @escaping (NSString) -> Void) {
+        let key = id as String
+        dlLock.lock()
+        let task = dlTasks.removeValue(forKey: key)
+        dlKinds.removeValue(forKey: key)
+        dlNames.removeValue(forKey: key)
+        dlLock.unlock()
+        task?.cancel()
+        emit(completion, ["ok": task != nil, "id": "swift:" + key,
+                          "error": task != nil ? "" : "这个下载已不在进行中"])
     }
 
     private static var documentsURL: URL {
@@ -118,14 +203,19 @@ public final class IDSignBridge: NSObject {
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 90
         let session = URLSession(configuration: config)
-        session.dataTask(with: request) { data, response, error in
+        var dlId = ""
+        let task = session.dataTask(with: request) { data, response, error in
+            dlUnregister(dlId)
             session.finishTasksAndInvalidate()
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
             let finalUrl = response?.url?.absoluteString ?? (urlString as String)
             if let error {
+                let cancelled = (error as NSError).code == NSURLErrorCancelled
                 emit(completion, ["reqId": reqIdValue, "ok": false, "status": status,
-                                  "body": "", "error": error.localizedDescription,
+                                  "body": "",
+                                  "error": cancelled ? "已取消"
+                                      : error.localizedDescription,
                                   "finalUrl": finalUrl])
                 return
             }
@@ -140,7 +230,10 @@ public final class IDSignBridge: NSObject {
                               "error": status >= 200 && status < 400
                                   ? "" : "HTTP \(status)",
                               "finalUrl": finalUrl])
-        }.resume()
+        }
+        dlId = dlRegister(task: task, kind: "source",
+                          name: url.host ?? "软件源抓取")
+        task.resume()
     }
 
     // MARK: - Keychain(p12 密码唯一存放处)
@@ -419,19 +512,30 @@ public final class IDSignBridge: NSObject {
 
     @objc(certDeleteWithKind:completion:) public static func certDelete(kind: NSString,
                                         completion: @escaping (NSString) -> Void) {
-        let k = kind as String
+        // 网页 certDelete 不带 kind:缺省/both/all = 全删(p12+
+        // provision+Keychain 密码);mobileprovision/prov 是别名。
+        let raw = (kind as String).lowercased()
+        let k: String
+        switch raw {
+        case "", "both", "all": k = "both"
+        case "mobileprovision", "prov", "provision": k = "provision"
+        case "p12": k = "p12"
+        default: k = raw
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             var error = ""
-            do {
-                if k == "p12" {
-                    try? FileManager.default.removeItem(at: p12URL)
-                    keychainDeletePassword()
-                } else if k == "provision" {
-                    try? FileManager.default.removeItem(at: provisionURL)
-                } else {
-                    error = "kind 不对，要 p12 或 provision"
-                }
+            if k == "p12" || k == "both" {
+                try? FileManager.default.removeItem(at: p12URL)
+                keychainDeletePassword()
             }
+            if k == "provision" || k == "both" {
+                try? FileManager.default.removeItem(at: provisionURL)
+            }
+            if k != "p12" && k != "provision" && k != "both" {
+                error = "kind 不对，要 p12、provision 或 both（缺省 both）"
+            }
+            // 回最新 certStateDict(hasP12/hasProvision 已刷新),
+            // 网页 __onNativeCert 据此刷新,不用再发 certInfo。
             emit(completion, certStateDict(ok: error.isEmpty, kind: k, error: error))
         }
     }
@@ -2243,9 +2347,13 @@ extension IDSignBridge {
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 3600
         let session = URLSession(configuration: config)
-        session.downloadTask(with: downloadURL) { temp, response, error in
+        var dlId = ""
+        let task = session.downloadTask(with: downloadURL) { temp, response, error in
+            dlUnregister(dlId)
             if let error {
-                downloadError = error
+                downloadError = (error as NSError).code == NSURLErrorCancelled
+                    ? IDZipError.message("下载已取消")
+                    : error
             } else if let http = response as? HTTPURLResponse,
                       !(200..<300).contains(http.statusCode) {
                 downloadError = IDZipError.message("下载失败：HTTP \(http.statusCode)")
@@ -2260,7 +2368,10 @@ extension IDSignBridge {
                 }
             }
             semaphore.signal()
-        }.resume()
+        }
+        dlId = dlRegister(task: task, kind: "sign",
+                          name: name.isEmpty ? "签名安装下载" : name)
+        task.resume()
         semaphore.wait()
         session.finishTasksAndInvalidate()
         if let downloadError { throw downloadError }

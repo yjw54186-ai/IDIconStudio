@@ -272,6 +272,7 @@ static signed char appLaunched(id_t self, SEL_T cmd, id_t app, id_t options) {
     ceInstallFocusGate431();   /* build431 焦点门+小按钮触控区启动即装 */
     ceHeartbeatEnsure();   /* build204 phys_footprint心跳1s面包屑 */
     storeEnsureOpen();   /* P2:启动早期打开 SQLite 仓储+旧数据迁移(数据正确性,不延后) */
+    pendRestoreOnce();   /* 未确认 ID 启动恢复(落盘持久化,杀进程不丢) */
     installDiagnostics();
     /* 重活延后首帧后:内置包释放/名单模板/容器全盘扫描/上次轨迹
        不堵 appLaunched 与开屏首帧,finishBootUI 按开屏退场时刻排程;

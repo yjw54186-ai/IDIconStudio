@@ -29,6 +29,170 @@ static CGAffineTransform daIdentity337(void) {
     CGAffineTransform t; t.a = 1; t.b = 0; t.c = 0; t.d = 1; t.tx = 0; t.ty = 0; return t;
 }
 
+/* ===== 桥来源白名单(审计高优先级) =====
+   此前七家桥注入无域名限制、收消息不校验 securityOrigin/主 frame、
+   新窗口同 WebView 加载:登录页/OAuth/外链/广告 iframe 只要能摸到
+   messageHandler 就可伪造 conversations/messages/deleteResult 等。
+   现分三档(条目 "=host" 只认该 host 本身,"host" 认 host 及子域):
+   - full:   官方聊天 host(精确),主 frame 可发全部 action;
+   - signal: 已知登录/OAuth host(精确),主 frame 只许
+             needLogin/loginBlocked/diagnostic,登录页伪造不了
+             消息/历史/删除/发送结果;原生收到信号仍走探针核查;
+   - nav:    主 frame 允许在 AI WebView 内加载的 host(第一方后缀
+             + 登录精确 host),其余主 frame 导航拦截,用户点开的外链
+             改走系统浏览器,不再同桥加载;
+   - sub:    子 frame 例外,仅 Muse 明确子域(聊天可能在 iframe),
+             且不许会话/侧栏/登录/删除类 action;其余六家子 frame
+             一律不认(桥本就只注主 frame,SSO/验证码 iframe 不需要)。
+   注入侧同步加域名守卫(guardedBridgeJS):非 full/signal 主 frame
+   (Muse 子 frame 非 sub)桥 JS 直接不运行。未知 provider 兜底只认
+   homeURL 的 host。被拦 host 只记 host 不记完整 URL(防 OAuth
+   token 进日志),同 host 只记一次,真机日志可据此补名单。 */
+static NSDictionary *daAllowlistTable(void) {
+    static NSDictionary *table = nil;
+    if (!table) {
+        table = [[NSDictionary dictionaryWithObjectsAndKeys:
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSArray arrayWithObjects:@"=muse.ai", @"=www.muse.ai", nil], @"full",
+            [NSArray array], @"signal",
+            [NSArray arrayWithObjects:@"muse.ai", nil], @"nav",
+            [NSArray arrayWithObjects:@"=muse.ai", @"=www.muse.ai", nil], @"sub", nil],
+            @"muse",
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSArray arrayWithObjects:@"=www.doubao.com", @"=doubao.com", nil], @"full",
+            [NSArray arrayWithObjects:@"=appleid.apple.com",
+                @"=sso.douyin.com", @"=passport.douyin.com", nil], @"signal",
+            [NSArray arrayWithObjects:@"doubao.com", @"douyin.com",
+                @"=appleid.apple.com", nil], @"nav",
+            [NSArray array], @"sub", nil],
+            @"doubao",
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSArray arrayWithObjects:@"=chat.deepseek.com", nil], @"full",
+            [NSArray arrayWithObjects:@"=accounts.google.com",
+                @"=appleid.apple.com", nil], @"signal",
+            [NSArray arrayWithObjects:@"deepseek.com",
+                @"=accounts.google.com", @"=appleid.apple.com", nil], @"nav",
+            [NSArray array], @"sub", nil],
+            @"deepseek",
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSArray arrayWithObjects:@"=www.kimi.com", @"=kimi.com",
+                @"=kimi.moonshot.cn", nil], @"full",
+            [NSArray array], @"signal",
+            [NSArray arrayWithObjects:@"kimi.com", @"moonshot.cn", nil], @"nav",
+            [NSArray array], @"sub", nil],
+            @"kimi",
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSArray arrayWithObjects:@"=gemini.google.com", nil], @"full",
+            [NSArray arrayWithObjects:@"=accounts.google.com",
+                @"=accounts.youtube.com", nil], @"signal",
+            [NSArray arrayWithObjects:@"=gemini.google.com",
+                @"=accounts.google.com", @"=accounts.youtube.com",
+                @"=myaccount.google.com", @"=www.google.com", nil], @"nav",
+            [NSArray array], @"sub", nil],
+            @"gemini",
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSArray arrayWithObjects:@"=chatgpt.com", @"=www.chatgpt.com",
+                @"=chat.openai.com", nil], @"full",
+            [NSArray arrayWithObjects:@"=auth.openai.com", @"=auth0.openai.com",
+                @"=accounts.google.com", @"=accounts.youtube.com",
+                @"=appleid.apple.com", @"=login.microsoftonline.com",
+                @"=login.live.com", nil], @"signal",
+            [NSArray arrayWithObjects:@"chatgpt.com", @"=chat.openai.com",
+                @"=auth.openai.com", @"=auth0.openai.com",
+                @"=accounts.google.com", @"=accounts.youtube.com",
+                @"=appleid.apple.com", @"=login.microsoftonline.com",
+                @"=login.live.com", nil], @"nav",
+            [NSArray array], @"sub", nil],
+            @"chatgpt",
+        [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSArray arrayWithObjects:@"=www.qianwen.com", @"=qianwen.com", nil], @"full",
+            [NSArray arrayWithObjects:@"=passport.qianwen.com",
+                @"=passport.aliyun.com", @"=account.aliyun.com",
+                @"=appleid.apple.com", @"=login.taobao.com",
+                @"=oauth.taobao.com", @"=auth.alipay.com",
+                @"=openauth.alipay.com", nil], @"signal",
+            [NSArray arrayWithObjects:@"qianwen.com", @"=tongyi.aliyun.com",
+                @"=passport.aliyun.com", @"=account.aliyun.com",
+                @"=appleid.apple.com", @"=login.taobao.com",
+                @"=oauth.taobao.com", @"=auth.alipay.com",
+                @"=openauth.alipay.com", nil], @"nav",
+            [NSArray array], @"sub", nil],
+            @"qianwen",
+        nil] retain];
+    }
+    return table;
+}
+static NSString *daNormHost(id h) {
+    if (![h isKindOfClass:[NSString class]]) return nil;
+    NSString *s = [h lowercaseString];
+    while ([s hasSuffix:@"."]) s = [s substringToIndex:[s length] - 1];
+    return [s length] ? s : nil;
+}
+static BOOL daHostMatches(NSString *host, NSArray *entries) {
+    host = daNormHost(host);
+    if (!host || ![entries isKindOfClass:[NSArray class]]) return NO;
+    for (NSUInteger i = 0; i < [entries count]; i++) {
+        id e = [entries objectAtIndex:i];
+        if (![e isKindOfClass:[NSString class]] || ![e length]) continue;
+        if ([e hasPrefix:@"="]) {
+            if ([host isEqualToString:[e substringFromIndex:1]]) return YES;
+        } else if ([host isEqualToString:e] ||
+                   [host hasSuffix:[@"." stringByAppendingString:e]]) return YES;
+    }
+    return NO;
+}
+/* 桥消息 data 统一类型守卫:WKScriptMessage body 只能是
+   NSString/NSNumber/NSDate/NSArray/NSDictionary/NSNull,但字段级
+   类型不可信(state 给 NSNumber、remaining 给 NSDictionary 等
+   曾可让 isEqualToString:/integerValue 打到不响应选择子的对象上
+   崩溃)。入口深清洗:只留字符串/数字/字符串键字典/数组,NSDate
+   转时间戳数字,NSNull 与其它类型丢弃;深度/条数封顶防嵌套与
+   巨数组拖垮原生。字符串不截断(附件 dataURL 本就大)。 */
+static id daSanitizeBridgeData(id v, NSUInteger depth) {
+    if ([v isKindOfClass:[NSString class]] ||
+        [v isKindOfClass:[NSNumber class]]) return v;
+    if ([v isKindOfClass:[NSDate class]])
+        return [NSNumber numberWithDouble:[v timeIntervalSince1970]];
+    if (depth >= 10) return nil;
+    if ([v isKindOfClass:[NSArray class]]) {
+        NSMutableArray *out = [NSMutableArray array];
+        NSUInteger n = [v count]; if (n > 8192) n = 8192;
+        for (NSUInteger i = 0; i < n; i++) {
+            id s = daSanitizeBridgeData([v objectAtIndex:i], depth + 1);
+            if (s) [out addObject:s];
+        }
+        return out;
+    }
+    if ([v isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *out = [NSMutableDictionary dictionary];
+        NSArray *keys = [v allKeys];
+        NSUInteger n = [keys count]; if (n > 512) n = 512;
+        for (NSUInteger i = 0; i < n; i++) {
+            id k = [keys objectAtIndex:i];
+            if (![k isKindOfClass:[NSString class]]) continue;
+            id s = daSanitizeBridgeData([v objectForKey:k], depth + 1);
+            if (s) [out setObject:s forKey:k];
+        }
+        return out;
+    }
+    return nil;
+}
+static NSString *daStrOrNil(id v) {
+    return [v isKindOfClass:[NSString class]] ? v : nil;
+}
+/* 数字字段守卫:只认 NSNumber/数字字符串,NaN/Inf 一律无效,
+   字典/数组打 doubleValue/integerValue 的崩溃路在此截断。 */
+static BOOL daNumValue(id v, double *out) {
+    double d;
+    if ([v isKindOfClass:[NSNumber class]] ||
+        [v isKindOfClass:[NSString class]]) d = [v doubleValue];
+    else return NO;
+    if (d != d || d > 1.7976931348623157e308 ||
+        d < -1.7976931348623157e308) return NO;
+    if (out) *out = d;
+    return YES;
+}
+
 @interface DAClaudeInterface (DAAuditInvalidate)
 - (void)invalidateAudit;
 @end
@@ -75,11 +239,106 @@ static CGAffineTransform daIdentity337(void) {
 - (void)showLoginStatus424:(NSString *)text retry:(BOOL)retry;
 - (void)hideLoginStatus424;
 - (void)loginWatchdog424;
+/* 桥来源白名单:三档表查询/注入域名守卫/拦截日志/外链外开 */
+- (NSDictionary *)allowlistEntry;
+- (BOOL)host:(NSString *)host inTier:(NSString *)tier;
+- (NSString *)guardedBridgeJS:(NSString *)js;
+- (void)logBridgeDrop:(NSString *)why host:(NSString *)host action:(NSString *)action;
+- (void)openExternalURL:(NSURL *)url why:(NSString *)why;
 @end
 
 @implementation DAWebBridge
 @synthesize provider=_provider, delegate=_delegate, webView=_webView,
             conversations=_conversations, sideItems=_sideItems, currentConversationId=_currentConversationId, presenter=_presenter;
+
+/* 桥来源白名单:本家三档表;未知 provider 兜底只认 homeURL host
+   (精确 full/nav,无 signal/sub),新家忘了登记也不会裸奔。 */
+- (NSDictionary *)allowlistEntry {
+    NSString *pid = [[_provider providerId] lowercaseString];
+    NSDictionary *entry = pid ? [daAllowlistTable() objectForKey:pid] : nil;
+    if (entry) return entry;
+    NSString *home = daNormHost([[NSURL URLWithString:
+        [_provider homeURL] ?: @""] host]);
+    NSArray *only = home ? [NSArray arrayWithObject:
+        [@"=" stringByAppendingString:home]] : [NSArray array];
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        only, @"full", [NSArray array], @"signal",
+        only, @"nav", [NSArray array], @"sub", nil];
+}
+- (BOOL)host:(NSString *)host inTier:(NSString *)tier {
+    return daHostMatches(host, [[self allowlistEntry] objectForKey:tier]);
+}
+/* 注入侧域名守卫:WKUserScript 无域名过滤,桥 JS 包一层 host 检查,
+   非白名单页面(外链/广告 iframe/被劫持跳转)桥根本不运行,
+   不刮取、不 post;收消息侧 securityOrigin 校验是第二道。
+   主 frame 认 full+signal(登录页要能 post needLogin),子 frame
+   只认 sub(Muse 明确子域,其余六家为空=子 frame 不运行)。
+   名单条目全是代码内常量,拼 JS 前仍逐字校验字符集防注入。 */
+- (NSString *)guardedBridgeJS:(NSString *)js {
+    if (![js length]) return js;
+    NSDictionary *entry = [self allowlistEntry];
+    NSMutableArray *mainList = [NSMutableArray array];
+    [mainList addObjectsFromArray:[entry objectForKey:@"full"] ?: [NSArray array]];
+    [mainList addObjectsFromArray:[entry objectForKey:@"signal"] ?: [NSArray array]];
+    NSArray *lists[2] = { mainList, [entry objectForKey:@"sub"] ?: [NSArray array] };
+    NSMutableString *listsJS[2];
+    for (int li = 0; li < 2; li++) {
+        listsJS[li] = [NSMutableString stringWithString:@"["];
+        BOOL first = YES;
+        for (NSUInteger i = 0; i < [lists[li] count]; i++) {
+            NSString *e = [lists[li] objectAtIndex:i];
+            if (![e isKindOfClass:[NSString class]] || ![e length]) continue;
+            BOOL safe = YES;
+            for (NSUInteger c = 0; c < [e length]; c++) {
+                unsigned short ch = [e characterAtIndex:c]; /* 桩头无unichar */
+                if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+                      ch == '.' || ch == '-' || ch == '=')) { safe = NO; break; }
+            }
+            if (!safe) continue;
+            [listsJS[li] appendFormat:@"%@'%@'", first ? @"" : @",", e];
+            first = NO;
+        }
+        [listsJS[li] appendString:@"]"];
+    }
+    return [NSString stringWithFormat:
+        @";(function(){var h='';try{h=String(location.hostname||'').toLowerCase()}"
+        @"catch(e){}var inF=false;try{inF=window!==window.top}catch(e){inF=true}"
+        @"var list=inF?%@:%@;var pass=false;"
+        @"for(var i=0;i<list.length;i++){var d=list[i];"
+        @"if(d.charAt(0)==='='){if(h===d.slice(1)){pass=true;break}}"
+        @"else if(h===d||h.slice(-(d.length+1))==='.'+d){pass=true;break}}"
+        @"if(!pass)return;\n%@\n})();",
+        listsJS[1], listsJS[0], js];
+}
+/* 被拦只记 host/scheme 与 action,不记完整 URL/query(OAuth token
+   不进日志);同组合只记一次防广告 iframe 刷爆日志,真机据此补名单。 */
+- (void)logBridgeDrop:(NSString *)why host:(NSString *)host action:(NSString *)action {
+    static NSMutableSet *seen = nil;
+    if (!seen) seen = [[NSMutableSet alloc] init];
+    NSString *key = [NSString stringWithFormat:@"%@|%@|%@|%@",
+        [_provider providerId] ?: @"?", why ?: @"",
+        host ?: @"(空)", action ?: @""];
+    if ([seen containsObject:key]) return;
+    if ([seen count] > 256) [seen removeAllObjects];
+    [seen addObject:key];
+    DABootLog([NSString stringWithFormat:@"桥白名单拦截 %@ %@ host=%@ action=%@",
+        [_provider providerId], why, host ?: @"(空)", action ?: @"-"]);
+}
+/* 外链/登录层 scheme 跳转改走系统浏览器/App,不进 AI WebView 同桥
+   加载;只记 host 不记完整 URL。 */
+- (void)openExternalURL:(NSURL *)url why:(NSString *)why {
+    if (!url) return;
+    DABootLog([NSString stringWithFormat:@"桥白名单外开 %@ %@ scheme=%@ host=%@",
+        [_provider providerId], why,
+        [[url scheme] lowercaseString] ?: @"?", [url host] ?: @"-"]);
+    id app = [UIApplication sharedApplication];
+    if ([app respondsToSelector:@selector(openURL:options:completionHandler:)])
+        ((void (*)(id, SEL, id, id, id))objc_msgSend)(app,
+            @selector(openURL:options:completionHandler:),
+            url, [NSDictionary dictionary], nil);
+    else if ([app respondsToSelector:@selector(openURL:)])
+        [app openURL:url];
+}
 
 - (id)initWithProvider:(DAProvider *)provider delegate:(id<DAWebBridgeDelegate>)delegate {
     self = [super init];
@@ -145,7 +404,10 @@ static CGAffineTransform daIdentity337(void) {
             NSString *js = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
             if (!js) NSLog(@"DAWebBridge: bridge js missing for %@", provider.providerId);
             if (js) {
-                WKUserScript *script = [[WKUserScript alloc] initWithSource:js
+                /* 桥白名单:注入先套域名守卫,非白名单页面桥不运行;
+                   Muse 子框架同注保留,但守卫只放 sub 明确子域 */
+                WKUserScript *script = [[WKUserScript alloc]
+                    initWithSource:[self guardedBridgeJS:js]
                     injectionTime:(_isMuse318 ? WKUserScriptInjectionTimeAtDocumentStart
                                                : WKUserScriptInjectionTimeAtDocumentEnd)
                     forMainFrameOnly:(_isMuse318 ? NO : YES)]; /* build320 Muse桥documentStart+子框架同注(聊天若在iframe主框架刮空),五家DocumentEnd主框架不动 */
@@ -1301,7 +1563,9 @@ _loginVisible = YES;
         NSString *js = path ? [NSString stringWithContentsOfFile:path
             encoding:NSUTF8StringEncoding error:nil] : nil;
         if (js) {
-            WKUserScript *script = [[WKUserScript alloc] initWithSource:js
+            /* 桥白名单:后台删除任务桥同套域名守卫,不裸注 */
+            WKUserScript *script = [[WKUserScript alloc]
+                initWithSource:[self guardedBridgeJS:js]
                 injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
                 forMainFrameOnly:YES];
             [_taskUcc332 addUserScript:script];
@@ -2208,6 +2472,50 @@ _loginVisible = YES;
 }
 
 #pragma mark - WKNavigationDelegate
+/* 桥白名单导航隔离:主 frame 只加载 nav 档 host(官方聊天/第一方
+   子域/已知登录 OAuth),外链/广告跳转/被劫持重定向不进 AI
+   WebView 同桥加载——用户在登录层点开的 https 外链改走系统
+   浏览器,程序化跳转直接拦截。子 frame 不拦(验证码/SSO iframe
+   靠它工作,且子 frame 消息不被信任,见收消息校验)。
+   about/blob 放行(空页/媒体预览,origin 无 host 或继承创建者,
+   伪造不了桥消息);data/javascript/file 主 frame 拦截。
+   非 http(s) scheme(支付宝/微信等登录 App 跳转)只在登录层
+   可见时外开,后台页面程序化唤起其它 App 一律拦截。 */
+- (void)webView:(WKWebView *)wv
+    decidePolicyForNavigationAction:(WKNavigationAction *)action
+    decisionHandler:(void (^)(WKNavigationActionPolicy))handler {
+    NSURL *url = [[action request] URL];
+    WKFrameInfo *target = [action targetFrame];
+    if (target && ![target isMainFrame]) {
+        handler(WKNavigationActionPolicyAllow); return;
+    }
+    NSString *scheme = [[url scheme] lowercaseString];
+    if (!url || [scheme isEqualToString:@"about"] ||
+        [scheme isEqualToString:@"blob"]) {
+        handler(WKNavigationActionPolicyAllow); return;
+    }
+    if ([scheme isEqualToString:@"https"] ||
+        [scheme isEqualToString:@"http"]) {
+        if ([self host:[url host] inTier:@"nav"]) {
+            handler(WKNavigationActionPolicyAllow); return;
+        }
+        handler(WKNavigationActionPolicyCancel);
+        [self logBridgeDrop:@"主frame导航非白名单" host:[url host] action:nil];
+        /* 只有用户亲手点开的 https 外链才外开;http 不外开防降级,
+           程序化/重定向到外站不把用户甩出 App */
+        if ([scheme isEqualToString:@"https"] && _loginVisible &&
+            [action navigationType] == WKNavigationTypeLinkActivated)
+            [self openExternalURL:url why:@"用户点开外链"];
+        return;
+    }
+    handler(WKNavigationActionPolicyCancel);
+    [self logBridgeDrop:@"主frame导航非http(s)" host:scheme action:nil];
+    if (_loginVisible &&
+        ![scheme isEqualToString:@"javascript"] &&
+        ![scheme isEqualToString:@"data"] &&
+        ![scheme isEqualToString:@"file"])
+        [self openExternalURL:url why:@"登录层scheme跳转"];
+}
 - (void)webView:(WKWebView *)wv didFinishNavigation:(WKNavigation *)nav {
     daHostKillWKAccessory314(wv);
     if (wv == _taskWeb332) { /* build332 后台通道就绪刷删除队列,不走聊天afterLoad */
@@ -2312,8 +2620,25 @@ _loginVisible = YES;
 }
 - (WKWebView *)webView:(WKWebView *)wv createWebViewWithConfiguration:(WKWebViewConfiguration *)config
     forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
+    /* 桥白名单新窗口隔离:此前任何 target=_blank/window.open 都同
+       WebView 加载,外链页与桥同住。现 nav 档内(OAuth 弹窗等)
+       才在发起的 WebView 内续走登录流程(后台任务页弹窗不再
+       劫持展示页);非白名单不加载,登录层可见时 https 外开。 */
     NSURLRequest *req = [action request];
-    if (req) [_webView loadRequest:req];
+    NSURL *url = [req URL];
+    NSString *scheme = [[url scheme] lowercaseString];
+    if (([scheme isEqualToString:@"https"] ||
+         [scheme isEqualToString:@"http"]) &&
+        [self host:[url host] inTier:@"nav"]) {
+        [wv loadRequest:req];
+        return nil;
+    }
+    if (url) {
+        [self logBridgeDrop:@"新窗口非白名单" host:[url host] ?: scheme
+                     action:nil];
+        if ([scheme isEqualToString:@"https"] && _loginVisible)
+            [self openExternalURL:url why:@"新窗口外链"];
+    }
     return nil;
 }
 - (void)webView:(WKWebView *)wv runJavaScriptAlertPanelWithMessage:(NSString *)message
@@ -2334,9 +2659,14 @@ _loginVisible = YES;
     if ([_coverShots objectForKey:key]) { [self coverTouch347:key]; return; } /* build347 LRU命中续命 */
     if ([_coverShotBusy containsObject:key]) return;
     if ([_coverShotBusy count] >= 16) return; /* build347 在飞截图上限防堆积 */
-    double x = [[data objectForKey:@"x"] doubleValue], y = [[data objectForKey:@"y"] doubleValue];
-    double w = [[data objectForKey:@"w"] doubleValue], hh = [[data objectForKey:@"h"] doubleValue];
-    double vw = [[data objectForKey:@"vw"] doubleValue], vh = [[data objectForKey:@"vh"] doubleValue];
+    /* 类型守卫:坐标字段给字典/数组时 doubleValue 会崩,先验后用 */
+    double x, y, w, hh, vw, vh;
+    if (!daNumValue([data objectForKey:@"x"], &x) ||
+        !daNumValue([data objectForKey:@"y"], &y) ||
+        !daNumValue([data objectForKey:@"w"], &w) ||
+        !daNumValue([data objectForKey:@"h"], &hh) ||
+        !daNumValue([data objectForKey:@"vw"], &vw) ||
+        !daNumValue([data objectForKey:@"vh"], &vh)) return;
     CGRect b = [_webView bounds];
     if (w < 40 || hh < 28 || vw < 50 || vh < 50 || b.size.width < 50) return;
     double sx = b.size.width / vw, sy = b.size.height / vh;
@@ -2395,10 +2725,51 @@ _loginVisible = YES;
     id body = [message body];
     if (![body isKindOfClass:[NSDictionary class]]) return;
     id actionObj349 = [body objectForKey:@"action"];
-    if (![actionObj349 isKindOfClass:[NSString class]]) return; /* build349 类型守卫 */
+    if (![actionObj349 isKindOfClass:[NSString class]] ||
+        ![actionObj349 length] || [actionObj349 length] > 64) return; /* build349 类型守卫 */
     if ([message webView] != _webView && [message webView] != _taskWeb332) return; /* build349 未知页不串主路 */
     NSString *action = actionObj349;
-    id data = [body objectForKey:@"data"];
+    /* 桥白名单来源校验:messageHandler 在任何 frame/页面都可达,
+       注入守卫之外再验 securityOrigin + 主 frame——
+       主 frame full 档全权;signal 档(登录/OAuth 页)只许登录
+       信号;子 frame 仅 Muse sub 明确子域且禁会话/侧栏/登录/
+       删除类;非 https origin 一律不认。任一不合直接丢弃。 */
+    WKFrameInfo *frameInfo = [message frameInfo];
+    WKSecurityOrigin *origin = frameInfo ? [frameInfo securityOrigin] : nil;
+    NSString *originHost = origin ? [origin host] : nil;
+    if (!origin || ![[origin protocol] isEqualToString:@"https"]) {
+        [self logBridgeDrop:@"非https origin" host:originHost action:action];
+        return;
+    }
+    if ([frameInfo isMainFrame]) {
+        if (![self host:originHost inTier:@"full"]) {
+            BOOL signalOK = [self host:originHost inTier:@"signal"] &&
+                ([action isEqualToString:@"needLogin"] ||
+                 [action isEqualToString:@"loginBlocked"] ||
+                 [action isEqualToString:@"diagnostic"]);
+            if (!signalOK) {
+                [self logBridgeDrop:@"主frame非白名单" host:originHost
+                             action:action];
+                return;
+            }
+        }
+    } else {
+        if (![self host:originHost inTier:@"sub"] ||
+            [action isEqualToString:@"conversations"] ||
+            [action isEqualToString:@"sideItems"] ||
+            [action isEqualToString:@"needLogin"] ||
+            [action isEqualToString:@"loggedIn"] ||
+            [action isEqualToString:@"loginBlocked"] ||
+            [action isEqualToString:@"deleteResult"] ||
+            [action isEqualToString:@"clearAllProgress"]) {
+            [self logBridgeDrop:@"子frame不放行" host:originHost
+                         action:action];
+            return;
+        }
+    }
+    /* data 入口深清洗(类型守卫):非预期类型丢弃不崩溃,后续各
+       分支只面对 NSString/NSNumber/NSArray/NSDictionary */
+    id data = daSanitizeBridgeData([body objectForKey:@"data"], 0);
     /* build334 后台任务通道早路由:只认删除结果/清除进度,其余
        (消息/会话/登录态/诊断/错误)一律不进展示模型与登录判定,
        登录态以展示浏览器为准;验证码/401只明示删除失败走左页。
@@ -2591,7 +2962,8 @@ _loginVisible = YES;
                 on:([on isKindOfClass:[NSNumber class]] && [on boolValue])
                 found:([found isKindOfClass:[NSNumber class]] && [found boolValue])];
     } else if ([action isEqualToString:@"diagnostic"]) {
-        NSString *t = [data isKindOfClass:[NSString class]] ? data : [data description];
+        NSString *t = [data isKindOfClass:[NSString class]] ? data
+            : (data ? [data description] : @"");
         if ([_delegate respondsToSelector:@selector(bridge:diagnostic:)]) [_delegate bridge:self diagnostic:t];
     } else if ([action isEqualToString:@"sendLog"]) {
         NSString *step = [data isKindOfClass:[NSDictionary class]] ? [data objectForKey:@"step"] : nil;
@@ -2738,7 +3110,10 @@ _loginVisible = YES;
             [_delegate bridge:self deleteResult:data];
     } else if ([action isEqualToString:@"clearAllProgress"] && [data isKindOfClass:[NSDictionary class]]) {
         DABootLog([NSString stringWithFormat:@"clearAll %@ %@", _provider.providerId, data]);
-        { NSString *st332 = [data objectForKey:@"state"]; /* build334 修不存在选择子闪退 */
+        /* 类型守卫:state 给 NSNumber/字典时 isEqualToString: 会崩,
+           remaining/failed 给容器时 integerValue 会崩,先验后用 */
+        NSString *st332 = daStrOrNil([data objectForKey:@"state"]) ?: @"";
+        {
           if ([st332 isEqualToString:@"running"]) {
               if (fromTask334) { [self armDeleteGuard332:180 onWeb:_taskWeb332 then:nil];
                   /* build347 进度只续单项无进度看门狗75s,总600s不续期 */
@@ -2748,10 +3123,11 @@ _loginVisible = YES;
               if (fromTask334) [self disarmDeleteGuard332];
               /* build347 done误判门:remaining!=0或failed>0或字段缺失
                  不算成功,降partial转verify,不假成功 */
-              NSInteger rem347 = [data objectForKey:@"remaining"]
-                  ? [[data objectForKey:@"remaining"] integerValue] : -1;
-              NSInteger fail347 = [data objectForKey:@"failed"]
-                  ? [[data objectForKey:@"failed"] integerValue] : -1;
+              double remD347, failD347;
+              NSInteger rem347 = daNumValue([data objectForKey:@"remaining"], &remD347)
+                  ? (NSInteger)remD347 : -1;
+              NSInteger fail347 = daNumValue([data objectForKey:@"failed"], &failD347)
+                  ? (NSInteger)failD347 : -1;
               BOOL gate347 = [st332 isEqualToString:@"done"] &&
                              rem347 == 0 && fail347 == 0;
               if ([st332 isEqualToString:@"done"] && !gate347 &&
@@ -2759,7 +3135,7 @@ _loginVisible = YES;
                   NSMutableDictionary *nd347 =
                       [NSMutableDictionary dictionaryWithDictionary:data];
                   [nd347 setObject:@"partial" forKey:@"state"];
-                  if (![nd347 objectForKey:@"message"])
+                  if (!daStrOrNil([nd347 objectForKey:@"message"]))
                       [nd347 setObject:@"删除结果待回读确认，可重试删除全部"
                                 forKey:@"message"];
                   data = nd347;
@@ -2768,20 +3144,20 @@ _loginVisible = YES;
                   [self finishTask334:[NSDictionary dictionaryWithObjectsAndKeys:
                       @"", @"id",
                       [NSNumber numberWithBool:gate347], @"ok",
-                      st332 ?: @"", @"stage",
+                      st332, @"stage",
                       [NSNumber numberWithInteger:rem347], @"remaining",
                       [NSNumber numberWithInteger:fail347], @"failed",
-                      [data objectForKey:@"message"] ?: @"", @"evidence", nil]];
+                      daStrOrNil([data objectForKey:@"message"]) ?: @"",
+                      @"evidence", nil]];
           } }
         /* build346 unsupported归一partial终态:旧口径VC把非done/partial
            全当running,左卡进度永不终结;文案保留供左卡明示不支持 */
-        if (([[data objectForKey:@"state"] isEqualToString:@"unsupported"] ||
-             [[data objectForKey:@"state"] isEqualToString:@"cancelled"]) &&
-            [data isKindOfClass:[NSDictionary class]]) {
+        if ([st332 isEqualToString:@"unsupported"] ||
+            [st332 isEqualToString:@"cancelled"]) {
             NSMutableDictionary *nd346 =
                 [NSMutableDictionary dictionaryWithDictionary:data];
             [nd346 setObject:@"partial" forKey:@"state"];
-            if (![nd346 objectForKey:@"message"])
+            if (!daStrOrNil([nd346 objectForKey:@"message"]))
                 [nd346 setObject:@"该AI不支持一键删除全部，可多选逐条删除"
                           forKey:@"message"];
             data = nd346;
