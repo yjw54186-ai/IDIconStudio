@@ -50,7 +50,16 @@ NSString *DABootLogPath(void) {
 static NSMutableArray *daLogQueue347 = nil;
 static BOOL daLogFlushArmed347 = NO;
 static NSUInteger daLogDropped347 = 0;
-static NSString *daLogLast347 = nil;
+/* 同文去重环:旧版只认上一条(daLogLast347),两条不同日志交替
+   (A/B/A/B)即可绕过。改最近16条环(行文本+时刻+dup计数),5s内
+   同文只计数不入队;过期再来时先入队一条合并汇总行再入队本行,
+   被合并的条数不静默丢失。键用stage原文(不含时间戳前缀,否则
+   跨秒同文永不命中、5s窗口无意义)。槽内NSString为copy持有,
+   淘汰时release,MRC配平;全部操作在@synchronized内。 */
+static NSString *daLogRecentText347[16];
+static time_t daLogRecentAt347[16];
+static NSUInteger daLogRecentDup347[16];
+static NSUInteger daLogRecentNext347 = 0;
 @interface NSObject (DA347LogFlush)
 - (void)performSelector:(SEL)s withObject:(id)o afterDelay:(double)d;
 + (void)cancelPreviousPerformRequestsWithTarget:(id)t selector:(SEL)s object:(id)o;
@@ -114,34 +123,72 @@ static DA347LogFlusher *daLogFlusher347(void) {
     }
     return f;
 }
+/* 入队一行(调用方持@synchronized):队列上限512、超限丢最旧并
+   记数、丢弃标记行逻辑与build347原版一致,汇总行与本行同走此路。 */
+static void DAEnqueueLog347(NSString *line) {
+    while ([daLogQueue347 count] >= 512) {
+        [daLogQueue347 removeObjectAtIndex:0]; daLogDropped347++;
+    }
+    if (daLogDropped347 && [daLogQueue347 count] == 511) {
+        [daLogQueue347 addObject:[NSString stringWithFormat:
+            @"[build347] log queue dropped %lu oldest lines",
+            (unsigned long)daLogDropped347]];
+        daLogDropped347 = 0;
+    }
+    [daLogQueue347 addObject:line];
+}
 void DABootLog(NSString *stage) {
     char buf[64];
     time_t t = time(NULL);
     struct tm tmv; localtime_r(&t, &tmv);
     strftime(buf, sizeof(buf), "%H:%M:%S", &tmv);
-    NSString *line = [NSString stringWithFormat:@"[%s] %@", buf, stage ? stage : @"(nil)"];
+    NSString *stageText = stage ? stage : @"(nil)";
+    NSString *line = [NSString stringWithFormat:@"[%s] %@", buf, stageText];
     BOOL flushNow = NO, arm = NO;
     @synchronized ([DA347LogFlusher class]) {
         if (!daLogQueue347) daLogQueue347 = [[NSMutableArray alloc] init];
-        /* build347 连续同行去重:同秒同文只记一行,防回调风暴刷盘 */
-        if ([line isEqualToString:daLogLast347]) return;
-        [daLogLast347 release]; daLogLast347 = [line copy];
-        while ([daLogQueue347 count] >= 512) {
-            [daLogQueue347 removeObjectAtIndex:0]; daLogDropped347++;
+        /* 16条环同文去重:5s内同文只计数;过期再来先入队合并
+           汇总行再入队本行。防回调风暴刷盘,A/B交替也绕不过。 */
+        int hit = -1;
+        for (int i = 0; i < 16; i++) {
+            if (daLogRecentText347[i] &&
+                [stageText isEqualToString:daLogRecentText347[i]]) { hit = i; break; }
         }
-        if (daLogDropped347 && [daLogQueue347 count] == 511) {
-            [daLogQueue347 addObject:[NSString stringWithFormat:
-                @"[build347] log queue dropped %lu oldest lines",
-                (unsigned long)daLogDropped347]];
-            daLogDropped347 = 0;
+        NSString *mergedLine = nil;
+        if (hit >= 0) {
+            if (t >= daLogRecentAt347[hit] && t - daLogRecentAt347[hit] < 5) {
+                daLogRecentDup347[hit]++;
+                return;
+            }
+            if (daLogRecentDup347[hit] > 0)
+                mergedLine = [NSString stringWithFormat:
+                    @"[%s] (5s内合并重复 %lu 条) %@", buf,
+                    (unsigned long)daLogRecentDup347[hit], stageText];
+            daLogRecentDup347[hit] = 0;
+            daLogRecentAt347[hit] = t;
+        } else {
+            NSUInteger idx = daLogRecentNext347 % 16;
+            daLogRecentNext347++;
+            /* 淘汰槽若有待报dup,先补一条汇总行再换入新文,不静默丢数 */
+            if (daLogRecentText347[idx] && daLogRecentDup347[idx] > 0)
+                mergedLine = [NSString stringWithFormat:
+                    @"[%s] (5s内合并重复 %lu 条) %@", buf,
+                    (unsigned long)daLogRecentDup347[idx],
+                    daLogRecentText347[idx]];
+            [daLogRecentText347[idx] release];
+            daLogRecentText347[idx] = [stageText copy];
+            daLogRecentAt347[idx] = t;
+            daLogRecentDup347[idx] = 0;
         }
-        [daLogQueue347 addObject:line];
+        if (mergedLine) DAEnqueueLog347(mergedLine);
+        DAEnqueueLog347(line);
         flushNow = [daLogQueue347 count] >= 32;
         if (!flushNow && !daLogFlushArmed347) {
             daLogFlushArmed347 = YES; arm = YES;
         }
     }
-    NSLog(@"DABoot %@", line);
+    /* 每行NSLog已删:热路径逐行打系统日志是卡顿源,文件日志
+       (boot-log.txt)本身即证据,不需要再镜像一份到NSLog。 */
     if (flushNow || ![NSThread isMainThread]) {
         /* build348 cancel只在主线程(runloop属主),非主直接刷 */
         if ([NSThread isMainThread])

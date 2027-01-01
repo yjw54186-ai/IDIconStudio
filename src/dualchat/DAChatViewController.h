@@ -15,6 +15,7 @@
     double _genStart337; BOOL _webDirty337; /* build337 思考计时起点/网页展开期UI脏标记 */
     NSInteger _revealDispThinkLen337; NSUInteger _revealDispThinkHash337; NSInteger _revealThinkLen337; /* build337 disp缓存键含thinking */
     BOOL _generating;
+    double _lastProgress443; BOOL _bridgeGen443; double _sendBase443; /* 桥进展心跳/生成态/本轮发送时刻(epoch) */
     NSString *_blockHint422; double _blockAt422; /* build422 最近阻断原因(验证码/登录/网络)供网页层看门狗分类 */
     BOOL _loggedInKnown; BOOL _loggedIn; double _loginEvidenceAt289; /* build289 */
     BOOL _nearBottom;
@@ -88,9 +89,26 @@
 - (NSString *)latestBlockHint; /* build422 120s内阻断原因,无则空 */
 - (void)hostScrapeNow; /* build422 看门狗重刮(不切页不刷会话列表) */
 - (NSInteger)hostRetryPending; /* build422 幂等重试:0无待发 1已发送证据 2已重发失败条 3在途 */
+- (NSInteger)hostRetryPending443:(NSString *)turnId; /* 重发带网页 turnId,回执按 id 挂气泡 */
+/* 生成进展出口(桥 lastProgressAt443/bridgeGenerating443 转发):
+   长回复看门狗按「距上次进展」判,不按发送起总时长硬杀。
+   hostProgressAge443 回秒数,-1=本轮发送后尚无进展证据(旧进展
+   不冒充本轮);hostLastProgressAt443 为 epoch 秒,0=无。 */
+- (double)hostProgressAge443;
+- (double)hostLastProgressAt443;
+- (BOOL)hostBridgeGenerating443;
+/* 上次已知登录态(-1 从未确认/0 未登录/1 已登录)+确认时刻 epoch;
+   当前态未知时供宿主展示「上次已知(时间)」,不得当当前态。 */
+- (NSInteger)hostLastKnownLogin443;
+- (double)hostLastKnownLoginAt443;
+/* 定案发送失败队列(队列丢弃/附件超限/看门狗定案),宿主轮询取走
+   后按 turnId 回网页气泡明示失败可重试;每项 {turnId,method,detail} */
+- (NSArray *)hostTakeSendFailures443;
 /* 宿主输入框驱动 */
 - (void)hostSendText:(NSString *)text;
 - (void)hostSendText:(NSString *)text files:(NSArray *)files; /* build300 文字可空,附件随发 */
+- (void)hostSendText:(NSString *)text turnId:(NSString *)turnId;
+- (void)hostSendText:(NSString *)text files:(NSArray *)files turnId:(NSString *)turnId;
 - (void)hostStop;
 - (void)hostOpenAttachment;      /* 网页文件输入(附件进网页) */
 - (BOOL)hostThinkingOn; - (BOOL)hostWebOn;

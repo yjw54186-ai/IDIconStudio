@@ -46,24 +46,41 @@ extension View {
     func dawnHit44() -> some View {
         frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
     }
-    /// 液态玻璃:iOS26 用系统 glassEffect(可交互折射),CodaCore
-    /// 低部署目标下守卫;低版本降级为超薄材质+顶部高光描边。
-    @ViewBuilder
+    /// 液态玻璃:跟随全局开关 ce.theme.glass(网页「液态玻璃
+    /// 效果」开关落盘同一键,默认开);关时降为普通半透明
+    /// 材质,与全界面关玻璃口径一致。开时 iOS26 用系统
+    /// glassEffect(可交互折射),低版本超薄材质+高光描边。
     func dawnLiquidGlass(cornerRadius: CGFloat,
                          tint: Color = .clear) -> some View {
-        if #available(iOS 26.0, *) {
+        modifier(DawnLiquidGlassModifier(cornerRadius: cornerRadius,
+                                         tint: tint))
+    }
+}
+
+/// 玻璃开关必须用 @AppStorage 观察:开关变化时已打开的
+/// 播放器立即跟随,不用重开。
+private struct DawnLiquidGlassModifier: ViewModifier {
+    var cornerRadius: CGFloat
+    var tint: Color = .clear
+    @AppStorage("ce.theme.glass") private var glassEnabled = true
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if glassEnabled, #available(iOS 26.0, *) {
             // build431 统一液态玻璃:主题色只作玻璃 tint,不在玻璃
             // 下垫 card 色板(黑/灰底+色块断层/灰边根源)
             // .regular 由系统按「设置>显示与亮度>Liquid Glass」
             // 滑杆(透明↔色调)及降低透明度自动渲染,不写死 .clear
-            self.glassEffect(.regular.tint(tint).interactive(),
+            content.glassEffect(.regular.tint(tint).interactive(),
                              in: RoundedRectangle(cornerRadius: cornerRadius,
                                                   style: .continuous))
         } else {
-            self.background(tint,
-                            in: RoundedRectangle(cornerRadius: cornerRadius,
-                                                 style: .continuous))
-                .background(.ultraThinMaterial,
+            // 关玻璃时不用 ultraThinMaterial:面板盖在旋转封面/
+            // 歌词上,实时背景模糊每帧重算,展开/收起必掉帧
+            // (日志 glass=false)。改近不透明实底,视觉仍是
+            // 主题色面板,切换只走合成层动画。
+            content.background(Color(uiColor: UIColor(tint)
+                                        .withAlphaComponent(0.96)),
                             in: RoundedRectangle(cornerRadius: cornerRadius,
                                                  style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: cornerRadius,
@@ -74,6 +91,9 @@ extension View {
                         lineWidth: 1))
         }
     }
+}
+
+extension View {
     @ViewBuilder
     func dawnSheetStyle() -> some View {
         if #available(iOS 16.4, *) {
@@ -259,9 +279,7 @@ public enum IDDawnPlayerBridge {
         let pic = t.album.picUrl ?? ""
         if !pic.isEmpty, pic != warmedCover {
             warmedCover = pic
-            if let big = pic.resizedImageURL(512) {
-                Task { _ = await ImageCache.shared.image(for: big) }
-            }
+            Task { _ = await dawnCoverImage(pic: pic) }
             // build431:封面背景色场提前算好缓存,点开播放器首帧
             // 直接铺渲染背景,不再先灰一帧等异步加载。
             DawnCoverArtCache.prewarm(key: pic)
@@ -561,6 +579,52 @@ fileprivate struct DawnCoverArt: Identifiable {
     }()
 }
 
+/// 大封面多档兜底:512 档 404/失败时依次降 300/256/128
+/// 与原图,不直接落占位图。CDN 某些尺寸档不存在是常事,
+/// 单档失败不等于没封面。
+@MainActor
+fileprivate func dawnCoverImage(pic: String) async -> UIImage? {
+    var urls: [URL] = []
+    for size in [512, 300, 256, 128] {
+        if let url = pic.resizedImageURL(size), !urls.contains(url) {
+            urls.append(url)
+        }
+    }
+    if let url = URL(string: pic), !urls.contains(url) {
+        urls.append(url)
+    }
+    for url in urls {
+        if Task.isCancelled { return nil }
+        if let image = await ImageCache.shared.image(for: url) {
+            return image
+        }
+    }
+    return nil
+}
+
+/// 大封面视图:走多档兜底加载,全部失败才显示占位;
+/// 切歌按 pic 重新加载,旧图不串到新曲。
+private struct DawnFallbackCoverView<Placeholder: View>: View {
+    let pic: String
+    @ViewBuilder var placeholder: () -> Placeholder
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: pic) {
+            image = nil
+            let loaded = await dawnCoverImage(pic: pic)
+            if !Task.isCancelled { image = loaded }
+        }
+    }
+}
+
 /// build431 封面背景缓存:顶部胶囊 tick 时预热当前曲色场,
 /// 播放器打开首帧同步取用;切歌预热新曲,旧层交叉淡化不变。
 @MainActor
@@ -574,12 +638,12 @@ fileprivate enum DawnCoverArtCache {
     static func prewarm(key: String) {
         guard !key.isEmpty, art?.key != key, warming != key,
               UserDefaults.standard.bool(
-                forKey: "id.player.coverBackground.v1"),
-              let url = key.resizedImageURL(512) ?? URL(string: key)
+                forKey: "id.player.coverBackground.v1")
         else { return }
         warming = key
         Task { @MainActor in
-            let image = await ImageCache.shared.image(for: url)
+            // 512 档失败降档兜底,封面背景不因单档 404 缺席
+            let image = await dawnCoverImage(pic: key)
             if warming == key { warming = "" }
             if let image {
                 art = DawnCoverArt.make(key: key, cover: image)
@@ -651,6 +715,9 @@ public struct IDDawnPlayerView: View {
     // 旋转锚点:起转时刻与当时角度,停转时按流逝时间算回当前角
     @State private var spinAnchorDate: Date? = nil
     @State private var spinAnchorAngle: Double = 0
+    // 起转代次:冻结后下一 runloop 才真正起动画(见 updateSpin),
+    // 代次对不上说明期间已暂停/收起/重启,旧的延迟起转作废
+    @State private var spinGeneration = 0
     @State private var scrubFrac: Double? = nil
     // build429:··· 播放选项 / 点封面选样式,两块液态玻璃浮层
     @State private var showOptions = false
@@ -678,6 +745,9 @@ public struct IDDawnPlayerView: View {
     // 跟随系统深浅时靠它感知外观切换并 reload 主题(build422 漏声明,
     // body 里 onChange(of: colorScheme) 直接编译失败)。
     @Environment(\.colorScheme) private var colorScheme
+    // 进后台系统会撤掉 repeatForever 动画,回前台不会自动恢复,
+    // 且视图没消失不会再走 onAppear——靠 scenePhase 补重启
+    @Environment(\.scenePhase) private var scenePhase
 
     // build422 跟随主题:全部派生自 IDDawnTheme,不再写死绿色
     private var green: Color { theme.accent }
@@ -703,7 +773,11 @@ public struct IDDawnPlayerView: View {
     public var body: some View {
         ZStack {
             bg.ignoresSafeArea()
+            // 封面背景进出子页的淡入淡出只挂在背景层自己身上;
+            // 挂根部会与子页 spring 同时动画同一布局,双弹簧打架掉帧
             coverBackgroundLayer
+                .animation(reduceMotion ? .easeOut(duration: 0.2)
+                                        : DawnMotion.tide, value: page)
             VStack(spacing: 0) {
                 header
                 Group {
@@ -724,9 +798,6 @@ public struct IDDawnPlayerView: View {
                               : theme.mode == 1 ? .light : nil)
         .animation(reduceMotion ? .easeOut(duration: 0.2) : DawnMotion.tide, value: theme.accentHex)
         .animation(reduceMotion ? .easeOut(duration: 0.2) : DawnMotion.tide, value: theme.mode)
-        // 封面背景进出专辑/播放列表页时潮汐淡入淡出
-        .animation(reduceMotion ? .easeOut(duration: 0.2) : DawnMotion.tide,
-                   value: page)
         .animation(reduceMotion ? .easeOut(duration: 0.2) : DawnMotion.tide,
                    value: coverBackground)
         .loginSheet(isPresented: $showLogin)
@@ -787,6 +858,27 @@ public struct IDDawnPlayerView: View {
         .onChange(of: showCoverPicker) { open in
             if !open { updateSpin(force: true) }
         }
+        // 以下都会重建/缩放封面视图,repeatForever 动画随旧视图
+        // 丢弃而锚点还在,不强制重启就一直停着(日志 14:55 开
+        // 播放器后进后台又回前台、14:56 主题/玻璃反复变化):
+        // 歌词展开收起、歌词显隐、选项面板、封面背景、主题色/
+        // 深浅、回前台。全部补强制重锚,角度不跳。
+        .onChange(of: expandedLyrics) { _ in updateSpin(force: true) }
+        .onChange(of: showLyrics) { _ in updateSpin(force: true) }
+        .onChange(of: showOptions) { open in
+            if !open { updateSpin(force: true) }
+        }
+        .onChange(of: coverBackground) { _ in updateSpin(force: true) }
+        .onChange(of: theme.accentHex) { _ in updateSpin(force: true) }
+        .onChange(of: theme.mode) { _ in updateSpin(force: true) }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                updateSpin(force: true)
+            } else {
+                // 进后台先冻结当前角,回前台从该角续转不跳
+                stopSpin()
+            }
+        }
         // 打开转场(快照 morph)期间起的动画会被转场吞掉,转场
         // 结束后补一次强制重启,进播放器自动转、无需手动开关
         .task(id: shouldSpin) {
@@ -807,21 +899,32 @@ public struct IDDawnPlayerView: View {
     }
 
     private func updateSpin(force: Bool = false) {
-        if shouldSpin {
-            if spinAnchorDate != nil {
-                guard force else { return }
-                // 强制重启:先按锚点冻结当前角,再从该角起转,不跳角度
-                stopSpin()
-            }
-            spinAnchorAngle = vinylAngle.truncatingRemainder(dividingBy: 360)
-            spinAnchorDate = Date()
-            vinylAngle = spinAnchorAngle
+        guard shouldSpin else {
+            spinGeneration += 1
+            stopSpin()
+            return
+        }
+        if spinAnchorDate != nil {
+            guard force else { return }
+            // 强制重启:先按锚点冻结当前角,再从该角起转,不跳角度
+            stopSpin()
+        }
+        spinGeneration += 1
+        let generation = spinGeneration
+        spinAnchorAngle = vinylAngle.truncatingRemainder(dividingBy: 360)
+        spinAnchorDate = Date()
+        vinylAngle = spinAnchorAngle
+        // 冻结值与动画目标同帧写入会被 SwiftUI 合并,动画可能
+        // 被吞掉只剩静止角度。下一 runloop 再起 repeatForever,
+        // 先让冻结角真正落到视图上;期间暂停/收起/再次重启
+        // 代次对不上,这次延迟起转自动作废。
+        DispatchQueue.main.async {
+            guard generation == spinGeneration, shouldSpin,
+                  spinAnchorDate != nil else { return }
             withAnimation(.linear(duration: 10)
                 .repeatForever(autoreverses: false)) {
                 vinylAngle = spinAnchorAngle + 360
             }
-        } else {
-            stopSpin()
         }
     }
 
@@ -879,9 +982,7 @@ public struct IDDawnPlayerView: View {
             return
         }
         let key = player.currentTrack?.album.picUrl ?? ""
-        guard !key.isEmpty,
-              let url = key.resizedImageURL(512) ?? URL(string: key)
-        else {
+        guard !key.isEmpty else {
             if !bgLayers.isEmpty { withAnimation(fade) { bgLayers = [] } }
             return
         }
@@ -892,7 +993,7 @@ public struct IDDawnPlayerView: View {
         // 与封面同键(512)走 Coda ImageCache,预热过的基本秒回;
         // 7 秒没回来按加载失败处理,回默认背景,不无限等。
         let image: UIImage? = await withTaskGroup(of: UIImage?.self) { group in
-            group.addTask { await ImageCache.shared.image(for: url) }
+            group.addTask { await dawnCoverImage(pic: key) }
             group.addTask {
                 try? await Task.sleep(nanoseconds: 7_000_000_000)
                 return nil
@@ -918,7 +1019,14 @@ public struct IDDawnPlayerView: View {
         if coverBackground, page == .player {
             ZStack {
                 ForEach(bgLayers) { art in
+                    // 整层色场(双全屏模糊+混合模式+噪点)光栅化成
+                    // 一张纹理,漂移只变换纹理;旧版漂移直接动模糊
+                    // 层,每帧全屏重算 blur,子功能切换必卡。
                     coverArtLayer(art)
+                        .drawingGroup()
+                        .scaleEffect(bgDrift ? 1.10 : 1.04)
+                        .offset(x: bgDrift ? 14 : -14,
+                                y: bgDrift ? -8 : 8)
                         .transition(.opacity)
                 }
             }
@@ -958,8 +1066,7 @@ public struct IDDawnPlayerView: View {
                 Image(uiImage: art.image)
                     .resizable().scaledToFill()
                     .frame(width: w, height: h)
-                    .scaleEffect(bgDrift ? 1.42 : 1.34)
-                    .offset(x: bgDrift ? 16 : -16, y: bgDrift ? -10 : 10)
+                    .scaleEffect(1.38)
                     .blur(radius: 26, opaque: true)
                     .saturation(1.32).contrast(1.06)
                     .opacity(dark ? 0.92 : 0.88)
@@ -968,8 +1075,7 @@ public struct IDDawnPlayerView: View {
                     .resizable().scaledToFill()
                     .frame(width: w, height: h)
                     .scaleEffect(1.65)
-                    .offset(x: bgDrift ? -w * 0.16 : w * 0.16,
-                            y: h * 0.18)
+                    .offset(x: w * 0.16, y: h * 0.18)
                     .blur(radius: 44, opaque: true)
                     .saturation(1.55)
                     .opacity(0.38)
@@ -1313,7 +1419,9 @@ public struct IDDawnPlayerView: View {
                 } else if expandedLyrics {
                     ScrollViewReader { proxy in
                         ScrollView(.vertical, showsIndicators: false) {
-                            VStack(alignment: .leading, spacing: 14 * m.s) {
+                            // Lazy:展开只建可见行,旧版整首歌词
+                            // 一次全建+每 0.5s Timeline 全量重排
+                            LazyVStack(alignment: .leading, spacing: 14 * m.s) {
                                 ForEach(lines.indices, id: \.self) { i in
                                     Text(lines[i].text.isEmpty ? "♪" : lines[i].text)
                                         .font(.system(size: i == idx ? 20 * m.s : 16 * m.s,
@@ -1322,8 +1430,11 @@ public struct IDDawnPlayerView: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .id(i)
+                                        // 只动画自己进出当前行的两行,
+                                        // 不让整首歌词每行都跟 idx 动
                                         .animation(reduceMotion ? .easeOut(duration: 0.15)
-                                                                : DawnMotion.spring, value: idx)
+                                                                : DawnMotion.spring,
+                                                   value: i == idx)
                                 }
                             }
                             .padding(.vertical, 12 * m.s)
@@ -1592,7 +1703,7 @@ public struct IDDawnPlayerView: View {
                 .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 6)
 
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14 * m.s) {
+                    LazyVStack(alignment: .leading, spacing: 14 * m.s) {
                         // 播放顺序
                         VStack(alignment: .leading, spacing: 8 * m.s) {
                             optionSectionTitle("播放顺序", m)
@@ -2082,14 +2193,17 @@ public struct IDDawnPlayerView: View {
                             cornerRadius: CGFloat? = nil,
                             shadow: Bool = true) -> some View {
         Group {
-            if let url, !url.isEmpty {
+            if let url, !url.isEmpty, size >= 200 {
+                // 大封面:512 档失败依次降档兜底,不落占位。
+                DawnFallbackCoverView(pic: url) {
+                    coverPlaceholder(size: size)
+                }
+            } else if let url, !url.isEmpty {
                 // 不用 AsyncImage 下原图:按显示尺寸取 CDN 缩略图
-                // 并吸附到固定档(大封面 512 与预热同键、列表 128),
-                // 走 Coda ImageCache 内存+磁盘缓存,重开/切回同曲
-                // 封面同步命中不闪占位。
+                // 并吸附到固定档(列表 128),走 Coda ImageCache
+                // 内存+磁盘缓存,重开/切回同曲不闪占位。
                 CachedAsyncImage(
-                    url: url.resizedImageURL(size >= 200 ? 512
-                                             : size >= 100 ? 256 : 128)
+                    url: url.resizedImageURL(size >= 100 ? 256 : 128)
                         ?? URL(string: url)
                 ) { coverPlaceholder(size: size) }
             } else {
@@ -2191,7 +2305,8 @@ public struct IDDawnPlayerView: View {
                 Spacer()
             } else if let songs = albumResp?.songs, !songs.isEmpty {
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 2) {
+                    // Lazy:切进专辑页只建可见行,不一次建整张专辑
+                    LazyVStack(spacing: 2) {
                         ForEach(Array(songs.enumerated()), id: \.offset) { i, t in
                             trackRow(index: i + 1, track: t) {
                                 player.play(tracks: songs, source: .album(albumID),
@@ -2268,7 +2383,9 @@ public struct IDDawnPlayerView: View {
             .padding(.horizontal, 28)
 
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 2) {
+                // Lazy:队列/歌单/收藏切换只建可见行,旧版整列
+                // 一次全建(每行封面图任务+阴影),切 tab 必卡
+                LazyVStack(spacing: 2) {
                     switch listTab {
                     case .queue: queueList
                     case .playlists: playlistsList
@@ -2430,7 +2547,7 @@ public struct IDDawnPlayerView: View {
             ForEach(account.userPlaylists) { pl in
                 Button { openPlaylist(pl) } label: {
                     HStack(spacing: 12) {
-                        coverImage(url: pl.coverURL, size: 52)
+                        coverImage(url: pl.coverURL, size: 52, shadow: false)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(pl.name).font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(ink).lineLimit(1)
@@ -2458,7 +2575,7 @@ public struct IDDawnPlayerView: View {
             if let liked = account.likedSongsPlaylist {
                 Button { openPlaylist(liked); listTab = .playlists } label: {
                     HStack(spacing: 12) {
-                        coverImage(url: liked.coverURL, size: 52)
+                        coverImage(url: liked.coverURL, size: 52, shadow: false)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("我喜欢的音乐")
                                 .font(.system(size: 16, weight: .medium))
@@ -2479,7 +2596,7 @@ public struct IDDawnPlayerView: View {
                     withAnimation(reduceMotion ? .easeOut(duration: 0.15) : DawnMotion.spring) { page = .album }
                 } label: {
                     HStack(spacing: 12) {
-                        coverImage(url: al.picUrl, size: 52)
+                        coverImage(url: al.picUrl, size: 52, shadow: false)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(al.name).font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(ink).lineLimit(1)
@@ -2526,7 +2643,10 @@ public struct IDDawnPlayerView: View {
                         .foregroundStyle(isCurrent ? green : sub)
                         .frame(width: 26)
                 } else {
-                    coverImage(url: track.album.picUrl, size: 48)
+                    // 行内小封面不带阴影:每行一次离屏阴影渲染,
+                    // 列表切换/滚动掉帧
+                    coverImage(url: track.album.picUrl, size: 48,
+                               shadow: false)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.name)

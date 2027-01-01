@@ -36,21 +36,6 @@ for f in "$HERE"/src/dualchat/DA*.m; do
   DA_OBJS="$DA_OBJS $o"
 done
 
-# ai.db92 主App真链接NetworkExtension(此前只dlopen,类注册靠运行时碰运气):
-# SDK无NE桩,链接前先生成最小tbd,主App与扩展共用
-mkdir -p "$OUT/NetworkExtension.framework"
-cat > "$OUT/NetworkExtension.framework/NetworkExtension.tbd" <<'TBDEOF'
---- !tapi-tbd
-tbd-version: 4
-targets: [ arm64-ios ]
-install-name: '/System/Library/Frameworks/NetworkExtension.framework/NetworkExtension'
-current-version: 1
-compatibility-version: 1
-exports:
-  - targets: [ arm64-ios ]
-    symbols: [ _OBJC_CLASS_$_NEPacketTunnelProvider, _OBJC_METACLASS_$_NEPacketTunnelProvider ]
-...
-TBDEOF
 mkdir -p "$OUT/WebKit.framework"
 cat > "$OUT/WebKit.framework/WebKit.tbd" <<'TBDEOF'
 --- !tapi-tbd
@@ -68,7 +53,7 @@ echo "== 2. 链接"
 "$CLANG" -target arm64-apple-ios${MIN_IOS} -isysroot "$HERE/sdk" \
   -fuse-ld=lld "$OUT/main.o" "$OUT/ids_store.o" "$OUT/libCEKit.a" $DA_OBJS \
   -F "$OUT" -F "$HERE/sdk/System/Library/Frameworks" \
-  -framework UIKit -framework Foundation -Wl,-needed_framework,NetworkExtension -Wl,-needed_framework,WebKit -lobjc -lsqlite3 \
+  -framework UIKit -framework Foundation -Wl,-needed_framework,WebKit -lobjc -lsqlite3 \
   -Wl,-platform_version,ios,${MIN_IOS},27.0 \
   -Wl,-u,_ce_kit_version -Wl,-u,_ce_kit_motion_duration -Wl,-u,_ce_kit_particle_budget -Wl,-u,_ce_kit_layout_columns -Wl,-u,_ce_kit_spring -Wl,-u,_ids_store_open -Wl,-u,_ids_store_close -Wl,-u,_ids_store_last_error -Wl,-u,_ids_store_schema_version -Wl,-u,_ids_store_checkpoint -Wl,-u,_ids_store_begin -Wl,-u,_ids_store_commit -Wl,-u,_ids_store_rollback -Wl,-u,_ids_kv_set -Wl,-u,_ids_kv_get -Wl,-u,_ids_kv_delete -Wl,-u,_ids_id_upsert -Wl,-u,_ids_id_delete -Wl,-u,_ids_id_count -Wl,-u,_ids_id_list -Wl,-u,_ids_selection_save -Wl,-u,_ids_selection_list -Wl,-u,_ids_selection_load -Wl,-u,_ids_selection_delete -Wl,-u,_ids_binding_set -Wl,-u,_ids_binding_list -Wl,-u,_ids_binding_clear_pack -Wl,-u,_ids_chat_cache_set -Wl,-u,_ids_chat_cache_get -Wl,-u,_ids_chat_cache_clear -Wl,-u,_ids_conv_name_set -Wl,-u,_ids_conv_name_get -Wl,-u,_ids_hidden_add -Wl,-u,_ids_hidden_contains -Wl,-u,_ids_hidden_clear -Wl,-u,_ids_migration_done -Wl,-u,_ids_migration_mark -Wl,-u,_ids_id_delete_bid -Wl,-u,_ids_id_exists -Wl,-u,_ids_id_exists_bid -Wl,-u,_ids_id_clear -Wl,-u,_ids_selection_clear_all -Wl,-u,_ids_binding_delete -Wl,-u,_ids_binding_delete_icon -Wl,-u,_ids_chat_cache_list -Wl,-u,_ids_conv_name_delete -Wl,-u,_ids_conv_name_clear_all -Wl,-u,_ids_conv_name_list -Wl,-u,_ids_hidden_clear_hash -Wl,-u,_ids_hidden_list \
   -Wl,-undefined,dynamic_lookup \
@@ -82,8 +67,11 @@ cp "$HERE/src/Info.plist" "$APP/Info.plist"
 python3 - "$APP/Info.plist" "$HERE/cloud/project.yml" <<'PYEOF'
 import re,sys
 p,y=sys.argv[1],sys.argv[2]; s=open(p).read(); t=open(y).read()
-mv=re.search(r'MARKETING_VERSION:\s*"?([\d.]+)"?',t).group(1)
-cv=re.search(r'CURRENT_PROJECT_VERSION:\s*"?(\d+)"?',t).group(1)
+mvs=re.findall(r'MARKETING_VERSION:\s*"?(\d[\d.]*)"?',t)
+cvs=re.findall(r'CURRENT_PROJECT_VERSION:\s*"?(\d+)"?',t)
+assert len(mvs)==2 and len(set(mvs))==1, f'MARKETING_VERSION 两处不一致: {mvs}'
+assert len(cvs)==2 and len(set(cvs))==1, f'CURRENT_PROJECT_VERSION 两处(主App+LiveActivity)不一致: {cvs}'
+mv,cv=mvs[0],cvs[0]
 s=s.replace('$(MARKETING_VERSION)',mv).replace('$(CURRENT_PROJECT_VERSION)',cv)
 assert '$(' not in s, 'unexpanded plist variable'
 open(p,'w').write(s)
@@ -124,7 +112,7 @@ cp "$HERE/src/muse-avatar.png" "$APP/muse-avatar.png" # Muse官方头像(非主�
 # build375 最开始设计图壁纸背景进包
 cp "$HERE"/src/dualchat/bridge-*.js "$APP/"
 cp "$HERE/src/dualchat/pyrun.js" "$APP/" # build348 Python本地解释器
-# 非 Muse 助手官方图标(商店官方 artwork,除 Muse 外统一头像)
+# 七 AI 图标:Muse 头像单独 muse-avatar.png(上),其余六家官方图标在 aiicons/
 if [ -d "$HERE/src/aiicons" ]; then mkdir -p "$APP/aiicons"; cp "$HERE"/src/aiicons/*.png "$APP/aiicons/"; fi
 # 系统应用真实图标（61张，随包）
 if [ -d "$HERE/src/sysicons" ]; then mkdir -p "$APP/sysicons"; cp "$HERE"/src/sysicons/*.png "$APP/sysicons/"; fi
@@ -142,29 +130,18 @@ else
   echo "== 无 src/webui,跳过 WebUI 进包(原生界面照常)"
 fi
 
-echo "== 3b. 2.7 本地包不含隧道扩展(Network Hub 云编译接入)"
+echo "== 3b. 本地包不含隧道扩展(网络中心已移除)"
 echo "== 4. 打包前校验（防呆：签名工具不弹安装的根源）"
 grep -A1 CFBundleInfoDictionaryVersion "$APP/Info.plist" | grep -q '<string>6.0</string>' \
   || { echo "ERROR: CFBundleInfoDictionaryVersion 必须是 6.0"; exit 1; }
 if find "$APP" -print | LC_ALL=C grep -q '[^ -~]'; then
   echo "ERROR: 包内出现非 ASCII 文件名:"; find "$APP" -print | LC_ALL=C grep '[^ -~]'; exit 1
 fi
-[ "$(ls "$APP/sysicons" | wc -l)" -eq 61 ] || { echo "ERROR: sysicons 不是 61 张"; exit 1; }
+[ "$(ls "$APP/sysicons"/*.png | wc -l)" -eq 61 ] || { echo "ERROR: sysicons 不是 61 张"; exit 1; }
 [ ! -e "$APP/category-apps.json" ] && [ ! -e "$APP/company-apps.json" ] || { echo "ERROR: 种子 json 不应进包(P4 编译期种子)"; exit 1; }
 [ -s "$APP/muse-avatar.png" ] || { echo "ERROR: muse-avatar.png 缺失"; exit 1; }
-[ "$(ls "$APP/aiicons" | wc -l)" -eq 5 ] || { echo "ERROR: aiicons 不是 5 张官方图标"; exit 1; }
-# ai.db92 线路修:NEProxySettings/MTU 选择子全大写段,写错扩展崩溃自动关
-python3 - "$APP/ContainerExporter" <<'PYEOF' || { echo "ERROR: 主App没真链接NetworkExtension ai.db92"; exit 1; }
-import struct,sys
-d=open(sys.argv[1],'rb').read(); ncmds=struct.unpack_from('<I',d,16)[0]; off=32; libs=[]
-for _ in range(ncmds):
-    cmd,size=struct.unpack_from('<II',d,off)
-    if cmd in (0xc,0x80000018,0x8000001f):
-        nameoff=struct.unpack_from('<I',d,off+8)[0]
-        libs.append(d[off+nameoff:off+size].split(b'\0')[0].decode())
-    off+=size
-assert any('NetworkExtension.framework/NetworkExtension' in x for x in libs), libs
-PYEOF
+# 七 AI 图标合计 7 张:aiicons/ 内六家(含千问 ai-qianwen.png)+ 包根 muse-avatar.png(上已校验非空)
+[ "$(ls "$APP/aiicons"/*.png | wc -l)" -eq 6 ] || { echo "ERROR: aiicons 不是 6 张官方图标(七 AI 中除 Muse 外六家)"; exit 1; }
 cd "$OUT"
 zip -qry "$OUT/ContainerExporter-unsigned.ipa" Payload
 echo "== 完成: $OUT/ContainerExporter-unsigned.ipa"

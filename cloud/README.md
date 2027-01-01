@@ -1,107 +1,120 @@
-# IDIconStudio 云编译完整版(含 Network Hub 隧道扩展)
+# IDIconStudio 云编译说明
 
-本地 Linux 包不含隧道扩展;完整版走 GitHub Actions macOS runner 编译,
-产物为**未签名 IPA**,下载回本地用企业/p12 重签(证书不进 CI)。
+完整版走 GitHub Actions macOS runner 编译,产物为**未签名 IPA**
+(`idstudio-unsigned.ipa`),下载回本地用自己的证书签名安装(证书不进 CI)。
 
-**架构(用户拍板)**:浏览器界面 + 最小原生壳。主 App 全屏 WKWebView 跑
-DawnUI 网页界面(`src/webui/` 整目录以 folder reference 随包,保留
-`webui/` 子目录);原生壳保留 ObjC unity 逻辑层 + 六 AI 后台 WKWebView +
-文件/权限;隧道扩展不变。注:`src/webui/` 随本地 build397 落地,
-推送云编译前必须存在,否则 xcodegen 生成工程会因路径缺失失败。
-Network Hub 面板入口在新架构下应由网页界面经 JS→原生桥调用
-`IDNetworkHubBridge.present`;`IDHubEntry.m` 的占位面板挂载届时可删。
+**现状口径**:网络中心(Network Hub)已删除,工程里**没有 PacketTunnel
+隧道扩展 target**,workflow 也不装 Go、不编 xcframework。工程只有两个
+target:主 App + LiveActivity(灵动岛)扩展。主界面为全屏 WKWebView 跑
+网页界面(`src/webui/` 整目录以 folder reference 随包);原生壳保留
+ObjC unity 逻辑层 + 七个 AI(Muse/豆包/DeepSeek/Kimi/Gemini/ChatGPT/
+千问)后台 WKWebView + 文件/权限。仓库根目录下若仍有 `NetworkHub/`
+源码目录,只是历史遗留,`cloud/project.yml` 与 workflow 均不引用它,
+不进 IPA。
 
 ## 文件
 
 | 文件 | 作用 |
 |---|---|
-| `cloud/project.yml` | XcodeGen 工程规格:主 App + PacketTunnel 扩展两个 target |
-| `cloud/build-xcframework.sh` | gomobile 把 Go 隧道核心编成 `HubPacketFlow.xcframework` |
-| `cloud/IDNetworkHubBridge.swift` | 最小 SwiftUI 面板(订阅/节点/开关)+ ObjC 入口 `IDNetworkHubBridge.present` |
-| `cloud/IDHubEntry.m` | 入口挂载(临时方案,见下) |
-| `.github/workflows/networkhub-ipa.yml` | macos-26 上全流程:Go → xcframework → XcodeGen → xcodebuild 未签名 → 组装校验 IPA → 上传 artifact |
+| `cloud/project.yml` | XcodeGen 工程规格:主 App `ContainerExporter` + `IDPlayerLiveActivity` 扩展两个 target |
+| `cloud/IDCodaBridge.swift` | Coda 播放器宿主桥(入口呈现播放器内页) |
+| `cloud/IDDawnPlayer.swift` | 播放器内页,**不在主 target 内**,由 workflow 注入 CodaCore 模块(见下) |
+| `cloud/IDAvatarBridge.swift` | 自定义头像原生桥（另含旧证书数据启动清理） |
+| `cloud/IDLiveActivityManager.swift` | 灵动岛实时活动管理(主 App 侧) |
+| `cloud/LiveActivity/` | LiveActivity 扩展源码与 Info.plist |
+| `cloud/decode-assets.sh` | 把仓库里 base64 存的二进制资源(`*.b64`)解码还原 |
+| `cloud/patch-coda-nowplaying.py` | 给 Coda NowPlaying 打前台灵动岛抑制补丁 |
+| `cloud/build-xcframework.sh` | **已停用**(见下),保留文件待推送时决定删除 |
+| `.github/workflows/networkhub-ipa.yml` | 云编译 workflow(文件名是历史遗留,workflow 名为 `cloud-ipa`) |
 
-## 关键设计决策
+## 工程结构(project.yml)
 
-- **Bundle ID**:主 App `com.bsngss.JW1`,扩展 `com.bsngss.JW1.PacketTunnel`
-  (与上游主/扩展关系一致:主 + `.PacketTunnel`;旧草案写的 `.tunnel` 已弃)。
-  扩展 product 名沿用上游 `LilaShiftPacketTunnel.appex`。
-- **App Group:不需要,也没有加。** 核对结果:`src/app.entitlements` 与
-  `NetworkHub/NetworkHubPacketTunnel/PacketTunnel.entitlements` 都只有
-  `com.apple.developer.networking.networkextension`(主 App 多一个
-  `allow-vpn`),无 app group;NetworkHub 代码也不用共享容器——隧道配置经
-  `startTunnel` options 的 `LilaShift.configuration` 传给扩展,节点数据只存
-  主 App。加 app group 反而要求描述文件带该权限,故不加。重签时两个
-  entitlements 原样套用即可。
-- **Info.plist / entitlements 引用原文件**:project.yml 不用 XcodeGen 的
-  `info:`/`entitlements:` 生成键(会覆盖原文件),改用 `INFOPLIST_FILE` /
-  `CODE_SIGN_ENTITLEMENTS` 设置指向 `src/` 与 `NetworkHub/` 下的原文件。
-- **主 App 编译口径与本地 build.sh 对齐**:ObjC unity(`src/main.m` include
-  modules)+ `src/dualchat/DA*.m` + `ids_store.c` + `ce_kit.c`;MRC
-  (`CLANG_ENABLE_OBJC_ARC=NO`,dualchat 有显式 retain/release);
-  `src/dualchat/headers/` 是 Linux 交叉编译的 SDK 桩,真 SDK 下已排除;
-  链接 NetworkExtension / WebKit / libsqlite3。资源清单与 build.sh 组装
-  一致(aiicons/sysicons 用 folder reference 保留子目录),另随包带
-  GPL-3.0 与第三方声明。
-- **Go 核心**:Go 1.26.11(上游钉版)、SagerNet gomobile v0.1.13
-  (go.mod 亦钉此版)、构建标签与上游一致;只编真机 slice(产物给真机
-  重签,不需要模拟器 slice,省 CI 时间;上游编 ios+iossimulator)。
-- **NetworkHubCore** 以本地 Swift Package 依赖接入,其唯一外部依赖
-  Yams 6.2.2 由 CI 联网解析。
+- **两个 target**:
+  - `ContainerExporter`(主 App,Bundle ID `com.bsngss.JW1`):ObjC unity
+    (`src/main.m` include `src/modules/*.inc.m`)+ `src/dualchat/*.m`
+    (排除 `headers/` Linux 桩头与 `*.js`)+ `ids_store.c` + `ce_kit.c`
+    + 上表三个 Swift 桥文件。MRC(`CLANG_ENABLE_OBJC_ARC=NO`,dualchat
+    有显式 retain/release)。链接 WebKit / libsqlite3 / Security（仅清理旧证书钥匙串）。
+  - `IDPlayerLiveActivity`(app-extension,Bundle ID
+    `com.bsngss.JW1.LiveActivity`,embed 进主 App):WidgetKit / SwiftUI /
+    ActivityKit。
+- **Swift 包依赖**:
+  - Coda(Wow-CaiCai/Coda,AGPL-3.0-or-later 播放器):本地路径
+    `../CodaPkg`,由 CI 按固定 commit 克隆并生成裁剪版 `Package.swift`
+    (仅 iOS `CodaCore`,去 Sparkle/macOS);其 LICENSE 与图片资源随包。
+- **资源**:`src/webui`、`src/aiicons`、`src/sysicons` 以 folder
+  reference 保留子目录;另有 `builtin-icons.zip`、Assets.xcassets、
+  各主题色 App 图标 png、七个 AI 的 `bridge-*.js` 与 `pyrun.js`。
+- **Info.plist / entitlements 引用原文件**:不用 XcodeGen 的
+  `info:`/`entitlements:` 生成键(会覆盖原文件),改用 `INFOPLIST_FILE`
+  / `CODE_SIGN_ENTITLEMENTS` 指向 `src/Info.plist` 与
+  `src/app.entitlements`。`app.entitlements` 现为空 dict——已无隧道
+  扩展,不需要网络扩展权限。
+- 部署目标 iOS 26.0;版本号以 `project.yml` 的 `MARKETING_VERSION` /
+  `CURRENT_PROJECT_VERSION` 为准。
 
-## AppLayer 裁剪(如实标注)
+## 云编译流程(workflow)
 
-`NetworkHub/AppLayer/` 整层**未进工程**:它依赖紫序宿主类型
-(`SharedNetworkInbox`、金库、本地化、快捷指令等 GestaltX 类型),
-idstudio 里没有对应物。替代为最小面板 `IDNetworkHubBridge.swift`,
-只复用 NetworkHubCore 公开 API(`HubSubscriptionParser`、
-`HubTunnelConfiguration.make`),功能:订阅链接导入/刷新、粘贴导入、
-节点列表单选、规则/全局/直连三模式、连接/断开、状态显示。
-已裁剪:金库加密存储(**当前节点与订阅链接明文存 UserDefaults**,
-含节点凭据,后续应迁 Keychain)、流量统计、延迟测速、DNS/诊断页、
-自定义规则编辑、自动选线、配额提醒、手动节点编辑。
+触发:手动 `workflow_dispatch`,或 push 到 `main` 且改动落在 `src/**`、
+`cloud/**`、workflow 文件本身。同一时间只跑一个(concurrency 取消
+进行中的旧 run)。runner 为 `macos-26`,超时 90 分钟。步骤:
 
-## 入口挂载(临时方案)
+1. Checkout,打印 Xcode / Swift 版本。
+2. `cloud/decode-assets.sh` 解码 base64 二进制资源。
+3. 克隆 Coda(固定 commit)到 `CodaPkg/`,写入裁剪版 `Package.swift`。
+4. 安装 XcodeGen(钉版 2.49.1 官方 zip,`actions/cache` 缓存)。
+5. 缓存 SwiftPM 依赖(按 `cloud/project.yml` 哈希失效)。
+6. **注入播放器内页**:把 `cloud/IDDawnPlayer.swift` 拷进
+   `CodaPkg/Sources/Coda/Features/`,再用
+   `cloud/patch-coda-nowplaying.py` 给 Coda 的 NowPlayingManager 打
+   前台灵动岛抑制补丁(前台不发布 Now Playing,退后台/锁屏才发布)。
+7. `xcodegen generate --spec cloud/project.yml --project cloud` 生成工程。
+8. `xcodebuild -resolvePackageDependencies` 解析 Swift 包。
+9. `xcodebuild` Release / iphoneos 未签名编译
+   (`CODE_SIGNING_ALLOWED=NO`)。
+10. 组装并校验 IPA:主 App 产物与可执行文件存在、Bundle ID 为
+    `com.bsngss.JW1`、`builtin-icons.zip` 与 `webui/` 在包内;打成
+    `build/idstudio-unsigned.ipa` 并打印 SHA-256。
+11. 上传 artifact(`idstudio-unsigned`,保留 14 天);成功时发布
+    Release(tag `build<版本号>-<时间戳>`,附 IPA)并开一条成功
+    issue;失败时开一条带构建日志尾部的 issue,并上传失败日志
+    artifact(保留 7 天)。
 
-任务约束不改 `src/modules` 现有代码,而占位面板
-(`19-networkhub.inc.m`)没有可点击入口。`IDHubEntry.m` 在云编译版里
-给占位面板 hero 区叠一个「打开 ›」按钮,点击打开 Swift 面板。
-待允许改 modules 时删掉该文件、在 `vpnBuildInto` 里加一行调用
-`IDNetworkHubBridge.present` 即可。本地 Linux 包不含此文件,行为不变。
+### Coda 播放器注入步为什么保留
 
-## 本地已验证 / 未验证
+`IDDawnPlayer.swift` 用的是 Coda 内部的播放/登录 API,必须作为
+CodaCore 模块的一部分编译,所以它不在主 target 的源码列表里,而是
+在 xcodebuild 前由 workflow 拷进克隆下来的 CodaPkg 源码树。主 App 的
+`IDCodaBridge.swift` 引用注入后才存在的 `IDDawnPlayerView`,跳过注入
+步会直接编译失败。这一步原是旧 `build-xcframework.sh` 的前半段,
+网络中心移除后已内联进 workflow 的 "Inject DawnPlayer into CodaCore"
+步骤;NowPlaying 补丁同理,缺失会让前台灵动岛抑制静默失效,故注入步
+对缺文件直接报错退出,不静默跳过。
 
-已验证(本地 Linux):workflow 与 project.yml 的 YAML 语法、project.yml
-引用的全部路径存在、entitlements 一致性(见上)、`build-xcframework.sh`
-bash 语法、种子数据一致性脚本。
-**未验证**(本地无 Xcode/Go 工具链):gomobile bind、xcodegen 生成、
-xcodebuild 编译链接、Swift 面板编译、真机隧道连通。首次 CI 运行即
-第一次真验证,失败日志会作为 artifact 上传。
+### build-xcframework.sh 已停用
 
-## 预计卡点(按可能性排序)
+该脚本原为 gomobile 把 Go 隧道核心编成 `HubPacketFlow.xcframework`
+供 PacketTunnel 扩展使用。网络中心删除后 workflow 不再调用它,也不
+再安装 Go;脚本前半段的播放器注入/补丁逻辑已迁入 workflow(见上),
+后半段 Go 编译已无用途。文件暂时保留,删除与否等推送时决定。
 
-1. **ObjC unity 在真 SDK 下的编译**:main.m 是为无 SDK 头文件环境写的
-   (自带 typedef/宏如 `NULL`、`O_*`),真 SDK 下若有隐式声明或宏冲突
-   会报错;已加 `-Wno-error=implicit-function-declaration` 兜底,但
-   类型冲突类错误只能看首次 CI 日志逐个修(修法在 cloud 层加
-   `OTHER_CFLAGS`/前缀,不动 modules)。
-2. **macos-26 runner 的 Xcode 版本**:需带 iOS 26 SDK;若默认 Xcode
-   较旧,需在 workflow 里 `xcode-select` 切到最新版(日志第一步会打印)。
-3. **gomobile bind 耗时与内存**:sing-box 全量编译可能 10–25 分钟,
-   timeout 已设 60 分钟;macOS runner 分钟按 10 倍计费(私有仓库)。
-4. **重签侧**:描述文件须同时覆盖主 App 与扩展两个 bundle id 且带
-   Network Extension(packet-tunnel-provider)权限;企业签通常可,
-   个人免费签不行。未签名 IPA 本身不含 entitlements 嵌入,靠重签工具
-   按两个 entitlements 文件套用——工具若只套主 App,扩展起不来。
-5. **Swift 面板与 NetworkHubCore API 的细微不合**(如并发标注):
-   已按源码签名核对,仍属未编译验证。
+## 签名与安装
 
-## 需要用户授权的步骤
+产物是未签名 IPA,证书不进 CI。IPA 已无隧道扩展,自签(Apple ID /
+爱思助手等)与企业/p12 证书均可签名安装,不需要带网络扩展权限的
+描述文件。包内嵌 LiveActivity 扩展,签名工具需一并签扩展(主流工具
+默认会处理)。签名后覆盖安装即可;自签一般 7 天需续签。
 
-1. 连接 GitHub 账号(当前未授权,本次未推送任何内容)。
-2. 新建**私有**仓库并把本目录推上去(已加 `.gitignore` 排除本地
-   build 产物、生成的 xcodeproj 与 xcframework)。
-3. 确认 Actions 可用及 macOS 分钟消耗(私有仓库 macOS 按 10 倍计;
-   免费额度内约可跑数次,超额按量付费),然后手动触发
-   `networkhub-ipa` workflow。
-4. 下载 artifact 未签名 IPA,本地企业/p12 重签安装验证隧道。
+## 本地未验证项
+
+本地是 Linux 环境,没有 Xcode 工具链。以下只能以 CI run 结果与真机
+实测为准,本文不声称已验证:
+
+- xcodegen 生成工程、Swift 包解析、xcodebuild 编译链接全过程;
+- Coda 注入与 NowPlaying 补丁在当前钉版 commit 上是否仍匹配
+  (Coda 升版时需复核注入路径与补丁锚点);
+- 未签名 IPA 经自签/企业签后的真机安装、灵动岛实时活动、播放器
+  与七个 AI 网页桥的实际运行表现。
+
+本地能做的只有源码级检查(如 ObjC unity 的语法检查、YAML 语法、
+project.yml 引用路径存在性),不等于编译或真机验证。

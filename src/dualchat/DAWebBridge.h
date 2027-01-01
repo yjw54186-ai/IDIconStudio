@@ -17,6 +17,17 @@
 - (void)bridge:(DAWebBridge *)b didFail:(NSString *)message;
 - (void)bridge:(DAWebBridge *)b loginBlocked:(NSString *)hint;
 - (void)bridge:(DAWebBridge *)b sendResultOk:(BOOL)ok method:(NSString *)method detail:(NSString *)detail;
+/* 轮次关联回执:实现此方法则桥只走此路(不再走上一行),turnId 为
+   发送时下发的轮次 id(宿主 turnId 或桥生成 b443- 前缀),早期错误/
+   队列丢弃/停止取消都带 turnId 回传,按 id 挂回对应气泡,不靠
+   FIFO 顺序猜。ok=YES 只在网页真接受发送(DOM 证据确认)后发。 */
+- (void)bridge:(DAWebBridge *)b sendResultOk:(BOOL)ok method:(NSString *)method detail:(NSString *)detail turnId:(NSString *)turnId;
+/* 发送真被接受事件(每轮至多一次):发送音应挂这里,没登录/发送
+   失败/排队丢弃永不触发。 */
+- (void)bridgeSendAccepted443:(DAWebBridge *)b turnId:(NSString *)turnId;
+/* 生成进展心跳(节流):正文/思考/附件有增量或生成态心跳时触发,
+   长回复看门狗应按「距上次进展」判超时,不按发送起总时长硬杀。 */
+- (void)bridge:(DAWebBridge *)b didProgress443:(BOOL)generating;
 - (void)bridge:(DAWebBridge *)b didUpdateSideItems:(NSArray *)items;
 - (void)bridge:(DAWebBridge *)b cloudMode:(BOOL)on;
 - (void)bridgePlayMsgOk:(DAWebBridge *)b;
@@ -63,6 +74,10 @@
     BOOL _taskBusy334; NSDictionary *_taskCurrent334; NSMutableDictionary *_tombstones334; NSInteger _taskSeq334; /* build334 串行幂等+墓碑 */
     NSMutableDictionary *_tombstoneAt346; /* build346 墓碑时刻:verify回读窗/上限清理 */
     UIView *_loginStatus424; UILabel *_loginStatusLabel424; UIButton *_loginRetry424; /* 登录层加载/失败提示+重试,不再空白 */
+    NSInteger _sendSeq443; NSMutableArray *_queueFail443; /* 轮次序号/排队丢弃失败待有序回传 */
+    double _lastProgressAt443; NSString *_lastContentSig443; BOOL _bridgeGenerating443;
+    double _lastAcceptedAt443; double _progressNotifyAt443;
+    NSInteger _lastKnownLogin443; double _lastKnownLoginAt443; /* 上次已知登录态+时刻(落盘,非当前态) */
 }
 @property (nonatomic, retain) DAProvider *provider;
 @property (nonatomic, assign) id<DAWebBridgeDelegate> delegate;
@@ -71,6 +86,16 @@
 @property (nonatomic, retain) NSMutableArray *sideItems; /* sidebar mirror dicts */
 @property (nonatomic, copy) NSString *currentConversationId;
 @property (nonatomic, assign) UIViewController *presenter;
+/* 生成进展:最近一次正文增量/生成心跳时刻(epoch 秒,0=无);
+   bridgeGenerating443 为桥侧最近刮到的生成态。长回复超时应判
+   now-lastProgressAt443,不判发送起总时长。 */
+@property (nonatomic, assign) double lastProgressAt443;
+@property (nonatomic, assign) BOOL bridgeGenerating443;
+@property (nonatomic, assign) double lastSendAcceptedAt443;
+/* 上次已知登录态(-1 从未确认/0 未登录/1 已登录)+确认时刻;
+   重启后当前态未知时供界面显示「上次已知(时间)」,不得当当前态。 */
+@property (nonatomic, assign) NSInteger lastKnownLogin443;
+@property (nonatomic, assign) double lastKnownLoginAt443;
 - (id)initWithProvider:(DAProvider *)provider delegate:(id<DAWebBridgeDelegate>)delegate;
 - (void)attachToContainer:(UIView *)container; /* hidden, full-size, keeps SPA alive */
 - (void)loadIfNeeded;
@@ -90,6 +115,11 @@
 - (void)sendText:(NSString *)text;
 - (void)sendText:(NSString *)text retry:(BOOL)retry;
 - (void)sendText:(NSString *)text files:(NSArray *)files; /* build300 托盘附件注入网页发送,不弹文件选择器 */
+/* 带轮次 id 发送:turnId 贯通排队/下桥 JS/sendResult 回执;
+   传 nil/空则桥生成 b443-<provider>-<序号>。宿主应把网页层
+   turnId 原样传下来,回执即可精确挂回气泡。 */
+- (void)sendText:(NSString *)text retry:(BOOL)retry turnId:(NSString *)turnId;
+- (void)sendText:(NSString *)text files:(NSArray *)files turnId:(NSString *)turnId;
 - (void)stopGenerating;
 - (void)regenerate;
 - (void)regenerateAtIndex:(NSInteger)idx;

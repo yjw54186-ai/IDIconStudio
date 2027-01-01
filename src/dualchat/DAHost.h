@@ -35,6 +35,12 @@ void daHostWebLayer(int aiIdx, int on, int automatic);
 void daHostCloud(int aiIdx, int on);
 /* 开关胶囊状态变化:宿主刷新输入框开关胶囊 */
 void daHostToggleSync(int aiIdx);
+/* 开关桥验证终态:VC didChangeToggle 回滚落定后调用,on 为落定后
+   真值(found=false 时为回滚后的本地态,不是桥上报的期望值),
+   found=桥是否找到并验证了该开关。宿主(38)据此对登记过的
+   pending 请求 emit 终态 ok/失败回滚;无 pending 的自发
+   toggleState(页面加载同步)也 emit 普通状态同步给网页。 */
+void daHostToggleResult(int aiIdx, const char *name, int on, int found);
 /* 附件组预览:kind 1图片 2文件 3视频 4音频;idx 为点中下标 */
 void daHostPreviewGroup(const char **urls, const char **names,
                         const int *kinds, int n, int idx,

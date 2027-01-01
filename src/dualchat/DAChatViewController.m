@@ -3,6 +3,9 @@
 #import "DAMarkdown.h" /* build351 fullCode351段表 */
 #import "DABootLog.h"
 #import "DAHost.h"
+/* 发送真被网页接受(桥 bridgeSendAccepted443,每轮至多一次):
+   宿主在此响发送音;没登录/失败/排队丢弃永不触发。 */
+extern void daHostSendAccepted443(int aiIdx);
 /* build347 objc_msgSend统一非variadic声明一处:各调用点强转真签名
    (ARM64 variadic参数进栈,旧散落声明易漏/错位);不再局部重声明 */
 #if __has_include(<objc/message.h>)
@@ -233,8 +236,29 @@ extern Class objc_getClass(const char *name);
 - (BOOL)sendFail347:(DAMessage *)m;
 - (void)sendReset347;
 - (NSString *)sendPopAck347;
+/* turnId<->messageId 登记:回执按 id 挂气泡,不靠 FIFO 猜;
+   同文连发靠 turnId 区分,回执去重签名带 turnId。 */
+- (void)turnRegister443:(NSString *)turnId mid:(NSString *)mid;
+- (NSString *)turnIdForMid443:(NSString *)mid;
+- (NSString *)midForTurn443:(NSString *)turnId;
+- (void)sendRemoveAck443:(NSString *)mid;
+- (void)enqueueSendFailure443:(NSString *)turnId method:(NSString *)method detail:(NSString *)detail;
+- (void)handleSendResult443:(BOOL)ok method:(NSString *)method detail:(NSString *)detail turnId:(NSString *)turnId;
+/* 停止确认/队列看门狗/开关落盘(头文件不动,状态存文件静态表) */
+- (void)hostStopCheck443;
+- (void)hostStopSet443:(NSInteger)state sawBridgeGen:(BOOL)saw;
+- (NSInteger)hostStopState443; /* 0无 1确认中 2已确认停 3未确认 */
+- (double)hostQueuedRemaining443:(NSString *)turnId;
+- (void)hostRefreshToggle443;
+- (BOOL)queuedDefer443:(DAMessage *)m; /* 在恢复队列中=延期不定案 */
+- (void)persistToggle443:(NSString *)name on:(BOOL)on;
 - (DAMessage *)latestAssistantMsg422; /* build422 */
 - (void)noteBlock422:(NSString *)hint; /* build422 */
+@end
+@interface DAWebBridge (DAQueue443)
+- (double)queuedRemaining443:(NSString *)turnId;
+- (NSInteger)cancelQueuedTurn443:(NSString *)turnId;
+- (void)expireQueued443;
 @end
 
 
@@ -276,6 +300,13 @@ static NSMutableDictionary *daSendState347 = nil;
 static NSMutableDictionary *daSendTry347 = nil;
 static NSMutableDictionary *daSendQueue347 = nil;
 static NSMutableDictionary *daAckSig347 = nil;
+static NSMutableDictionary *daTurnByMid443 = nil; /* self|mid -> turnId */
+static NSMutableDictionary *daMidByTurn443 = nil; /* self|turnId -> mid */
+static NSMutableDictionary *daSendFail443 = nil;  /* self -> [失败dict] 待宿主取走回网页 */
+/* 停止确认状态(头文件不动):self -> {state:1确认中/2已确认/3未确认,
+   at:下发时刻, sawBridgeGen:下发时桥生成态}。桥 stop 无回执,
+   以生成态真变 false 为确认,超时未确认如实报,不假成功。 */
+static NSMutableDictionary *daStop443 = nil;
 /* build431 网页 preserveText/isIdList 标记登记(文件静态,六家共用):
    preserve=聊天长代码/markdown 原文永不折叠;allow=真 ID 库清单
    (kind=idlib)可折叠。按全文/包含匹配刮回的用户条,上限各 24 条
@@ -330,6 +361,18 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         _lastScrapedCount = -1;
         _lastRowCount = -1; _lastWindow276 = -1;
         _spacerH = -1;
+        /* 开关态落盘恢复:重启先按上次桥确认真值显示,不回关;
+           进 Chat 时 chatToggleState 触发桥回读校准,以桥为准 */
+        { NSUserDefaults *ud443 = [NSUserDefaults standardUserDefaults];
+          NSString *pid443 = ([_provider.providerId lowercaseString] ?: @"");
+          id tv443 = [ud443 objectForKey:
+              [NSString stringWithFormat:@"daToggle443_%@_thinking", pid443]];
+          if ([tv443 isKindOfClass:[NSNumber class]])
+              _thinkingOn = [tv443 boolValue];
+          id wv443 = [ud443 objectForKey:
+              [NSString stringWithFormat:@"daToggle443_%@_webSearch", pid443]];
+          if ([wv443 isKindOfClass:[NSNumber class]])
+              _webOn = [wv443 boolValue]; }
         _themeGen241 = -1; /* build297 哨兵根因:经典蓝浅色代次恰0,旧==0判首次吞掉第一次切主题重渲 */
     }
     return self;
@@ -339,6 +382,100 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 - (BOOL)generating { return _generating; }
 - (BOOL)loggedInKnown { return _loggedInKnown; }
 - (BOOL)loggedIn { return _loggedIn; }
+/* ---- 桥进展/登录上次已知出口 ---- */
+- (double)hostLastProgressAt443 {
+    double bp = _bridge ? _bridge.lastProgressAt443 : 0;
+    return bp > _lastProgress443 ? bp : _lastProgress443;
+}
+- (double)hostProgressAge443 {
+    double at = [self hostLastProgressAt443];
+    if (at <= 0) return -1;
+    /* 本轮发送前的旧进展不冒充本轮心跳(容 1s 时钟/下桥时序) */
+    if (_sendBase443 > 0 && at < _sendBase443 - 1.0) return -1;
+    double age = [[NSDate date] timeIntervalSince1970] - at;
+    return age < 0 ? 0 : age;
+}
+- (BOOL)hostBridgeGenerating443 {
+    return _bridge ? _bridge.bridgeGenerating443 : _bridgeGen443;
+}
+- (NSInteger)hostLastKnownLogin443 {
+    if (_bridge) return _bridge.lastKnownLogin443;
+    /* 桥未建:直读桥落盘键 daLogin443_<provider>,不为查状态建桥 */
+    NSString *k = [NSString stringWithFormat:@"daLogin443_%@",
+        [_provider.providerId lowercaseString] ?: @""];
+    id v = [[NSUserDefaults standardUserDefaults] objectForKey:k];
+    if ([v isKindOfClass:[NSNumber class]] &&
+        ([v integerValue] == 0 || [v integerValue] == 1))
+        return [v integerValue];
+    return -1;
+}
+- (double)hostLastKnownLoginAt443 {
+    if (_bridge) return _bridge.lastKnownLoginAt443;
+    NSString *k = [NSString stringWithFormat:@"daLogin443_%@_at",
+        [_provider.providerId lowercaseString] ?: @""];
+    id v = [[NSUserDefaults standardUserDefaults] objectForKey:k];
+    return [v isKindOfClass:[NSNumber class]] ? [v doubleValue] : 0;
+}
+- (NSArray *)hostTakeSendFailures443 {
+    NSString *qk = [NSString stringWithFormat:@"%p", (void *)self];
+    NSMutableArray *q = [daSendFail443 objectForKey:qk];
+    if (![q count]) return nil;
+    NSArray *out = [[q copy] autorelease];
+    [q removeAllObjects];
+    return out;
+}
+- (void)turnRegister443:(NSString *)turnId mid:(NSString *)mid {
+    if (![turnId length] || ![mid length]) return;
+    if (!daTurnByMid443) daTurnByMid443 = [[NSMutableDictionary alloc] init];
+    if (!daMidByTurn443) daMidByTurn443 = [[NSMutableDictionary alloc] init];
+    NSString *old = [self turnIdForMid443:mid];
+    if (old && ![old isEqualToString:turnId])
+        [daMidByTurn443 removeObjectForKey:
+            [NSString stringWithFormat:@"%p|%@", (void *)self, old]];
+    [daTurnByMid443 setObject:turnId forKey:[self sendKey347:mid]];
+    [daMidByTurn443 setObject:mid forKey:
+        [NSString stringWithFormat:@"%p|%@", (void *)self, turnId]];
+    if ([daTurnByMid443 count] > 256) { /* 上限:整清旧登记(在途靠 FIFO 兜底) */
+        [daTurnByMid443 removeAllObjects];
+        [daMidByTurn443 removeAllObjects];
+        [daTurnByMid443 setObject:turnId forKey:[self sendKey347:mid]];
+        [daMidByTurn443 setObject:mid forKey:
+            [NSString stringWithFormat:@"%p|%@", (void *)self, turnId]];
+    }
+}
+- (NSString *)turnIdForMid443:(NSString *)mid {
+    if (![mid length]) return nil;
+    return [daTurnByMid443 objectForKey:[self sendKey347:mid]];
+}
+- (NSString *)midForTurn443:(NSString *)turnId {
+    if (![turnId length]) return nil;
+    return [daMidByTurn443 objectForKey:
+        [NSString stringWithFormat:@"%p|%@", (void *)self, turnId]];
+}
+- (void)sendRemoveAck443:(NSString *)mid {
+    if (![mid length]) return;
+    NSString *qk = [NSString stringWithFormat:@"%p", (void *)self];
+    NSMutableArray *q = [daSendQueue347 objectForKey:qk];
+    [q removeObject:mid]; /* 只摘本条槽,不动连发其它槽序 */
+}
+- (void)enqueueSendFailure443:(NSString *)turnId method:(NSString *)method
+                       detail:(NSString *)detail {
+    if (![turnId length]) return; /* 无 turnId 网页气泡挂不上,只走原生气泡 */
+    if (!daSendFail443) daSendFail443 = [[NSMutableDictionary alloc] init];
+    NSString *qk = [NSString stringWithFormat:@"%p", (void *)self];
+    NSMutableArray *q = [daSendFail443 objectForKey:qk];
+    if (!q) { q = [NSMutableArray array]; [daSendFail443 setObject:q forKey:qk]; }
+    for (NSUInteger i = 0; i < [q count]; i++) {
+        NSDictionary *d = [q objectAtIndex:i];
+        if ([[d objectForKey:@"turnId"] isEqualToString:turnId] &&
+            [[d objectForKey:@"method"] isEqualToString:(method ?: @"")])
+            return; /* 同轮同因只报一次 */
+    }
+    [q addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+        turnId, @"turnId", method ?: @"send-failed443", @"method",
+        [detail length] ? detail : @"发送失败，请重试", @"detail", nil]];
+    while ([q count] > 32) [q removeObjectAtIndex:0];
+}
 /* build331 日志降噪:同key同签名(同计数)只记变化,变化必记 */
 - (void)log331:(NSString *)key sig:(NSString *)sig line:(NSString *)line {
     if (!_logSig331) _logSig331 = [[NSMutableDictionary alloc] init];
@@ -442,6 +579,16 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     NSString *qk = [NSString stringWithFormat:@"%p", (void *)self];
     [daSendQueue347 removeObjectForKey:qk];
     [daAckSig347 removeObjectForKey:qk];
+    { NSArray *tk = [[daTurnByMid443 allKeys] copy];
+      for (NSUInteger i = 0; i < [tk count]; i++)
+          if ([[tk objectAtIndex:i] hasPrefix:pfx])
+              [daTurnByMid443 removeObjectForKey:[tk objectAtIndex:i]];
+      [tk release];
+      NSArray *mk = [[daMidByTurn443 allKeys] copy];
+      for (NSUInteger i = 0; i < [mk count]; i++)
+          if ([[mk objectAtIndex:i] hasPrefix:pfx])
+              [daMidByTurn443 removeObjectForKey:[mk objectAtIndex:i]];
+      [mk release]; }
     NSArray *keys = [[daSendState347 allKeys] copy];
     for (NSUInteger i = 0; i < [keys count]; i++) {
         NSString *kk = [keys objectAtIndex:i];
@@ -747,6 +894,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     if (ok) *ok = YES;
     if (![m.attachments count]) return nil;
     NSMutableArray *files = [NSMutableArray array];
+    unsigned long long total443 = 0;
     for (NSUInteger i = 0; i < [m.attachments count]; i++) {
         NSDictionary *at = [m.attachments objectAtIndex:i];
         if (![at isKindOfClass:[NSDictionary class]]) {
@@ -757,9 +905,27 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         if ([url isKindOfClass:[NSString class]] &&
             [url hasPrefix:@"file://"])
             path = [[NSURL URLWithString:url] path];
-        NSData *data = [path length]
-            ? [NSData dataWithContentsOfFile:path] : nil;
-        if (![data length]) { if (ok) *ok = NO; return nil; }
+        /* 先查大小再读:总超 24MB 明示失败不下桥,不先整读 OOM */
+        NSDictionary *attr443 = [path length]
+            ? [[NSFileManager defaultManager] attributesOfItemAtPath:path
+                                                               error:nil]
+            : nil;
+        id sz443 = [attr443 objectForKey:@"NSFileSize"];
+        unsigned long long fsz443 = sz443
+            ? ((unsigned long long (*)(id, SEL))objc_msgSend)(
+                  sz443, @selector(unsignedLongLongValue)) : 0;
+        if (!fsz443 || total443 + fsz443 > 24ULL * 1024 * 1024) {
+            if (ok) *ok = NO; return nil;
+        }
+        total443 += fsz443;
+        NSAutoreleasePool *pool443 = [[NSAutoreleasePool alloc] init];
+        NSData *data = [NSData dataWithContentsOfFile:path
+            options:1 /* NSDataReadingMappedIfSafe 映射读少一份拷贝 */
+              error:nil];
+        if (![data length]) {
+            [pool443 release];
+            if (ok) *ok = NO; return nil;
+        }
         NSString *name = [at objectForKey:@"name"];
         if (![name isKindOfClass:[NSString class]] || ![name length])
             name = [path lastPathComponent] ?: @"attachment";
@@ -781,12 +947,14 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         [files addObject:[NSDictionary dictionaryWithObjectsAndKeys:
             name, @"name", mime, @"mime",
             [data base64EncodedStringWithOptions:0], @"b64", nil]];
+        [pool443 release]; /* 原始 data/中间串即释放,只留 b64 本体 */
     }
     return files;
 }
 /* build422 网页层重试幂等:先查后台证据,已发送/在途绝不重发原消息;
    只有确认发送失败的待发条才走原重试路(cellDidTapRetry同口径)。 */
-- (NSInteger)hostRetryPending {
+- (NSInteger)hostRetryPending { return [self hostRetryPending443:nil]; }
+- (NSInteger)hostRetryPending443:(NSString *)turnId {
     DAMessage *m = nil;
     for (NSInteger i = (NSInteger)[_pending count] - 1; i >= 0; i--) {
         DAMessage *x = [_pending objectAtIndex:(NSUInteger)i];
@@ -816,13 +984,28 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         _lastScrapedCount < (NSInteger)[_messages count]
         ? _lastScrapedCount : (NSInteger)[_messages count];
     [self sendRegister347:m];
+    NSString *tid443 = [turnId length] ? turnId
+                       : [self turnIdForMid443:m.messageId];
+    if (![tid443 length])
+        tid443 = [NSString stringWithFormat:@"vc443-%ld-%lu",
+                  (long)_aiIdx, (unsigned long)(++_sendSeq)];
+    [self turnRegister443:tid443 mid:m.messageId];
+    /* 手动重试同 turnId:摘恢复队列原条防双发(参数 turnId 与
+       登记 turnId 都摘,原条被本次重试取代不报失败) */
+    if (_bridge) {
+        [_bridge cancelQueuedTurn443:tid443];
+        if ([turnId length] && ![turnId isEqualToString:tid443])
+            [_bridge cancelQueuedTurn443:turnId];
+    }
+    _sendBase443 = [[NSDate date] timeIntervalSince1970];
     _unreadArm336 = YES;
     [_unreadCounted336 release]; _unreadCounted336 = nil;
     _generating = YES;
     [self status:@"重新发送中…" kind:1];
     [self notifyState]; [self fullReload];
-    if ([retryFiles431 count]) [_bridge sendText:m.content files:retryFiles431];
-    else [_bridge sendText:m.content retry:YES];
+    if ([retryFiles431 count])
+        [_bridge sendText:m.content files:retryFiles431 turnId:tid443];
+    else [_bridge sendText:m.content retry:YES turnId:tid443];
     [self cancelWatchdog347:m.messageId];
     [self performSelector:@selector(sendWatchdog:) withObject:m.messageId
                afterDelay:12.0];
@@ -1502,7 +1685,11 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     /* build241 换主题(含黑色)回聊天页:代次变整表重渲气泡文字 */
     { double r241 = 0, g241 = 0, b241 = 0;
       NSInteger gen241 = daHostTheme241(&r241, &g241, &b241);
-      if (gen241 != _themeGen241) {
+      /* build443 日志修复:真后台不做主题可见行重配(日志见进后台
+         同秒两轮重配),且不更新代次——回前台下一次layout代次仍
+         不等,照常重配一次,不丢主题切换。 */
+      if (gen241 != _themeGen241 &&
+          (NSInteger)[[UIApplication sharedApplication] applicationState] != 2) { /* 2=UIApplicationStateBackground,桩头文件无此枚举 */
           BOOL first241 = (_themeGen241 < 0); /* build297 */
           _themeGen241 = gen241;
           /* build250 深色顶白底白:聊天页/表实底只在viewDidLoad按当时
@@ -4392,6 +4579,22 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         if ([name isEqualToString:@"thinking"]) _thinkingOn = !on;
         if ([name isEqualToString:@"webSearch"]) _webOn = !on;
     }
+    /* 开关真值落盘:只落回滚落定后的本地真值(桥回读校准
+       found=true 时即桥真值),乐观下发态不落盘,重启恢复
+       显示与网页版药丸一致 */
+    if ([name isEqualToString:@"thinking"])
+        [self persistToggle443:name on:_thinkingOn];
+    else if ([name isEqualToString:@"webSearch"])
+        [self persistToggle443:name on:_webOn];
+    /* 终态回网页:found=false 时桥上报的是期望值,本地态已回滚为
+       !on,传落定后的本地真值,网页据此回滚开关不假显已开 */
+    if ([name isEqualToString:@"thinking"] ||
+        [name isEqualToString:@"webSearch"]) {
+        int trueOn = [name isEqualToString:@"thinking"]
+                     ? (_thinkingOn ? 1 : 0) : (_webOn ? 1 : 0);
+        daHostToggleResult((int)_aiIdx, [name UTF8String],
+                           trueOn, found ? 1 : 0);
+    }
     daHostToggleSync((int)_aiIdx);
 }
 - (void)bridge:(DAWebBridge *)b diagnostic:(NSString *)text {
@@ -4414,16 +4617,29 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         [self notifyState];
     }
     /* build317 页面空白恢复中:排队发送恢复后自动重发,看门狗延期
-       不误标发送失败(恢复有限5轮约30s,延期25s有界) */
+       不误标发送失败。旧版只延期25s一次,队列最长90s/恢复退避
+       约60s,看门狗先定案失败、用户重试后队列又自动发=双发。
+       现按队列口径:在队条看门狗改5s周期复查,queuedDefer443
+       在队只延期,过期由队列带 turnId 明示失败才定案。 */
     if ([message hasPrefix:@"网页空白"])
         [self noteBlock422:message]; /* build422 只记分类,不改原恢复流 */
     if ([message hasPrefix:@"网页恢复中"]) {
-        DAMessage *pm317 = [self inFlightPending];
+        DAMessage *pm317 = nil;
+        for (NSUInteger i443 = 0; i443 < [_pending count]; i443++) {
+            DAMessage *x443 = [_pending objectAtIndex:i443];
+            if ([self sendState347:x443] != 1) continue;
+            NSString *t443 = [self turnIdForMid443:x443.messageId];
+            if ([t443 length] &&
+                [_bridge queuedRemaining443:t443] >= 0) {
+                pm317 = x443; break;
+            }
+        }
+        if (!pm317) pm317 = [self inFlightPending];
         if (pm317) {
             [NSObject cancelPreviousPerformRequestsWithTarget:self
                 selector:@selector(sendWatchdogFinal:) object:pm317.messageId];
             [self performSelector:@selector(sendWatchdogFinal:)
-                       withObject:pm317.messageId afterDelay:25.0];
+                       withObject:pm317.messageId afterDelay:5.0];
         }
         [self status:@"网页恢复中，恢复后自动发送" kind:1];
         DABootLog([NSString stringWithFormat:@"build317 恢复中看门狗延期 %@ pending=%d",
@@ -4451,6 +4667,11 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 }
 - (void)markSendFailed:(DAMessage *)m reason:(NSString *)reason {
     if (![self sendFail347:m]) return; /* build347 幂等:已定案不重复弹窗/刷表 */
+    [self enqueueSendFailure443:[self turnIdForMid443:m.messageId]
+        method:@"send-failed443"
+        detail:([reason length] &&
+                [reason rangeOfString:@"-"].location == NSNotFound)
+               ? reason : @"发送失败，请重试"];
     _generating = NO;
     DABootLog([NSString stringWithFormat:@"send markFailed %@ %@", _provider.providerId, reason]);
     [self status:@"发送失败，点气泡下重试" kind:3];
@@ -4482,6 +4703,34 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     }
     return NO;
 }
+/* 发送队列与看门狗时序:空白恢复排队最长90s、恢复退避约60s,
+   看门狗约19s定案。消息仍在恢复队列中时看门狗不得定案失败
+   (否则先报失败用户重试、队列又自动发原消息重复发送):
+   延期到队列过期/真正丢弃时由队列带 turnId 明示失败。
+   返回 YES=已延期(或队列已带失败定案),看门狗本次不定案。 */
+- (BOOL)queuedDefer443:(DAMessage *)m {
+    if (!m || !_bridge) return NO;
+    NSString *turn443 = [self turnIdForMid443:m.messageId];
+    if (![turn443 length]) return NO;
+    double left443 = [_bridge queuedRemaining443:turn443];
+    if (left443 < 0) return NO; /* 不在队,看门狗照常定案 */
+    if (left443 <= 0) {
+        /* 到期:触发队列过期扫描,丢弃带 turnId 明示失败;
+           定案失败经 handleSendResult 落本条,看门狗不重复报 */
+        [_bridge expireQueued443];
+        if ([self sendState347:m] != 1) return YES;
+        left443 = [_bridge queuedRemaining443:turn443];
+        if (left443 < 0) return YES; /* 已被队列丢弃/下发,不在此定案 */
+    }
+    double delay443 = left443 > 5.0 ? 5.0 : left443 + 0.6;
+    [self cancelWatchdog347:m.messageId];
+    [self performSelector:@selector(sendWatchdogFinal:)
+               withObject:m.messageId afterDelay:delay443];
+    DABootLog([NSString stringWithFormat:
+        @"queue443 看门狗延期 %@ turn=%@ left=%.0fs",
+        _provider.providerId, turn443, left443]);
+    return YES;
+}
 - (void)sendWatchdog:(NSString *)messageId {
     /* build347 按messageId精确取条+每条独立计数+单链重排:
        旧版全局_sendTry327连发互重置、迟到看门狗对已确认条
@@ -4509,9 +4758,32 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     if ([self sendEvidenceFor:m]) {
         [self sendSettle347:m]; [self scheduleReload]; return; /* build315 同上增量 */
     }
+    if ([self queuedDefer443:m]) return; /* 仍在恢复队列:延期不定案 */
     [self markSendFailed:m reason:@"watchdog-timeout"];
 }
 - (void)bridge:(DAWebBridge *)b sendResultOk:(BOOL)ok method:(NSString *)method detail:(NSString *)detail {
+    [self handleSendResult443:ok method:method detail:detail turnId:nil];
+}
+- (void)bridge:(DAWebBridge *)b sendResultOk:(BOOL)ok method:(NSString *)method
+        detail:(NSString *)detail turnId:(NSString *)turnId {
+    /* 实现此路后桥只走此路(防双消费),按 turnId 精确挂气泡 */
+    [self handleSendResult443:ok method:method detail:detail turnId:turnId];
+}
+- (void)bridgeSendAccepted443:(DAWebBridge *)b turnId:(NSString *)turnId {
+    /* 真接受才触发(每轮至多一次):发送音挂这里,不再靠生成态猜 */
+    _lastProgress443 = [[NSDate date] timeIntervalSince1970];
+    DABootLog([NSString stringWithFormat:@"send accepted443 %@ turn=%@",
+        _provider.providerId, turnId ?: @"-"]);
+    daHostSendAccepted443((int)_aiIdx);
+}
+- (void)bridge:(DAWebBridge *)b didProgress443:(BOOL)generating {
+    _bridgeGen443 = generating;
+    double bp = b ? b.lastProgressAt443 : 0;
+    double now = [[NSDate date] timeIntervalSince1970];
+    _lastProgress443 = bp > 0 ? bp : now;
+}
+- (void)handleSendResult443:(BOOL)ok method:(NSString *)method
+                     detail:(NSString *)detail turnId:(NSString *)turnId {
     /* build347 验证回执精确消费:桥回调不带messageId,旧版认首条
        pending——连发时第一条迟到回执确认第二条、重复回执再确认
        下一条(错配/二次转发)。现:①同签名回执0.8s内重复直接弃
@@ -4520,8 +4792,8 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
        ③该条已定案则回执作废,绝不转嫁下一条。 */
     { if (!daAckSig347) daAckSig347 = [[NSMutableDictionary alloc] init];
       NSString *qk347 = [NSString stringWithFormat:@"%p", (void *)self];
-      NSString *sig347 = [NSString stringWithFormat:@"%d|%@|%@",
-          ok, method ?: @"", detail ?: @""];
+      NSString *sig347 = [NSString stringWithFormat:@"%d|%@|%@|%@",
+          ok, method ?: @"", detail ?: @"", turnId ?: @""];
       NSArray *last347 = [daAckSig347 objectForKey:qk347];
       double now347 = [[NSDate date] timeIntervalSince1970];
       if (last347 && [[last347 objectAtIndex:0] isEqualToString:sig347] &&
@@ -4531,13 +4803,33 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
       }
       [daAckSig347 setObject:[NSArray arrayWithObjects:sig347,
           [NSNumber numberWithDouble:now347], nil] forKey:qk347]; }
-    NSString *mid347 = [self sendPopAck347];
+    BOOL definitive443 = !ok &&
+        ([method isEqualToString:@"queue-full443"] ||
+         [method isEqualToString:@"queue-expired443"] ||
+         [method isEqualToString:@"queue-stale-cid443"] ||
+         [method isEqualToString:@"stopped443"] ||
+         [method isEqualToString:@"attachment-too-large443"]);
+    NSString *mid347 = [self midForTurn443:turnId];
+    if ([turnId length] && !mid347) {
+        /* 登记已清/未知轮:定案失败仍按 turnId 回网页气泡明示,
+           绝不转嫁 FIFO 下一条;成功回执无条可挂只记日志 */
+        if (definitive443)
+            [self enqueueSendFailure443:turnId method:method detail:detail];
+        daHostCrumb("sendResult443 未知turn回执不转嫁");
+        return;
+    }
+    if (mid347) [self sendRemoveAck443:mid347];
+    else mid347 = [self sendPopAck347]; /* 无 turnId 旧路 FIFO 兜底 */
     if (!mid347) {
         daHostCrumb("build347 无槽发送回执拦截 重复回执不确认下一条");
         return;
     }
     DAMessage *m = [self pendingById347:mid347];
     if (!m || [self sendState347:m] != 1) {
+        /* 气泡已摘/已定案:定案失败仍按 turnId 回网页明示,
+           不转嫁下一条;已确认条不被迟到失败翻案 */
+        if (definitive443 && (!m || [self sendState347:m] == 3))
+            [self enqueueSendFailure443:turnId method:method detail:detail];
         daHostCrumb("build347 迟到发送回执作废 本条已定案不转嫁");
         return;
     }
@@ -4552,6 +4844,12 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         [NSObject cancelPreviousPerformRequestsWithTarget:self
             selector:@selector(refreshSoon) object:nil]; /* build347 补刮单链 */
         [self performSelector:@selector(refreshSoon) withObject:nil afterDelay:0.8];
+    } else if (definitive443) {
+        DABootLog([NSString stringWithFormat:@"send definitive-fail443 %@ %@ %@ turn=%@",
+            _provider.providerId, method, detail, turnId ?: @"-"]);
+        [self markSendFailed:m reason:([detail length] ? detail
+                                        : @"发送失败，请重试")];
+        [self enqueueSendFailure443:turnId method:method detail:detail];
     } else {
         /* build234 发送失败误报:Muse网页已发但刮取一时看不见,桥判
            失败就立即弹窗标失败。现不立即判:先补刮,5秒后仍无证据
@@ -4587,9 +4885,15 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 
 /* 宿主输入框驱动 */
 - (void)hostSendText:(NSString *)text { [self hostSendText:text files:nil]; }
+- (void)hostSendText:(NSString *)text turnId:(NSString *)turnId {
+    [self hostSendText:text files:nil turnId:turnId];
+}
+- (void)hostSendText:(NSString *)text files:(NSArray *)files {
+    [self hostSendText:text files:files turnId:nil];
+}
 /* build300 发送逻辑:托盘附件随发(文字可空),附件注入网页上传后
    再发送,永不弹系统文件选择器。待发气泡带本地附件预览。 */
-- (void)hostSendText:(NSString *)text files:(NSArray *)files {
+- (void)hostSendText:(NSString *)text files:(NSArray *)files turnId:(NSString *)turnId {
     if (![text length] && ![files count]) return;
     /* build349 发送优先:取消左功能延后刷新,不与发送抢页面/刮取 */
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshSoon) object:nil];
@@ -4599,6 +4903,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
        再点,间隔必>0.45s,build315同文不吞口径不变。签名含附件名。 */
     { NSMutableString *sig346 = [NSMutableString stringWithString:
           daNorm346(text ?: @"")];
+      if ([turnId length]) [sig346 appendFormat:@"|turn:%@", turnId];
       for (NSUInteger fi346 = 0; fi346 < [files count]; fi346++) {
           NSDictionary *fd346 = [files objectAtIndex:fi346];
           [sig346 appendFormat:@"|%@|%@", [fd346 objectForKey:@"name"] ?: @"",
@@ -4612,6 +4917,13 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
       }
       [_lastSubmitSig346 release]; _lastSubmitSig346 = [sig346 copy];
       _lastSubmitAt346 = now346; }
+    /* 手动重试同 turnId 先摘恢复队列原条,防重试发出后队列
+       恢复又自动发原消息双发(原条被本次发送取代不报失败) */
+    if ([turnId length] && _bridge)
+        [_bridge cancelQueuedTurn443:turnId];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+        selector:@selector(hostStopCheck443) object:nil];
+    [self hostStopSet443:0 sawBridgeGen:NO]; /* 新一轮清旧停止确认态 */
     [self clearReveal248]; /* build248 新一轮发送,上一条追赶立即全显不串 */
     /* build315 连发同文不吞:旧build234同文待发防重入把用户连发
        第二条相同内容直接吞掉(发送后输入框已清空,同文再发必是
@@ -4652,6 +4964,11 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     [_pending addObject:m]; [m release];
     [_messages addObject:m];
     [self sendRegister347:m]; /* build347 下桥前登记状态+FIFO槽,回执必有槽可消费 */
+    NSString *tid443 = [turnId length] ? turnId
+        : [NSString stringWithFormat:@"vc443-%ld-%lu",
+           (long)_aiIdx, (unsigned long)_sendSeq];
+    [self turnRegister443:tid443 mid:m.messageId];
+    _sendBase443 = [[NSDate date] timeIntervalSince1970];
     _liveText233 = YES; _liveLatch238 = YES;
     _unreadArm336 = YES; /* build336 本轮真发送武装未读 */
     [_unreadCounted336 release]; _unreadCounted336 = nil;
@@ -4675,19 +4992,105 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     _genStart337 = [[NSDate date] timeIntervalSince1970]; /* build337 思考计时发送起 */
     [self notifyState];
     [self armGenTick316]; /* build316 发送即走秒 */
-    if ([files count]) [_bridge sendText:text files:files]; /* build300 */
-    else [_bridge sendText:text];
+    if ([files count]) [_bridge sendText:text files:files turnId:tid443];
+    else [_bridge sendText:text retry:NO turnId:tid443];
     [self cancelWatchdog347:m.messageId]; /* build347 本条看门狗单链(计数已在登记时清零) */
     [self performSelector:@selector(sendWatchdog:) withObject:m.messageId afterDelay:4.0]; /* build327 */
 }
+/* 停止生成确认:桥 stop 点停止钮无回执,旧版无条件
+   _generating=NO 假成功(桥没点中后台还在生成)。现下发后
+   等生成态真变 false(桥 scrape 回调置 _generating/
+   bridgeGenerating443)才确认已停;2.8s 未确认如实报
+   「停止未确认」,生成态保持真值不强清。宿主轮询读
+   hostStopState443:0无 1确认中 2已确认 3未确认。 */
+- (NSInteger)hostStopState443 {
+    NSDictionary *d443 = [daStop443 objectForKey:
+        [NSString stringWithFormat:@"%p", (void *)self]];
+    return d443 ? [[d443 objectForKey:@"state"] integerValue] : 0;
+}
+- (void)hostStopSet443:(NSInteger)state sawBridgeGen:(BOOL)saw {
+    if (!daStop443) daStop443 = [[NSMutableDictionary alloc] init];
+    [daStop443 setObject:[NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithInteger:state], @"state",
+        [NSNumber numberWithDouble:[[NSDate date] timeIntervalSince1970]], @"at",
+        [NSNumber numberWithBool:saw], @"sawBridgeGen", nil]
+        forKey:[NSString stringWithFormat:@"%p", (void *)self]];
+}
 - (void)hostStop {
+    BOOL bridgeGen443 = _bridge && _bridge.bridgeGenerating443;
+    if (!_generating && !bridgeGen443) {
+        /* 本就没在生成:已停是真值,直接确认 */
+        [_bridge stopGenerating]; /* 仍清排队条/取消在途发送尝试 */
+        [self hostStopSet443:2 sawBridgeGen:NO];
+        _generating = NO;
+        [self notifyState];
+        return;
+    }
+    [self hostStopSet443:1 sawBridgeGen:bridgeGen443];
     [_bridge stopGenerating];
-    _generating = NO;
-    [self notifyState];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+        selector:@selector(hostStopCheck443) object:nil];
+    [self performSelector:@selector(hostStopCheck443)
+               withObject:nil afterDelay:0.35];
+    DABootLog([NSString stringWithFormat:
+        @"stop443 下发停止等确认 %@ gen=%d bridgeGen=%d",
+        _provider.providerId, _generating, bridgeGen443]);
+    [self notifyState]; /* 生成态未变,不报已停 */
+}
+- (void)hostStopCheck443 {
+    if ([self hostStopState443] != 1) return;
+    NSDictionary *d443 = [daStop443 objectForKey:
+        [NSString stringWithFormat:@"%p", (void *)self]];
+    double at443 = [[d443 objectForKey:@"at"] doubleValue];
+    double age443 = [[NSDate date] timeIntervalSince1970] - at443;
+    BOOL bridgeGen443 = _bridge && _bridge.bridgeGenerating443;
+    /* 确认标准:VC 生成态与桥生成态都真变 false。下发后桥
+       600ms scrape 回调会把两者置 false;任一仍 true=还在
+       生成(停止钮没点中/没生效),不确认。 */
+    if (!_generating && !bridgeGen443) {
+        [self hostStopSet443:2 sawBridgeGen:
+            [[d443 objectForKey:@"sawBridgeGen"] boolValue]];
+        DABootLog([NSString stringWithFormat:
+            @"stop443 已确认停止 %@ age=%.2fs", _provider.providerId, age443]);
+        [self notifyState];
+        return;
+    }
+    if (age443 >= 2.8) {
+        [self hostStopSet443:3 sawBridgeGen:
+            [[d443 objectForKey:@"sawBridgeGen"] boolValue]];
+        DABootLog([NSString stringWithFormat:
+            @"stop443 停止未确认 %@ gen=%d bridgeGen=%d age=%.2fs",
+            _provider.providerId, _generating, bridgeGen443, age443]);
+        [self status:@"停止未确认，回复可能还在生成" kind:3];
+        [self notifyState];
+        return;
+    }
+    /* 期间主动刮一轮拉生成态,不干等 observer */
+    if (_bridge) [_bridge scrapeMessages];
+    [self performSelector:@selector(hostStopCheck443)
+               withObject:nil afterDelay:0.35];
+}
+- (double)hostQueuedRemaining443:(NSString *)turnId {
+    if (!_bridge || ![turnId length]) return -1;
+    return [_bridge queuedRemaining443:turnId];
 }
 - (void)hostOpenAttachment { [self activate]; [_bridge openAttachment]; }
 - (BOOL)hostThinkingOn { return _thinkingOn; }
 - (BOOL)hostWebOn { return _webOn; }
+- (void)persistToggle443:(NSString *)name on:(BOOL)on {
+    if (![name isEqualToString:@"thinking"] &&
+        ![name isEqualToString:@"webSearch"]) return;
+    NSString *k443 = [NSString stringWithFormat:@"daToggle443_%@_%@",
+        ([_provider.providerId lowercaseString] ?: @""), name];
+    [[NSUserDefaults standardUserDefaults]
+        setObject:[NSNumber numberWithBool:on] forKey:k443];
+}
+/* 进 Chat 开关校准:触发桥 diagnostic 回读 toggleState,
+   didChangeToggle 以桥真值更新本地+落盘并回网页;桥没回
+   (开关没找到)保持落盘恢复值,不假报已校准 */
+- (void)hostRefreshToggle443 {
+    if (_bridge) [_bridge requestDiagnostic];
+}
 - (void)hostSetToggle:(NSString *)name on:(BOOL)on {
     [self activate];
     if ([name isEqualToString:@"thinking"]) _thinkingOn = on;
@@ -5563,8 +5966,15 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     [self status:@"重新发送中…" kind:1];
     [self notifyState];
     [self fullReload];
-    if ([retryFiles431 count]) [_bridge sendText:m.content files:retryFiles431];
-    else [_bridge sendText:m.content retry:YES];
+    NSString *tid443 = [self turnIdForMid443:m.messageId];
+    if (![tid443 length])
+        tid443 = [NSString stringWithFormat:@"vc443-%ld-%lu",
+                  (long)_aiIdx, (unsigned long)(++_sendSeq)];
+    [self turnRegister443:tid443 mid:m.messageId];
+    _sendBase443 = [[NSDate date] timeIntervalSince1970];
+    if ([retryFiles431 count])
+        [_bridge sendText:m.content files:retryFiles431 turnId:tid443];
+    else [_bridge sendText:m.content retry:YES turnId:tid443];
     [self cancelWatchdog347:m.messageId]; /* build347 单链 */
     [self performSelector:@selector(sendWatchdog:) withObject:m.messageId afterDelay:12.0];
 }
