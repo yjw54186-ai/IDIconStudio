@@ -848,7 +848,7 @@ static void exportSnapFree(ExportSnap *sn) {
 static ExportSnap *exportSnapTake(void) {   /* 仅主线程同步调用:装载后立即深拷贝 */
     ExportSnap *sn = (ExportSnap *)calloc(1, sizeof(ExportSnap));
     if (!sn) return NULL;
-    sn->dbN = g_dbN < 0 ? 0 : (g_dbN > MAX_DB ? MAX_DB : g_dbN);
+    sn->dbN = g_dbN < 0 ? 0 : g_dbN;
     sn->mapN = g_mapN < 0 ? 0 : (g_mapN > MAX_MAP_FWD ? MAX_MAP_FWD : g_mapN);
     sn->iconN = g_iconN < 0 ? 0 : (g_iconN > MAX_ICONS ? MAX_ICONS : g_iconN);
     sn->dbBid = malloc(sizeof(char[160]) * (size_t)(sn->dbN ? sn->dbN : 1));

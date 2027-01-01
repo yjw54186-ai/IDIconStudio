@@ -41,20 +41,31 @@ static int g_pvCacheMsg[3] = {-1,-1,-1};
 static unsigned long g_pvCacheHash[3];   /* 附件身份指纹:同下标换内容不命中旧图 */
 static void dbPreviewPage(int dir);
 static int dbPreviewEnsure(const char *title) {
-    if (g_dbPreview && g_pvCard && g_pvHost &&
-        m0(g_dbPreview, "superview") == g_musePage &&
+    /* build444 豆包视频预览打不开定案:聊天界面已是 webui 盖在
+       g_rootView 最上层,g_musePage 在 pageStrip(x=2W)且被 webui
+       整屏盖住;预览旧版挂 g_musePage=建在网页下面,流在播但
+       看不见、点按穿透回网页卡(日志连点 chatPlayVideo)。
+       预览恒挂 topMostView(root),与 dbModalMaskClear 同口径。 */
+    id_t pvHost444 = topMostView();
+    if (!pvHost444) pvHost444 = g_musePage;
+    if (g_dbPreview && g_pvCard && g_pvHost && pvHost444 &&
+        m0(g_dbPreview, "superview") == pvHost444 &&
         m0(g_pvCard, "superview") == g_dbPreview) {
         if (g_pvTitle) v1(g_pvTitle, "setText:", ns(title ? title : ""));
-        v1(g_musePage, "bringSubviewToFront:", g_dbPreview);
+        vBool(g_dbPreview, "setHidden:", 0);
+        mD(g_dbPreview, "setAlpha:", 1.0);
+        v1(pvHost444, "bringSubviewToFront:", g_dbPreview);
         dbPreviewAvatarShield(1);
         return 1;
     }
     if (g_dbPreview) { fadeMaskOut(g_dbPreview); g_dbPreview = NULL; }
     g_pvCloseB = NULL; g_dbVideoBtn = NULL;   /* 旧卡已摘,防 layout 给悬空钮发消息 */
-    double W = g_dbPageW, H = g_dbPageH;
+    CGRect_t pvSb444 = screenBounds();
+    double W = pvSb444.size.w > 0 ? pvSb444.size.w : g_dbPageW;
+    double H = pvSb444.size.h > 0 ? pvSb444.size.h : g_dbPageH;
     id_t panel = initFrame(C("UIView"), RECT(0, 0, W, H));
     v1(panel, "setBackgroundColor:", m0(K("UIColor"), "clearColor"));
-    v1(g_musePage, "addSubview:", panel);
+    if (pvHost444) v1(pvHost444, "addSubview:", panel);
     g_dbPreview = panel;
     newOverlayBtn(panel, 0, 0, W, H, "doMuse:", 2311);
     double pvTop, pvBot; dbPreviewBounds(H, &pvTop, &pvBot);
@@ -276,9 +287,8 @@ static id_t g_dbVideoBtn, g_dbVideoPlayer;
 static int g_dbVideoPlaying;
 static void dbPreviewAvatarShield(int on) {
     if (g_dbAvatarTap) vBool(g_dbAvatarTap, "setUserInteractionEnabled:", !on);
-    if (on && g_dbPreview && g_musePage &&
-        m0(g_dbPreview, "superview") == g_musePage)
-        v1(g_musePage, "bringSubviewToFront:", g_dbPreview);
+    if (on && g_dbPreview && m0(g_dbPreview, "superview"))
+        v1(m0(g_dbPreview, "superview"), "bringSubviewToFront:", g_dbPreview);
 }
 static void dbPreviewNavRefresh(void) {
     if (g_pvPrevB) vBool(g_pvPrevB, "setEnabled:", g_pvGroupIdx > 0);
@@ -389,6 +399,7 @@ static void dbVideoSeekFrac(float frac) {
    失败或8秒没播起来自动原生取流(同头)落预览缓存本地播;再失败
    预览内可见报错,不再空白干等。 */
 static char *g_pvFbUrl, *g_pvFbName, *g_pvFbCookie;
+static char *g_pvCurSrc444;   /* build444 当前预览视频源,同源重复点不重开 */
 static int g_pvFbMsg = -1, g_pvFbAtt = -1, g_pvFbTried, g_pvFbGen;
 static int g_pvFbReparse; /* ai.db97 封面重解析上限,防死循环 */
 static double g_pvFbStartAt;
@@ -703,6 +714,21 @@ static void dbVideoFullscreen(void) {
 static void dbPlayVideoSource(const char *src, const char *name,
                               int msgIdx, int attIdx, int isLocal,
                               const char *cookieHdr) {
+    /* build444 同源重复点:预览已开且同源只提层续播,不拆播放器
+       重开(旧版连点 st=0/1 反复重启闪烁)。关预览后 g_dbPreview
+       置空,下次点正常重开。 */
+    if (src && src[0] && g_pvCurSrc444 && !strcmp(g_pvCurSrc444, src) &&
+        g_dbPreview && g_dbVideoPlayer &&
+        m0(g_dbPreview, "superview") && m0(g_dbPreview, "window")) {
+        vBool(g_dbPreview, "setHidden:", 0);
+        mD(g_dbPreview, "setAlpha:", 1.0);
+        v1(m0(g_dbPreview, "superview"), "bringSubviewToFront:", g_dbPreview);
+        if (!g_dbVideoPlaying) { v0(g_dbVideoPlayer, "play"); g_dbVideoPlaying = 1; }
+        crumbLog("video.prev444 同源重复点只提层不重开");
+        return;
+    }
+    free(g_pvCurSrc444);
+    g_pvCurSrc444 = src && src[0] ? dbDup(src) : NULL;
     dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation",
            RTLD_NOW_LAZY);   /* ai.db94 播放器类先确保加载,不靠别处碰运气 */
     id_t avCls = K("AVPlayer");

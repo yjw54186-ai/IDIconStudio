@@ -96,7 +96,7 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
     g_commitLastValid = 0; g_commitLastAdded = 0; g_commitLastFail = 0;
     g_commitLastDup = 0; g_commitLastSel = 0; g_commitLastRolledBack = 0;
     int selDroppedTotal = 0;
-    if (g_pendN == 0) { g_remainLen = 0; g_remainN = 0; g_remainBuf[0] = 0; failClear(); }
+    if (g_pendN == 0) { g_remainLen = 0; g_remainN = 0; if (g_remainBuf) g_remainBuf[0] = 0; failClear(); }
     /* 只把勾选的候选写进去：模糊搜索会给一串结果，用户挑哪些才入库 */
     if (g_pendN > 0) {
         int selN = pendSelCount();
@@ -110,14 +110,15 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
         }
         failClear();
         /* 未选中的先存下来，入库后恢复回未确认列表，剩下的不关闭 */
-        static char remain[2097152];
+        char *remain = (char *)malloc(g_batchCap + 1024); if (!remain) return;
+        size_t remainCap = g_batchCap + 1024;
         size_t rpos = 0; int remainN = 0, remainDropped = 0;
-        for (int i = 0; i < g_pendN && i < PEND_MAX; i++) {
+        for (int i = 0; i < g_pendN; i++) {
             if (g_pendSel[i]) continue;
             const char *r = g_pendRow[i];
             if (!r[0]) continue;
             size_t len = strlen(r);
-            if (rpos + len + 2 >= sizeof(remain)) {
+            if (rpos + len + 2 >= remainCap) {
                 remainDropped++; failAdd(r, 2); continue;
             }
             memcpy(remain + rpos, r, len); rpos += len;
@@ -126,15 +127,16 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
         }
         remain[rpos] = 0;
         g_remainLen = rpos; g_remainN = remainN;
-        memcpy(g_remainBuf, remain, rpos + 1);
+        if (!remainEnsure(rpos + 1)) { free(remain); return; }
+        memcpy(g_remainBuf, remain, rpos + 1); free(remain);
         size_t pos = 0;
         int cnt2 = 0, selDropped = 0;
-        for (int i = 0; i < g_pendN && i < PEND_MAX; i++) {
+        for (int i = 0; i < g_pendN; i++) {
             if (!g_pendSel[i]) continue;
             const char *r = g_pendRow[i];
             if (!r[0]) continue;
             size_t len = strlen(r);
-            if (pos + len + 2 >= sizeof(g_batch)) {
+            if (!batchEnsure(pos + len + 2)) {
                 selDropped++; failAdd(r, 2); continue;
             }
             memcpy(g_batch + pos, r, len);
@@ -163,11 +165,12 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
     trace("STEP db.write.begin");
 
     /* 先按 Bundle ID 去重：已经在库里的不再重复写入；被剔除的进失败清单 */
-    static char keep[2097152];
+    char *keep = (char *)malloc(g_batchCap + 1024);
+    if (!keep) return;
     size_t keepLen = 0;
     int dupN = 0;
     char sameOne[220];
-    int keepRows = filterDupPending(keep, sizeof(keep), &keepLen, &dupN, sameOne, sizeof(sameOne));
+    int keepRows = filterDupPending(keep, g_batchCap + 1024, &keepLen, &dupN, sameOne, sizeof(sameOne));
     traceNum("STEP db.dup.skipped=", dupN);
 
     int selN = g_pendingCount + selDroppedTotal;
@@ -198,6 +201,7 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
             storeExportIdSnapshot();
         }
     }
+    free(keep);
     traceNum("STEP db.written=", added);
 
     int failN = g_failN;
@@ -206,18 +210,19 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
        真失败行(kind2:写盘/解析/溢出)回滚回未确认尾部可重勾重试,
        不再只进失败清单就从未确认消失(旧文案称未确认可见实则已删);
        已存在(kind1)不回滚,回滚只会每次入库再报一遍重复。 */
+    if (!batchEnsure(g_remainLen + 1)) return;
     memcpy(g_batch, g_remainBuf, g_remainLen + 1);
     g_pendingCount = g_remainN;
     g_pendingLen = g_remainLen;
     {
         int rolled = 0, dupKind = 0, failKind = 0;
-        for (int i = 0; i < g_failN && i < PEND_MAX; i++) {
+        for (int i = 0; i < g_failN; i++) {
             if (g_failKind[i] == 1) { dupKind++; continue; }
             failKind++;
             const char *r = g_failRow[i];
-            if (!r[0] || g_pendingCount >= PEND_MAX) continue;
+            if (!r[0]) continue;
             size_t rl = strlen(r);
-            if (g_pendingLen + rl + 2 >= sizeof(g_batch)) continue;
+            if (!batchEnsure(g_pendingLen + rl + 2)) continue;
             memcpy(g_batch + g_pendingLen, r, rl);
             g_pendingLen += rl;
             if (g_batch[g_pendingLen - 1] != '\n')
@@ -236,7 +241,7 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
             crumbLog("入库失败行回滚回未确认 rolled=%d fail=%d dup=%d pend.commit",
                      rolled, failKind, dupKind);
     }
-    g_remainLen = 0; g_remainN = 0; g_remainBuf[0] = 0;
+    g_remainLen = 0; g_remainN = 0; if (g_remainBuf) g_remainBuf[0] = 0;
     pendPersist();   /* 入库后剩余未确认同步落盘(空则清存档) */
     pendSelReset();
     rebuildHomeList();
@@ -575,15 +580,15 @@ static void onClearDb(id_t self, SEL_T cmd, id_t sender) {
     if (!snapOk) appLog("清空后快照刷新失败 bundleid清单.txt 可能仍是旧内容");
     dbSelClearAll();
     pendSelReset();
-    g_pendingCount = 0; g_pendingLen = 0; g_batch[0] = 0;
+    g_pendingCount = 0; g_pendingLen = 0; if (g_batch) g_batch[0] = 0;
     g_pendingIsNew = 0; g_pendingHuman[0] = 0;
     g_queryOut[0] = 0; g_lastQuery[0] = 0;
-    memset(g_pendRow, 0, sizeof(g_pendRow));
-    memset(g_pendSel, 0, sizeof(g_pendSel));
-    memset(g_pendBid, 0, sizeof(g_pendBid));
-    memset(g_pendDup, 0, sizeof(g_pendDup));
+    if (g_pendRow) memset(g_pendRow, 0, (size_t)g_pendCap * sizeof(*g_pendRow));
+    if (g_pendSel) memset(g_pendSel, 0, (size_t)g_pendCap * sizeof(*g_pendSel));
+    if (g_pendBid) memset(g_pendBid, 0, (size_t)g_pendCap * sizeof(*g_pendBid));
+    if (g_pendDup) memset(g_pendDup, 0, (size_t)g_pendCap * sizeof(*g_pendDup));
     memset(g_missNm, 0, sizeof(g_missNm));
-    g_remainLen = 0; g_remainN = 0; g_remainBuf[0] = 0;
+    g_remainLen = 0; g_remainN = 0; if (g_remainBuf) g_remainBuf[0] = 0;
     g_pendN = 0; g_dbN = 0; g_missN = 0;
     pendPersist();   /* 清空同步删未确认存档,重启不复活 */
     failClear();

@@ -1862,7 +1862,7 @@ static void savedAddItem(SavedItem *arr, int *n, const char *name,
 static int savedCollectCurrent(SavedItem *arr) {
     int n = 0; loadDbEntries(); pendLoad();
     if (g_scanTab == 3 && g_homeTab == 0) {
-        for (int i = 0; i < g_pendN && i < PEND_MAX; i++)
+        for (int i = 0; i < g_pendN; i++)
             if (g_pendSel[i]) savedAddItem(arr, &n, pendDisplayName(i), g_pendBid[i], g_pendRegion[i]);
     } else if (g_scanTab == 3) {
         for (int i = 0; i < g_dbN; i++)

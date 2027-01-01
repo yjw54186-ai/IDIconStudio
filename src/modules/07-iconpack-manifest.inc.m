@@ -1,21 +1,22 @@
 
 /* ============== 图标包：扫描 / 自动匹配 / 手动绑定 ============== */
 
-#define MAX_DB 3200   /* 多系累积入库上限同步扩 */
+/* ID库无总上限:单批写入5000,多批累积动态扩容 */
 #define MAX_ICONS 2000   /* 与zip导入2000对齐,930包不截断 */
 
-static char g_dbBid[MAX_DB][160];        /* 数据库里的 Bundle ID */
-static char g_dbName[MAX_DB][72];        /* 数据库里的 App 名 */
-static char g_dbRegion[MAX_DB][8];
+static char (*g_dbBid)[160];        /* 数据库里的 Bundle ID */
+static char (*g_dbName)[72];        /* 数据库里的 App 名 */
+static char (*g_dbRegion)[8];
 static int  g_dbN;
-static int  g_dbOrder[MAX_DB];          /* 已入库按名称 A-Z 排序后的原始下标 */
-static char g_dbKey[MAX_DB][80];        /* 拼音排序键（中文转拼音，英文小写） */
+static int  *g_dbOrder;
+static int  g_dbCap;          /* 已入库按名称 A-Z 排序后的原始下标 */
+static char (*g_dbKey)[80];        /* 拼音排序键（中文转拼音，英文小写） */
 static double g_grpY[27];               /* A-Z/# 分组在列表中的 y，索引条定位用 */
 static id_t g_indexBar;                 /* 右侧 A-Z 快速定位条 */
 static int g_chunkK, g_chunkTotal, g_chunkGrp, g_chunkGen, g_chunkCol;   /* 网格列游标:分块续建跨块保留 */
 static double g_chunkY, g_chunkW;
 static id_t g_spinBox;                  /* 容器内加载旋转圈（非弹窗） */
-static int  g_pendOrder[PEND_MAX];      /* 未确认排序后的原始下标 */
+static int  *g_pendOrder;      /* 未确认排序后的原始下标 */
 static char g_pendDelBid[160];         /* 已入库条目删除确认前暂存的 Bundle ID */
 static char g_pendDelRegion[8];        /* 同上区服:只删该区一条,同 bid 异区保留 */
 static id_t g_delMask;                 /* 删除确认弹窗遮罩 */
@@ -399,8 +400,29 @@ static int numColLooks(const char *v) {
 /* 解析数据库文件 → g_dbBid / g_dbName
    列顺序不固定（可能是 名称 ID ...，也可能是 序号 名称 ID ...），
    所以按"哪一列像 Bundle ID"去找，不再写死下标。 */
-#define DB_HASH_N 8192
-static int g_dbHash[DB_HASH_N];
+static int *g_dbHash; static int g_dbHashN;
+static int dbEnsureCap(int need) {
+    if (need <= g_dbCap) return 1;
+    int cap = g_dbCap ? g_dbCap : 3200;
+    while (cap < need) { if (cap > 1 << 29) return 0; cap *= 2; }
+    void *a;
+    a = realloc(g_dbBid, (size_t)cap * sizeof(*g_dbBid)); if (!a) return 0; g_dbBid = a;
+    a = realloc(g_dbName, (size_t)cap * sizeof(*g_dbName)); if (!a) return 0; g_dbName = a;
+    a = realloc(g_dbRegion, (size_t)cap * sizeof(*g_dbRegion)); if (!a) return 0; g_dbRegion = a;
+    a = realloc(g_dbOrder, (size_t)cap * sizeof(int)); if (!a) return 0; g_dbOrder = a;
+    a = realloc(g_dbKey, (size_t)cap * sizeof(*g_dbKey)); if (!a) return 0; g_dbKey = a;
+    g_dbCap = cap;
+    return 1;
+}
+static int dbHashEnsure(int entries) {   /* 哈希>条数*2防满表死循环,重建索引 */
+    int n = 8192;
+    while (n < entries * 2 + 16) n *= 2;
+    if (n <= g_dbHashN && g_dbHash) { memset(g_dbHash, 0, (size_t)g_dbHashN * sizeof(int)); return 1; }
+    int *nh = (int *)calloc((size_t)n, sizeof(int));
+    if (!nh) return 0;
+    free(g_dbHash); g_dbHash = nh; g_dbHashN = n;
+    return 1;
+}
 /* 条目身份=Bundle ID+区服:同名不同 ID 并存,同 ID 不同区并存,绝不按名字合并 */
 static unsigned dbHashOf(const char *bid, const char *region) {
     unsigned h = 5381;
@@ -415,7 +437,7 @@ static unsigned dbHashOf(const char *bid, const char *region) {
         if (c >= 'A' && c <= 'Z') c += 32;
         h = h * 33u + c;
     }
-    return h & (DB_HASH_N - 1);
+    return h & (unsigned)(g_dbHashN - 1);
 }
 static int dbRegionEq(const char *a, const char *b) {
     if (!a) a = ""; if (!b) b = "";
@@ -426,14 +448,21 @@ static int dbRegionEq(const char *a, const char *b) {
 static int loadDbRowCb(void *ctx, const IDSIdEntry *r,
                        long long created, long long updated) {
     (void)ctx; (void)created; (void)updated;
-    if (g_dbN >= MAX_DB) return 1;
+    if (!dbEnsureCap(g_dbN + 1)) return 1;
+    if ((g_dbN + 1) * 2 + 16 > g_dbHashN) {   /* 扩哈希并重建已有索引 */
+        int oldN = g_dbN;
+        if (!dbHashEnsure(oldN + 1)) return 1;
+        for (int i = 0; i < oldN; i++) { unsigned hh = dbHashOf(g_dbBid[i], g_dbRegion[i]);
+            while (g_dbHash[hh]) hh = (hh + 1) & (unsigned)(g_dbHashN - 1);
+            g_dbHash[hh] = i + 1; }
+    }
     if (!bidValidLoose(r->bundle_id)) return 0;   /* DB 行为准:无点号 ID 不再被装载过滤 mf.nodot */
     unsigned h = dbHashOf(r->bundle_id, r->region);
     while (g_dbHash[h]) {
         int ei = g_dbHash[h] - 1;
         if (strEqNoCase(g_dbBid[ei], r->bundle_id) &&
             dbRegionEq(g_dbRegion[ei], r->region)) return 0;
-        h = (h + 1) & (DB_HASH_N - 1);
+        h = (h + 1) & (unsigned)(g_dbHashN - 1);
     }
     const char *nmv = r->store_name;
     if (!nmv[0] || bidColLooks(nmv) || numColLooks(nmv) || strlen(nmv) <= 1)
@@ -455,7 +484,7 @@ static int loadDbRowCb(void *ctx, const IDSIdEntry *r,
     }
     if (!nm[0]) snprintf(nm, sizeof(g_dbName[0]), "%s", r->bundle_id);
     h = dbHashOf(g_dbBid[g_dbN], g_dbRegion[g_dbN]);
-    while (g_dbHash[h]) h = (h + 1) & (DB_HASH_N - 1);
+    while (g_dbHash[h]) h = (h + 1) & (unsigned)(g_dbHashN - 1);
     g_dbHash[h] = g_dbN + 1;
     g_dbN++;
     return 0;
@@ -464,7 +493,7 @@ static double g_dbLoadAt;
 static void loadDbEntries(void) {
     { id_t d = m0(K("NSDate"), "date");
       g_dbLoadAt = d ? ((double(*)(id_t, SEL_T))objc_msgSend)(d, S("timeIntervalSince1970")) : 0; }
-    g_dbN = 0; memset(g_dbHash, 0, sizeof(g_dbHash));
+    g_dbN = 0; if (!dbHashEnsure(0)) return;
     if (!g_exportsDir[0] || !g_root[0]) preparePaths();
     storeEnsureOpen();
     if (storeReady()) {
@@ -481,13 +510,20 @@ static void loadDbEntries(void) {
     /* 降级:仓储不可用才读旧 txt 快照(只读) */
     char path[MAX_PATH];
     dbPath(path, sizeof(path));
-    static char text[2097152];
-    int n = readFileBytes(path, text, sizeof(text) - 1);
-    if (n <= 0) { traceNum("STEP db.load.bytes=", 0); return; }
+    char *text = (char *)malloc(67108864);
+    if (!text) return;
+    int n = readFileBytes(path, text, 67108864 - 1);
+    if (n <= 0) { traceNum("STEP db.load.bytes=", 0); free(text); return; }
     text[n] = 0;
     traceNum("STEP db.load.bytes=", n);
     const char *p = text;
-    while (*p && g_dbN < MAX_DB) {
+    while (*p) {
+        if (!dbEnsureCap(g_dbN + 1)) break;
+        if ((g_dbN + 1) * 2 + 16 > g_dbHashN) { int oldN = g_dbN;
+            if (!dbHashEnsure(oldN + 1)) break;
+            for (int i = 0; i < oldN; i++) { unsigned hh = dbHashOf(g_dbBid[i], g_dbRegion[i]);
+                while (g_dbHash[hh]) hh = (hh + 1) & (unsigned)(g_dbHashN - 1);
+                g_dbHash[hh] = i + 1; } }
         const char *eol = strchr(p, '\n');
         const char *end = eol ? eol : p + strlen(p);
         if (end > p && *p != '#' && *p != '=' && *p != '-' && *p != '\r') {
@@ -537,7 +573,7 @@ static void loadDbEntries(void) {
                       int ei = g_dbHash[h] - 1;
                       if (strEqNoCase(g_dbBid[ei], f[bc]) &&
                           dbRegionEq(g_dbRegion[ei], g_dbRegion[g_dbN])) { dup = 1; break; }
-                      h = (h + 1) & (DB_HASH_N - 1);
+                      h = (h + 1) & (unsigned)(g_dbHashN - 1);
                   } }
                 if (dup) { /* 跳过重复行 */ }
                 else {
@@ -559,7 +595,7 @@ static void loadDbEntries(void) {
                     }
                     if (!nm[0]) snprintf(nm, sizeof(g_dbName[0]), "%s", f[bc]);
                     { unsigned h = dbHashOf(g_dbBid[g_dbN], g_dbRegion[g_dbN]);
-                      while (g_dbHash[h]) h = (h + 1) & (DB_HASH_N - 1);
+                      while (g_dbHash[h]) h = (h + 1) & (unsigned)(g_dbHashN - 1);
                       g_dbHash[h] = g_dbN + 1; }
                     g_dbN++;
                 }
@@ -575,7 +611,7 @@ static void loadDbEntries(void) {
        一次性导入回表,之后计数/发送走DB与面板对齐;导入失败只记日志,
        本次内存条目照常可用,不每次装载重试堵主线程。截断快照不导入防半库。 */
     if (g_dbN > 0 && storeReady() && ids_id_count(g_store) == 0 &&
-        n < (int)sizeof(text) - 1) {
+        n < 67108864 - 1) {
         static int healTried331;
         if (!healTried331) {
             healTried331 = 1;
@@ -585,6 +621,7 @@ static void loadDbEntries(void) {
                      hrows, hdistinct, g_dbN);
         }
     }
+    free(text);
 }
 
 /* ID 库计数口径(2026-12-26 14:18 真机 1698 条评审):存储身份仍 bid+区服
@@ -621,14 +658,14 @@ static int dbHasBidRegion(const char *bid, const char *region) {
         int i = g_dbHash[h] - 1;
         if (i < g_dbN && strEqNoCase(g_dbBid[i], bid) &&
             (dbRegionEq(g_dbRegion[i], region) || !g_dbRegion[i][0])) return 1;
-        h = (h + 1) & (DB_HASH_N - 1);
+        h = (h + 1) & (unsigned)(g_dbHashN - 1);
     }
     if (region[0]) {   /* 空区服旧条目哈希在空区桶,补查一次 */
         h = dbHashOf(bid, "");
         while (g_dbHash[h]) {
             int i = g_dbHash[h] - 1;
             if (i < g_dbN && strEqNoCase(g_dbBid[i], bid) && !g_dbRegion[i][0]) return 1;
-            h = (h + 1) & (DB_HASH_N - 1);
+            h = (h + 1) & (unsigned)(g_dbHashN - 1);
         }
     }
     return 0;

@@ -88,7 +88,7 @@ static void onHeartbeat(id_t self, SEL_T cmd, id_t sender) {
     tick273++;
     int hot273 = g_dbDrawerOpen || g_dbStackAnimating;
     if (g_appBackground) return;
-    if (!hot273 && tick273 % 5 != 0) return;
+    if (!hot273 && tick273 % 30 != 0) return; /* perf444 静止心跳日志 5s->30s,免冲环日志/同步落盘唤醒 */
     double resMB = 0; double physMB = cePhysFootprintMB(&resMB);
     crumbLog("心跳 build273 seq=%ld phys=%.1fMB resident=%.1fMB drawerOpen=%d progress=%.2f anim=%d lock=%d pause=%d bg=%d",
              ++g_ceHeartbeatSeq, physMB, resMB, g_dbDrawerOpen,

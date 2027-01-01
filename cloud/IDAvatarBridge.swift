@@ -108,28 +108,36 @@ extension IDAvatarBridge {
     fileprivate static func storeAvatar(_ image: UIImage,
                                         completion: @escaping (NSString) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            // 中心方形裁剪 -> 512x512 -> JPEG 压到 ~200KB 内
-            let side = min(image.size.width, image.size.height)
-            var square = image
-            if side > 0, image.size.width != image.size.height,
-               let cg = image.cgImage {
-                let scale = image.scale
-                let pxSide = side * scale
-                let rect = CGRect(x: (CGFloat(cg.width) - pxSide) / 2,
-                                  y: (CGFloat(cg.height) - pxSide) / 2,
-                                  width: pxSide, height: pxSide)
-                if let cropped = cg.cropping(to: rect) {
-                    square = UIImage(cgImage: cropped, scale: scale,
-                                     orientation: image.imageOrientation)
-                }
-            }
+            // 完整保留原图 -> 512x512 方形画布 -> JPEG 压到 ~200KB 内。
+            // 系统方形裁剪选出的图本就是方形,原样铺满;未裁的非方形图
+            // 不再中心裁切丢主体:同图铺满垫底压暗,原图等比完整居中,
+            // 显示端圆形只裁边角。
             var dimension: CGFloat = 512
             var jpeg: Data?
             for _ in 0..<5 {
                 let size = CGSize(width: dimension, height: dimension)
                 let renderer = UIGraphicsImageRenderer(size: size)
-                let resized = renderer.image { _ in
-                    square.draw(in: CGRect(origin: .zero, size: size))
+                let resized = renderer.image { ctx in
+                    let iw = max(image.size.width, 1)
+                    let ih = max(image.size.height, 1)
+                    let fillScale = max(dimension / iw, dimension / ih)
+                    let fillSize = CGSize(width: iw * fillScale,
+                                          height: ih * fillScale)
+                    image.draw(in: CGRect(
+                        x: (dimension - fillSize.width) / 2,
+                        y: (dimension - fillSize.height) / 2,
+                        width: fillSize.width, height: fillSize.height))
+                    if iw != ih {
+                        UIColor.black.withAlphaComponent(0.22).setFill()
+                        ctx.fill(CGRect(origin: .zero, size: size))
+                        let fitScale = min(dimension / iw, dimension / ih)
+                        let fitSize = CGSize(width: iw * fitScale,
+                                             height: ih * fitScale)
+                        image.draw(in: CGRect(
+                            x: (dimension - fitSize.width) / 2,
+                            y: (dimension - fitSize.height) / 2,
+                            width: fitSize.width, height: fitSize.height))
+                    }
                 }
                 var quality: CGFloat = 0.82
                 jpeg = resized.jpegData(compressionQuality: quality)

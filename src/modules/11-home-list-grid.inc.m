@@ -33,8 +33,8 @@ static void buildDbChunk(int gen) {
     int end = g_chunkK + 24;   /* 小块续建不堵帧 */
     if (end > g_chunkTotal) end = g_chunkTotal;
     for (; g_chunkK < end; g_chunkK++) {
-        int i = (g_chunkK >= 0 && g_chunkK < MAX_DB) ? g_dbOrder[g_chunkK] : -1;
-        if (i < 0 || i >= g_dbN || i >= MAX_DB) continue;   /* 越界条目跳过不崩 */
+        int i = (g_chunkK >= 0 && g_chunkK < g_dbCap) ? g_dbOrder[g_chunkK] : -1;
+        if (i < 0 || i >= g_dbN || i >= g_dbCap) continue;   /* 越界条目跳过不崩 */
         int grp = keyFirstLetter(g_dbKey[i]);
         if (grp != g_chunkGrp) {
             if (g_chunkCol > 0) { g_chunkY += HOME_GRID_PITCH; g_chunkCol = 0; }   /* 上组尾行占满才起新组 */
@@ -277,14 +277,14 @@ static void rebuildHomeList(void) {
         }
 
         int pendShown = 0;
-        for (int i = 0; i < g_pendN && i < PEND_MAX; i++)
+        for (int i = 0; i < g_pendN; i++)
             g_pendDup[i] = dbHasBidRegion(g_pendBid[i], g_pendRegion[i]); /* 哈希O(1),旧版pend*db双循环;同bid异区不算已入库 */
         {
             static const char *kRegCode[7] = { "cn", "us", "hk", "tw", "jp", "sys", "" };
             static const char *kRegName[7] = { "国区", "美区", "港区", "台区", "日区", "系统应用", "其他区服" };
             for (int rg = 0; rg < 7; rg++) {
                 int first = 1, gcol = 0;
-                for (int k = 0; k < g_pendN && k < PEND_MAX; k++) {
+                for (int k = 0; k < g_pendN; k++) {
                     int i = g_pendOrder[k];
                     int match = (rg < 6) ? (strcmp(g_pendRegion[i], kRegCode[rg]) == 0)
                                          : (g_pendRegion[i][0] == 0);
@@ -298,7 +298,7 @@ static void rebuildHomeList(void) {
                         first = 0;
                         char ht[64];
                         int regCnt = 0;
-                        for (int kk = 0; kk < g_pendN && kk < PEND_MAX; kk++) {
+                        for (int kk = 0; kk < g_pendN; kk++) {
                             int ii = g_pendOrder[kk];
                             int mm = (rg < 6) ? (strcmp(g_pendRegion[ii], kRegCode[rg]) == 0)
                                               : (g_pendRegion[ii][0] == 0);
@@ -675,7 +675,7 @@ static void onHomeTab(id_t self, SEL_T cmd, id_t sender) {
 /* 全选：勾选当前全部未确认条目 */
 static void onPendSelectAll(id_t self, SEL_T cmd, id_t sender) {
     (void)self; (void)cmd;
-    for (int i = 0; i < g_pendN && i < PEND_MAX; i++) g_pendSel[i] = 1;
+    for (int i = 0; i < g_pendN; i++) g_pendSel[i] = 1;
     tapFeedback(m0(sender, "superview"));
     homePaintAll();   /* 原地刷,不重建不闪图标 */
     if (g_statusLabel) {
@@ -688,7 +688,7 @@ static void onPendSelectAll(id_t self, SEL_T cmd, id_t sender) {
 /* 反选：已勾选的取消、未勾选的勾上 */
 static void onPendInvert(id_t self, SEL_T cmd, id_t sender) {
     (void)self; (void)cmd;
-    for (int i = 0; i < g_pendN && i < PEND_MAX; i++) g_pendSel[i] = g_pendSel[i] ? 0 : 1;
+    for (int i = 0; i < g_pendN; i++) g_pendSel[i] = g_pendSel[i] ? 0 : 1;
     tapFeedback(m0(sender, "superview"));
     homePaintAll();
     if (g_statusLabel) {
@@ -778,10 +778,12 @@ static void onBatchDelConfirm(id_t self, SEL_T cmd, id_t sender) {
     int removed = 0, delFail = 0;
     if (tab == 1) {
         /* 先抄选中 BID 再逐条删（删一条库就变，不能边遍历边按下标删） */
-        static char bids[MAX_DB][160]; static char regs[MAX_DB][8];
+        char (*bids)[160] = (char (*)[160])malloc((size_t)(g_dbN > 0 ? g_dbN : 1) * sizeof(*bids));
+        char (*regs)[8] = (char (*)[8])malloc((size_t)(g_dbN > 0 ? g_dbN : 1) * sizeof(*regs));
+        if (!bids || !regs) { free(bids); free(regs); return; }
         int bn = 0;
         loadDbEntries();
-        for (int i = 0; i < g_dbN && bn < MAX_DB; i++)
+        for (int i = 0; i < g_dbN && bn < g_dbN; i++)
             if (dbSelContains(g_dbBid[i], g_dbRegion[i])) {
                 snprintf(bids[bn], sizeof(bids[0]), "%s", g_dbBid[i]);
                 snprintf(regs[bn], 8, "%s", g_dbRegion[i]); bn++;
@@ -794,21 +796,23 @@ static void onBatchDelConfirm(id_t self, SEL_T cmd, id_t sender) {
             if (!dbHasBid(bids[i]) && !mapRemoveBid(bids[i])) delFail++;
             dbSelRemove(bids[i], regs[i]);
         }
+        free(bids); free(regs);
         loadDbEntries();
     } else if (tab == 0) {
         /* 未确认：用未勾选行重建批次，勾选清零，计数同步 */
-        static char nb[1048576];
+        char *nb = (char *)malloc(g_batchCap + 1024); if (!nb) return;
         size_t len = 0; int keep = 0;
-        for (int i = 0; i < g_pendN && i < PEND_MAX; i++) {
+        for (int i = 0; i < g_pendN; i++) {
             if (g_pendSel[i]) { removed++; continue; }
             size_t rl = strlen(g_pendRow[i]);
-            if (len + rl + 2 >= sizeof(nb)) break;
+            if (len + rl + 2 >= g_batchCap + 1024) break;
             memcpy(nb + len, g_pendRow[i], rl); len += rl;
             if (rl == 0 || nb[len - 1] != '\n') nb[len++] = '\n';
             keep++;
         }
         nb[len] = 0;
-        memcpy(g_batch, nb, len + 1);
+        if (batchEnsure(len + 1)) memcpy(g_batch, nb, len + 1);
+        free(nb);
         g_pendingCount = keep;
         g_pendingLen = len;
         pendPersist();   /* 删除选中后剩余未确认同步落盘 */
@@ -857,14 +861,18 @@ static void onBatch(id_t self, SEL_T cmd, id_t sender) {
         if (t == 0) {
             for (int i = 0; i < g_dbN; i++) dbSelAdd(g_dbBid[i], g_dbRegion[i]);
         } else if (t == 1) {
-            static char bids[MAX_DB][160]; static char regs[MAX_DB][8]; int bn = 0;
-            for (int i = 0; i < g_dbN && bn < MAX_DB; i++)
+            char (*bids)[160] = (char (*)[160])malloc((size_t)(g_dbN > 0 ? g_dbN : 1) * sizeof(*bids));
+            char (*regs)[8] = (char (*)[8])malloc((size_t)(g_dbN > 0 ? g_dbN : 1) * sizeof(*regs));
+            if (!bids || !regs) { free(bids); free(regs); return; }
+            int bn = 0;
+            for (int i = 0; i < g_dbN && bn < g_dbN; i++)
                 if (!dbSelContains(g_dbBid[i], g_dbRegion[i])) {
                     snprintf(bids[bn], sizeof(bids[0]), "%s", g_dbBid[i]);
                     snprintf(regs[bn], 8, "%s", g_dbRegion[i]); bn++;
                 }
             g_dbSelN = 0;
             for (int i = 0; i < bn; i++) dbSelAdd(bids[i], regs[i]);
+            free(bids); free(regs);
         } else if (t == 2) {
             int n = dbSelCount();
             if (n == 0) { showNotice("还没勾选", "点卡勾选要删的条目，或先点「全选」。", 2); return; }
