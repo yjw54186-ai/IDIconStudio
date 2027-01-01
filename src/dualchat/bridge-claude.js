@@ -755,22 +755,29 @@
     var scope = composerScope431();
     if (!scope || !scope.querySelectorAll)
       return { scope: scope, text: '', chips: 0, imgs: 0, removes: 0 };
+    /* 446 chip可能渲染在composer scope外(托盘在输入框上方兄弟
+       容器),只查scope会全程0误判未确认(18:49日志txt+图
+       chipWait恒0)。计数改全文档增量,基线差分防旧消息误认;
+       文件名文本查body,旧消息同名靠chips增量第二分支把关。 */
     var chips = all('[class*="attachment"], [class*="file-chip"], ' +
       '[class*="upload"], [data-testid*="attachment"], ' +
-      '[data-testid*="file"]', scope).filter(function (el) {
-        var cs = style(el);
-        return cs.display !== 'none' && cs.visibility !== 'hidden';
+      '[data-testid*="file"]').filter(function (el) {
+        var cs = style(el), r = rect(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' &&
+          r.width > 0 && r.height > 0;
       }).length;
-    var imgs = all('img', scope).filter(function (im) {
+    var imgs = all('img').filter(function (im) {
       var src = im.currentSrc || im.src || '';
-      return /^(blob|data):/i.test(src);
+      var r = rect(im);
+      return /^(blob|data):/i.test(src) && r.width > 0 && r.height > 0 &&
+        r.bottom > window.innerHeight * 0.35;
     }).length;
     var removes = buttons().filter(function (b) {
-      return scope.contains && scope.contains(b) &&
-        /(remove|delete|移除|删除).*(file|attachment|文件|附件|图片)|附件.*(删除|移除)/i
+      return /(remove|delete|移除|删除).*(file|attachment|文件|附件|图片)|附件.*(删除|移除)/i
           .test(label(b));
     }).length;
-    return { scope: scope, text: flat(scope.textContent || ''),
+    return { scope: scope,
+             text: flat((document.body && document.body.textContent) || ''),
              chips: chips, imgs: imgs, removes: removes };
   }
   function chipEvidence431(files, before) {
@@ -790,9 +797,10 @@
     var uploading = false;
     if (scope && scope.querySelector) {
       uploading = all('[role="progressbar"], [aria-busy="true"], ' +
-        '[class*="uploading"], [class*="progress"], [class*="spinner"]',
-        scope).some(function (el) { var r = rect(el), cs = style(el);
+        '[class*="uploading"], [class*="progress"], [class*="spinner"]')
+        .some(function (el) { var r = rect(el), cs = style(el);
           return r.width > 0 && r.height > 0 &&
+            r.bottom > window.innerHeight * 0.35 &&
             cs.display !== 'none' && cs.visibility !== 'hidden'; }) ||
         /上传中|uploading/i.test(scope.textContent || '');
     }
@@ -1214,39 +1222,78 @@
     var chipAlready443 = chipEvidence431(files, chipEmpty443);
     var skipInject443 = chipAlready443.nameHits >= files.length;
     if (skipInject443) chipBefore431 = chipEmpty443;
-    try {
-      if (!skipInject443) {
-      var dt = new DataTransfer();
-      files.forEach(function (f) {
-        /* 发送附件字段双读:原生下发b64/mime(五桥口径),旧版只读
-           data/type读到空串,附件注入的是0字节文件。大附件分片
-           解码直填预分配数组,不产生整串二进制副本;b64 留档
-           供失败重试,成功后 post 路清引用释放。data:前缀/换行
-           先剥掉,atob不认会整条注入失败。 */
+    /* 446 注入三路:file input -> paste -> drop。首轮只注input,
+       Muse React忽略合成change时chip永不出现等满15s失败
+       (18:49 txt+图)。无证据3.2s粘贴兜底,7s拖放兜底,
+       每路只试一次,chip证据出现即停。 */
+    function buildFiles446() {
+      return files.map(function (f) {
         var b64 = String(f.b64 || f.data || '')
           .replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
         var pad = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
         var total = Math.max(0, Math.floor(b64.length * 3 / 4) - pad);
         var bytes = new Uint8Array(total);
         var off = 0, CH = 262144;
-        for (var p = 0; p < b64.length; p += CH) {
-          var bin = atob(b64.slice(p, p + CH));
-          for (var i = 0; i < bin.length && off < total; i++)
-            bytes[off++] = bin.charCodeAt(i);
+        for (var q = 0; q < b64.length; q += CH) {
+          var bin = atob(b64.slice(q, q + CH));
+          for (var k = 0; k < bin.length && off < total; k++)
+            bytes[off++] = bin.charCodeAt(k);
         }
-        dt.items.add(new File([bytes], f.name || 'file',
-          { type: f.mime || f.type || 'application/octet-stream' }));
+        return new File([bytes], f.name || 'file',
+          { type: f.mime || f.type || 'application/octet-stream' });
       });
-      input.files = dt.files;
+    }
+    var builtFiles446 = null;
+    function injectInput446() {
+      if (!builtFiles446) builtFiles446 = buildFiles446();
+      var dt = new DataTransfer();
+      builtFiles446.forEach(function (f) { dt.items.add(f); });
+      try {
+        var setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype, 'files');
+        if (setter && setter.set) setter.set.call(input, dt.files);
+        else input.files = dt.files;
+      } catch (e) { input.files = dt.files; }
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
-      }
+    }
+    function injectPaste446() {
+      if (!builtFiles446) builtFiles446 = buildFiles446();
+      var c = composer();
+      var ed = c && typeof editableIn === 'function'
+        ? (editableIn(c) || c) : c;
+      if (!ed) return false;
+      try { ed.focus({ preventScroll: true }); } catch (e) {}
+      var dt = new DataTransfer();
+      builtFiles446.forEach(function (f) { dt.items.add(f); });
+      ed.dispatchEvent(new ClipboardEvent('paste',
+        { bubbles: true, cancelable: true, clipboardData: dt }));
+      return true;
+    }
+    function injectDrop446() {
+      if (!builtFiles446) builtFiles446 = buildFiles446();
+      var c = composerScope431() || composer();
+      if (!c) return false;
+      var dt = new DataTransfer();
+      builtFiles446.forEach(function (f) { dt.items.add(f); });
+      ['dragenter', 'dragover', 'drop'].forEach(function (t) {
+        c.dispatchEvent(new DragEvent(t,
+          { bubbles: true, cancelable: true, dataTransfer: dt }));
+      });
+      return true;
+    }
+    try {
+      if (!skipInject443) injectInput446();
     } catch (e) {
-      daSendRelease347(sendKey347); /*347 未发出释放*/
+      daSendRelease347(sendKey347);
       finishFiles443({ turnId: turnId443, ok: false, method: 'file-inject-fail',
         detail: 'build319 附件注入失败 ' + (e && e.message || e) });
       return;
     }
+    diag('build446 inject input accept=' +
+      (attr(input, 'accept') || '-') + ' multiple=' +
+      (input.multiple ? 1 : 0) + ' score=' + inputScore443 +
+      ' skip=' + (skipInject443 ? 1 : 0));
     /* build431 等附件chip确认+上传完成再发:chip未现/上传未完
        超时明示失败,不发文本冒充带附件成功。 */
     var waitStarted431 = Date.now();
@@ -1298,12 +1345,42 @@
         var maxAtt443 = 0;
         var b = sendButton(composer());
         if (!b) {
-          daSendRelease347(sendKey347);
-          finishFiles443({ turnId: turnId443, ok: false, method: 'files-only',
-            detail: 'build431 附件已确认但未找到发送钮，未发送' });
-          return;
+          /* 445 chip已确认但发送钮未命中旧版立即失败且零日志。
+             走Enter兜底再验真;生成中不点不发,明示。 */
+          if (stopButton() || thinkingEl()) {
+            daSendRelease347(sendKey347);
+            post('sendLog', { step: 'files300-no-button445',
+              detail: 'generating' });
+            finishFiles443({ turnId: turnId443, ok: false,
+              method: 'files-only',
+              detail: '正在生成中，附件未发送，请等回复完重试' });
+            return;
+          }
+          var c445 = composer();
+          var ed445 = c445 && typeof editableIn === 'function'
+            ? (editableIn(c445) || c445) : c445;
+          if (!ed445) {
+            daSendRelease347(sendKey347);
+            post('sendLog', { step: 'files300-no-button445',
+              detail: 'no-composer' });
+            finishFiles443({ turnId: turnId443, ok: false,
+              method: 'files-only',
+              detail: '附件已确认但发送钮和输入框都不可用，未发送' });
+            return;
+          }
+          try { ed445.focus({ preventScroll: true }); }
+          catch (e445) { try { ed445.focus(); } catch (e445b) {} }
+          ['keydown', 'keypress', 'keyup'].forEach(function (t445) {
+            try { ed445.dispatchEvent(new KeyboardEvent(t445,
+              { key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+                bubbles: true, cancelable: true })); } catch (e445c) {}
+          });
+          post('sendLog', { step: 'files300-sent',
+            detail: 'enter445（发送钮未命中）' });
+        } else {
+          clickEl(b);
+          post('sendLog', { step: 'files300-sent', detail: 'send-button' });
         }
-        clickEl(b);
         var left431 = 43; /* ~15s,与文本发送pending确认窗一致 */
         (function verifyFiles431() {
           if (epoch443 !== (window.__daSendEpoch443 || 0)) {
@@ -1382,15 +1459,32 @@
         })();
         return;
       }
-      if (Date.now() - waitStarted431 > 15000) {
+      var elapsed446 = Date.now() - waitStarted431;
+      if (!skipInject443 && ev431.nameHits === 0 && ev431.generic === 0 &&
+          !ev431.uploading) {
+        if (elapsed446 > 3200 && !waitReady.paste446) {
+          waitReady.paste446 = true;
+          try { diag('build446 paste-retry ok=' +
+            (injectPaste446() ? 1 : 0)); }
+          catch (e446) { diag('build446 paste-retry fail'); }
+        } else if (elapsed446 > 7000 && !waitReady.drop446) {
+          waitReady.drop446 = true;
+          try { diag('build446 drop-retry ok=' +
+            (injectDrop446() ? 1 : 0)); }
+          catch (e446b) { diag('build446 drop-retry fail'); }
+        }
+      }
+      if (Date.now() - waitStarted431 > 20000) {
         diag('build440 chipTimeout nameHits=' + ev431.nameHits +
           ' generic=' + ev431.generic +
           ' uploading=' + (ev431.uploading ? 1 : 0));
         daSendRelease347(sendKey347);
         finishFiles443({ turnId: turnId443, ok: false, method: 'attachment-unconfirmed',
           detail: ev431.found
-            ? 'build431 附件上传未完成，未发送'
-            : 'build431 网页未确认收到附件，未发送（文本未单独发送）' });
+            ? '附件上传未完成，未发送'
+            : '网页未确认收到附件（' +
+              files.map(function (f) { return f.name; }).join('、') +
+              '），注入/粘贴/拖放三路都试过，未发送（文本未单独发送），请重试' });
         return;
       }
       setTimeout(waitReady, 400);

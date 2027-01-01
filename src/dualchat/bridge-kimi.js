@@ -1132,6 +1132,8 @@
     var baseGen431 = baseSnap431.generating;
     var baseUserEntries431 = lastEntries.filter(function (e) {
       return e.msg && e.msg.role === 'user'; }).length;
+    var baseAsst445 = lastEntries.filter(function (e) {
+      return e.msg && e.msg.role === 'assistant'; }).length;
     var baseStop443 = !!stopButton(); /* 残留停止钮不算生成证据 */
     sendLog('files300-start', 'n=' + files.length + ' textLen=' + text.length);
     var how = injectFiles300(files);
@@ -1171,6 +1173,15 @@
                  trayGone443 &&
                  userEntries431.length > baseUserEntries431)
           ev431 = 'user-turn+generation+tray-cleared';
+        /* 445 Kimi纯附件用户轮正文空常刮不到,三路证据全要
+           用户条数增长必假失败。补托盘清+助手新条/新生成。 */
+        else if (trayGone443 && lastEntries.filter(function (e) {
+                   return e.msg && e.msg.role === 'assistant';
+                 }).length > baseAsst445)
+          ev431 = 'assistant-grew+tray-cleared';
+        else if (!baseGen431 && !baseStop443 && stopButton() &&
+                 trayGone443)
+          ev431 = 'generation+tray-cleared445';
       } catch (e431) {}
       if (ev431) {
         kimiFlightDone443(sendKey347);

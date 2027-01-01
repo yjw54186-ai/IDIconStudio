@@ -1691,6 +1691,33 @@
     }
     lastSendAt352 = Date.now(); lastSendPath352 = location.pathname;
     sendLog('files300-injected', how);
+    /* 445 附件发不出去根因:注入后只等3拍(1.8s)就点发送/Enter,
+       从不确认附件真进网页托盘。735KB图上传/托盘渲染慢于1.8s,
+       或React忽略合成change时,空框Enter什么都不发,验真必失败。
+       托盘证据=输入栏容器预览图数>基线 或 文件名出现在容器。 */
+    var traySeen445 = function () {
+      try {
+        var box445 = composerContainer(composer());
+        if (!box445) return false;
+        if (box445.querySelectorAll &&
+            box445.querySelectorAll('img').length > baseTrayImg443)
+          return true;
+        var bt445 = txt(box445);
+        return files.some(function (f445) {
+          var stem445 = String(f445.name || '').replace(/\.[^.]+$/, '');
+          return stem445.length >= 3 && bt445.indexOf(stem445) >= 0;
+        });
+      } catch (e445) { return false; }
+    };
+    var baseAsst445 = lastEntries.filter(function (e) {
+      return e.msg && e.msg.role === 'assistant'; }).length;
+    var baseAsstLen445 = 0;
+    try {
+      var la445 = lastEntries.filter(function (e) {
+        return e.msg && e.msg.role === 'assistant'; });
+      if (la445.length)
+        baseAsstLen445 = String(la445[la445.length - 1].msg.content || '').length;
+    } catch (eLen445) {}
     /* build431 纯附件发送必须验真:点钮/Enter后轮询生成态或
        新用户轮(附件轮正文可空,按条数+附件判),验不到报
        失败并释放幂等键,不再点完即报成功。 */
@@ -1719,21 +1746,16 @@
            钮+输入栏托盘已清(文件名/预览图消失)。旧版生成
            推断优先且用户条数增长即算,残留停止/旧轮重计数
            会假成功;部分上屏继续等,超时明示x/y */
-        var traySeen443 = false;
-        try {
-          var box443 = composerContainer(composer());
-          if (box443) {
-            var boxText443 = txt(box443);
-            traySeen443 = (box443.querySelectorAll &&
-              box443.querySelectorAll('img').length > baseTrayImg443) ||
-              files.some(function (f443) {
-                var stem443 = String(f443.name || '')
-                  .replace(/\.[^.]+$/, '');
-                return stem443.length >= 3 &&
-                  boxText443.indexOf(stem443) >= 0;
-              });
-          }
-        } catch (eTray443) {}
+        var traySeen443 = traySeen445();
+        /* 445 豆包刮取用户轮常为0(U0),只认用户条数/附件上屏
+           会把真发出的附件判失败。补:托盘已清+助手新条/末条
+           增长,或托盘已清+生成态(isGenerating含正文增长)。 */
+        var asst445 = lastEntries.filter(function (e) {
+          return e.msg && e.msg.role === 'assistant'; });
+        var asstGrew445 = asst445.length > baseAsst445 ||
+          (asst445.length && asst445.length === baseAsst445 &&
+           String(asst445[asst445.length - 1].msg.content || '').length >
+             baseAsstLen445 + 4);
         if (!stFiles443 && attN443 >= files.length)
           ev431 = 'user-turn-attachments';
         else if (!baseGen431 && !baseStop443 && stopButton() &&
@@ -1744,6 +1766,11 @@
                  !traySeen443 && stFiles443 !== 'failed' &&
                  userEntries431.length > baseUserEntries431)
           ev431 = 'user-turn+generation+tray-cleared';
+        else if (!traySeen443 && stFiles443 !== 'failed' && asstGrew445)
+          ev431 = 'assistant-grew+tray-cleared';
+        else if (!baseGen431 && !traySeen443 &&
+                 stFiles443 !== 'failed' && isGenerating())
+          ev431 = 'generating+tray-cleared';
       } catch (e431) {}
       if (ev431) {
         filesVerified443 = true;
@@ -1778,18 +1805,50 @@
       setTimeout(function () {
         verifyFiles431(left - 1, method431, pendingExtra443); }, 350);
     }
-    /* 等网页上传:发送钮存在且禁用=上传中,最多等约15秒;可用/无钮
-       (豆包无发送钮走Enter)等满3拍即发,不无限等 */
-    var polls = 0;
+    /* 等网页上传:先等托盘真出现(最多约18s),没出现先粘贴
+       兜底重注一次(file-input被React忽略时),仍无托盘明示
+       失败不点发送/Enter;托盘出现后发送钮禁用=上传中再等 */
+    var polls = 0, pasteRetried445 = false;
     var go = function () {
       if (epoch443 !== (window.__daSendEpoch443 || 0)) {
         daFilesStop443(); return; /* 点停止后上传确认循环不再点发送 */
       }
       polls++;
+      if (!traySeen445()) {
+        if (polls === 8 && !pasteRetried445 &&
+            how.indexOf('paste') !== 0) {
+          pasteRetried445 = true;
+          try {
+            var c445 = composer();
+            var ed445 = c445 && typeof editableIn === 'function'
+              ? (editableIn(c445) || c445) : c445;
+            if (ed445) {
+              if (ed445.focus) ed445.focus();
+              var dt445 = new DataTransfer();
+              files.forEach(function (f445) { dt445.items.add(f445); });
+              ed445.dispatchEvent(new ClipboardEvent('paste',
+                { bubbles: true, cancelable: true,
+                  clipboardData: dt445 }));
+              sendLog('files300-paste-retry445', 'tray-not-seen');
+            }
+          } catch (ePaste445) {
+            sendLog('files300-paste-retry-fail445',
+              String(ePaste445 && ePaste445.message));
+          }
+        }
+        if (polls < 30) { setTimeout(go, 600); return; }
+        daSendRelease347(sendKey347);
+        dbFlight443(sendKey347, false);
+        sendLog('files300-no-tray445', how);
+        post('sendResult', { turnId: turnId443, ok: false,
+          method: 'files300',
+          detail: '附件没进豆包网页托盘（注入未被页面接受），没发送，请重试' });
+        post('error', '附件没进网页托盘，没发送，请重试');
+        return;
+      }
       var b = null;
       try { b = sendButton(); } catch (e) {}
-      if (b && !btnEnabled(b) && polls < 25) { setTimeout(go, 600); return; }
-      if (polls < 3) { setTimeout(go, 600); return; }
+      if (b && !btnEnabled(b) && polls < 55) { setTimeout(go, 600); return; }
       if (b && !btnEnabled(b) && exactSendButton(composer())) {
         /* 上传等满 15s 发送钮仍禁用:带文路旧版绕过此判定
            直接 Enter,文字发出附件留在托盘还报成功 */

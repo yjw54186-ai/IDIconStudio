@@ -1218,10 +1218,33 @@
         clickEl(b2);
         sendLog('files300-sent', 'send-button');
         verifyFiles300('send-button');
+      } else if (!stopButton()) {
+        /* 445 chip已确认但发送钮未渲染旧版立即失败。Enter兜底
+           再验真;生成中(停止钮在场)不发,明示。 */
+        var c445 = composer();
+        var ed445 = c445 && typeof editableIn === 'function'
+          ? (editableIn(c445) || c445) : c445;
+        if (ed445) {
+          try { ed445.focus({ preventScroll: true }); }
+          catch (e445) { try { ed445.focus(); } catch (e445b) {} }
+          ['keydown', 'keypress', 'keyup'].forEach(function (t445) {
+            try { ed445.dispatchEvent(new KeyboardEvent(t445,
+              { key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+                bubbles: true, cancelable: true })); } catch (e445c) {}
+          });
+          sendLog('files300-sent', 'enter445（发送钮未命中）');
+          verifyFiles300('enter445');
+        } else {
+          daSendRelease347(sendKey347);
+          sendLog('files300-no-button445', 'no-composer');
+          post('sendResult', { turnId: turnId443, ok: false, method: 'files300',
+            detail: '附件已确认但发送钮和输入框都不可用，未发送' });
+        }
       } else {
         daSendRelease347(sendKey347);
+        sendLog('files300-no-button445', 'generating');
         post('sendResult', { turnId: turnId443, ok: false, method: 'files300',
-          detail: 'build431 附件已确认但发送钮不可用，未发送' });
+          detail: '正在生成中，附件未发送，请等回复完重试' });
       }
     };
     setTimeout(go, 400);
