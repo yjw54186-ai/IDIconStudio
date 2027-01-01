@@ -468,9 +468,11 @@ final class IDMPluginRuntime {
         async throws -> IDMJSON {
         var target = url
         if let query = opts["query"] as? IDMJSON, !query.isEmpty {
-            let pairs = query.map {
-                "\($0.key)=\("\($0.value)".addingPercentEncoding(
-                    withAllowedCharacters: .urlQueryAllowed) ?? "")"
+            let pairs = query.map { pair -> String in
+                let raw = "\(pair.value)"
+                let enc = raw.addingPercentEncoding(
+                    withAllowedCharacters: .urlQueryAllowed) ?? ""
+                return "\(pair.key)=\(enc)"
             }.joined(separator: "&")
             target += (target.contains("?") ? "&" : "?") + pairs
         }
@@ -506,9 +508,11 @@ final class IDMPluginRuntime {
             req.httpBody = try JSONSerialization.data(withJSONObject: json)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         } else if let form = opts["form"] as? IDMJSON {
-            let body = form.map {
-                "\($0.key)=\("\($0.value)".addingPercentEncoding(
-                    withAllowedCharacters: .urlQueryAllowed) ?? "")"
+            let body = form.map { pair -> String in
+                let raw = "\(pair.value)"
+                let enc = raw.addingPercentEncoding(
+                    withAllowedCharacters: .urlQueryAllowed) ?? ""
+                return "\(pair.key)=\(enc)"
             }.joined(separator: "&")
             req.httpBody = Data(body.utf8)
             req.setValue("application/x-www-form-urlencoded",
