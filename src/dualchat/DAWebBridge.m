@@ -122,6 +122,18 @@ static CGAffineTransform daIdentity337(void) {
             if ([prefs318 respondsToSelector:@selector(setAllowsContentJavaScript:)])
                 ((void (*)(id, SEL, BOOL))objc_msgSend)(prefs318,
                     @selector(setAllowsContentJavaScript:), YES);
+        } else if ([provider.providerId isEqualToString:@"qianwen"]) {
+            /* build438 千问手机内容模式:qianwen.com 默认下发桌面版,
+               登录弹窗按桌面尺寸排、SSO iframe 在手机框里白屏;
+               强制 Mobile 内容模式让页面按手机版布局。 */
+            id prefs438 = [config respondsToSelector:@selector(defaultWebpagePreferences)]
+                ? [config defaultWebpagePreferences] : nil;
+            if ([prefs438 respondsToSelector:@selector(setPreferredContentMode:)])
+                ((void (*)(id, SEL, long))objc_msgSend)(prefs438,
+                    @selector(setPreferredContentMode:), 1L); /* WKContentModeMobile */
+            if ([prefs438 respondsToSelector:@selector(setAllowsContentJavaScript:)])
+                ((void (*)(id, SEL, BOOL))objc_msgSend)(prefs438,
+                    @selector(setAllowsContentJavaScript:), YES);
         }
         _ucc = [[WKUserContentController alloc] init];
         /* build347 重复监听去重:同名handler先摘后加,重建桥不叠双回调 */
@@ -198,10 +210,14 @@ static CGAffineTransform daIdentity337(void) {
                版本真实匹配,像真手机浏览器打开muse.ai */
             [_webView setCustomUserAgent:nil];
             DABootLog(@"build320 Muse独立浏览器 config=defaultStore/mobile/UA系统默认/documentStart/子框架/可视区真实尺寸alpha保活");
-        } else if ([provider.providerId isEqualToString:@"gemini"]) {
+        } else if ([provider.providerId isEqualToString:@"gemini"] ||
+                   [provider.providerId isEqualToString:@"qianwen"]) {
             /* build431 Gemini 不再写死 iOS17.4 旧 UA(与真机系统版本
                不符,Google 登录易判异常环境):同 Muse 用系统默认 UA,
-               随机型/版本真实匹配;其余四家已验证 UA 不动。 */
+               随机型/版本真实匹配;其余四家已验证 UA 不动。
+               build438 千问同理:阿里 SSO(passport.qianwen.com)登录
+               弹窗在旧 UA 下白屏(真机实锤,只剩白框+关闭钮),改
+               系统默认 UA 与真机版本一致。 */
             [_webView setCustomUserAgent:nil];
         } else {
             [_webView setCustomUserAgent:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"];
@@ -1305,9 +1321,10 @@ _loginVisible = YES;
     [_taskWeb332 setAlpha:0.001];
     [_taskWeb332 setOpaque:NO];
     [_taskWeb332 setUserInteractionEnabled:NO];
-    if (!_isMuse318 && ![_provider.providerId isEqualToString:@"gemini"])
+    if (!_isMuse318 && ![_provider.providerId isEqualToString:@"gemini"] &&
+        ![_provider.providerId isEqualToString:@"qianwen"])
         [_taskWeb332 setCustomUserAgent:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"];
-    /* build431 Gemini 任务页同主窗:系统默认 UA,不写死旧版本 */
+    /* build431 Gemini/build438 千问任务页同主窗:系统默认 UA */
     daHostKillWKAccessory314(_taskWeb332);
     UIView *host = [_webView superview];
     if (host) { [host addSubview:_taskWeb332]; [host sendSubviewToBack:_taskWeb332]; }

@@ -658,13 +658,27 @@ public struct IDDawnPlayerView: View {
             // 登录页内切换/启动恢复改了当前平台时,胶囊选择跟随,不停在旧平台。
             selectedProvider = raw
         }
-        // 封面旋转:合成层连续动画(见 updateSpin),状态变化时启停
-        .onAppear { updateSpin() }
+        // 封面旋转:合成层连续动画(见 updateSpin),状态变化时启停。
+        // 进播放器/切歌/切样式/关选择器都会重建封面视图,旧
+        // repeatForever 动画随视图丢弃,但锚点还在——必须强制
+        // 重锚重启,否则只能手动开关一次清锚点才转。
+        .onAppear { updateSpin(force: true) }
         .onDisappear { stopSpin() }
-        .onChange(of: player.isPlaying) { _ in updateSpin() }
-        .onChange(of: page) { _ in updateSpin() }
+        .onChange(of: player.isPlaying) { _ in updateSpin(force: true) }
+        .onChange(of: player.currentTrack?.id) { _ in updateSpin(force: true) }
+        .onChange(of: page) { _ in updateSpin(force: true) }
         .onChange(of: coverRotate) { _ in updateSpin() }
-        .onChange(of: coverStyleRaw) { _ in updateSpin() }
+        .onChange(of: coverStyleRaw) { _ in updateSpin(force: true) }
+        .onChange(of: showCoverPicker) { open in
+            if !open { updateSpin(force: true) }
+        }
+        // 打开转场(快照 morph)期间起的动画会被转场吞掉,转场
+        // 结束后补一次强制重启,进播放器自动转、无需手动开关
+        .task(id: shouldSpin) {
+            guard shouldSpin else { return }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if !Task.isCancelled { updateSpin(force: true) }
+        }
     }
 
     // 封面旋转走 SwiftUI 线性 repeatForever 动画:rotationEffect 是
@@ -677,9 +691,13 @@ public struct IDDawnPlayerView: View {
             && coverRotate && coverStyle.rotates
     }
 
-    private func updateSpin() {
+    private func updateSpin(force: Bool = false) {
         if shouldSpin {
-            guard spinAnchorDate == nil else { return }
+            if spinAnchorDate != nil {
+                guard force else { return }
+                // 强制重启:先按锚点冻结当前角,再从该角起转,不跳角度
+                stopSpin()
+            }
             spinAnchorAngle = vinylAngle.truncatingRemainder(dividingBy: 360)
             spinAnchorDate = Date()
             vinylAngle = spinAnchorAngle

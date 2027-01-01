@@ -101,8 +101,26 @@ public final class IDCodaBridge: NSObject {
         }
     }
 
+    // 空窗/转场中重试必须有上限且只跑一条链;0.15s 快速轮询,
+    // URL 入口 25 次约 3.8s(旧版 0.4s×25=10s 白屏正是它)。
     @MainActor
-    private static func presentMain(attempt: Int, maxAttempts: Int = 5) {
+    private static func scheduleRetry(attempt: Int, maxAttempts: Int,
+                                      delay: TimeInterval) {
+        guard attempt < maxAttempts else { return }
+        if presentRetryScheduled { presentRetryGeneration += 1 }
+        presentRetryScheduled = true
+        let generation = presentRetryGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            MainActor.assumeIsolated {
+                guard generation == presentRetryGeneration else { return }
+                presentRetryScheduled = false
+                presentMain(attempt: attempt + 1, maxAttempts: maxAttempts)
+            }
+        }
+    }
+
+    @MainActor
+    private static func presentMain(attempt: Int, maxAttempts: Int = 13) {
         installLifecycleObservers()
         // 后台不排待呈现:排了会在点灵动岛/图标回前台时补弹,
         // 变成「点岛自动进播放器」。显式 idstudio://player 打开时
@@ -112,34 +130,28 @@ public final class IDCodaBridge: NSObject {
             presentRetryScheduled = false
             return
         }
+        // 点灵动岛/锁屏卡回前台时 URL 在 inactive 转场期就投递:
+        // 此刻 present,UIKit 会把呈现挂起/丢弃,自定义转场快照又是
+        // 空白,结果整屏白(浅蓝)约 10 秒重试窗耗尽也不进播放器
+        // (2027-01-01 真机视频)。必须等真正 active 再呈现,
+        // inactive 期快速重试(0.15s),激活瞬间立刻弹,不白等。
+        if UIApplication.shared.applicationState != .active {
+            scheduleRetry(attempt: attempt, maxAttempts: maxAttempts,
+                          delay: 0.15)
+            return
+        }
         if !started {
             started = true
             RunLog.recordLaunch()
             PerformanceMonitor.shared.start()
             ShakeOrientationController.shared.activate()
         }
-        // 空窗/转场中重试必须有上限且只跑一条链:旧版无上限递归,
-        // 窗口一直不就绪(后台/开屏异常)时 0.4s 轮询永不停,且每次
-        // present 调用各起一条链,窗口就绪瞬间可能叠弹多个播放器。
         func retry() {
-            // 手动点开上限约 2s(旧版 25 次=10s:开屏/转场时点一下,
-            // 10 秒后在别的页面突然弹播放器,正是误触感来源)。
-            guard attempt < maxAttempts else { return }
-            if presentRetryScheduled {
-                // 已有重试链:新的手动点开直接接管,不被先到的重试挡掉。
-                presentRetryGeneration += 1
-            }
-            presentRetryScheduled = true
-            let generation = presentRetryGeneration
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                MainActor.assumeIsolated {
-                    guard generation == presentRetryGeneration else { return }
-                    presentRetryScheduled = false
-                    presentMain(attempt: attempt + 1, maxAttempts: maxAttempts)
-                }
-            }
+            scheduleRetry(attempt: attempt, maxAttempts: maxAttempts,
+                          delay: 0.15)
         }
-        guard let top = topViewController() else { retry(); return }
+        guard let top = topViewController(), top.view.window != nil
+        else { retry(); return }
         // 播放器已在呈现链中(哪怕上面又盖了登录 sheet)不重复弹。
         var chain: UIViewController? = top
         while let vc = chain {
@@ -161,6 +173,21 @@ public final class IDCodaBridge: NSObject {
         host.view.isOpaque = true
         host.transitioningDelegate = DawnGooeyTransition.shared
         top.present(host, animated: true)
+        // 呈现校验:转场期 present 可能被 UIKit 静默丢弃,旧版
+        // 不校验就收工,用户只看到白屏。0.8s 后宿主没挂上
+        // presenting 链就重试(上限内),不无限弹。
+        let gen = presentRetryGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            MainActor.assumeIsolated {
+                guard gen == presentRetryGeneration,
+                      host.presentingViewController == nil,
+                      !host.isBeingPresented,
+                      UIApplication.shared.applicationState == .active
+                else { return }
+                scheduleRetry(attempt: attempt, maxAttempts: maxAttempts,
+                              delay: 0.15)
+            }
+        }
     }
 
     /// 顶部胶囊跟随:Coda 当前曲 JSON,无曲返回空串。主线程调用。
@@ -287,7 +314,7 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                 to.view.layoutIfNeeded()
 
                 guard !reduceMotion,
-                      let snapshot = to.view.snapshotView(afterScreenUpdates: true) else {
+                      let snapshot = to.view.snapshotView(afterScreenUpdates: false) else {
                     to.view.alpha = 0
                     UIView.animate(withDuration: duration) { to.view.alpha = 1 }
                     completion: { _ in
@@ -306,16 +333,25 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                 container.addSubview(clip)
                 to.view.alpha = 0
                 animateCornerRadius(clip, from: 27, to: 0, duration: duration)
+                var finished = false
+                let finish = {
+                    guard !finished else { return }
+                    finished = true
+                    clip.removeFromSuperview()
+                    to.view.alpha = 1
+                    if context.transitionWasCancelled { to.view.removeFromSuperview() }
+                    context.completeTransition(!context.transitionWasCancelled)
+                }
                 UIView.animate(withDuration: duration, delay: 0,
                                usingSpringWithDamping: 0.88, initialSpringVelocity: 0.4,
                                options: [.curveEaseOut]) {
                     clip.frame = bounds
                     snapshot.frame = bounds
-                } completion: { _ in
-                    clip.removeFromSuperview()
-                    to.view.alpha = 1
-                    if context.transitionWasCancelled { to.view.removeFromSuperview() }
-                    context.completeTransition(!context.transitionWasCancelled)
+                } completion: { _ in finish() }
+                // 看门狗:回前台转场中动画可能被系统吞掉、completion
+                // 永不回调,to.view 一直 alpha=0 只剩空白裁切窗=白屏。
+                DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.35) {
+                    finish()
                 }
             } else {
                 guard let from = context.viewController(forKey: .from),

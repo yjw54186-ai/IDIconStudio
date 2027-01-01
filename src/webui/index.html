@@ -4155,7 +4155,7 @@ function renderSub(id){
    签名安装走原生桥 signInstall(用户自己的 p12+描述文件)。
    build433 源拉取走原生桥 sourceFetch,网页 fetch 跨域失败不再发生。 */
 const SRC_KEY="ids27.sources.v1";
-let SOURCES=null,_srcExpanded="",_srcLoading=new Set();
+let SOURCES=null,_srcExpanded="",_srcLoading=new Set(),_srcQuery="",_srcShow=100;
 function loadSources(){
   if(SOURCES)return SOURCES;
   try{const a=JSON.parse(localStorage.getItem(SRC_KEY)||"[]");
@@ -4163,7 +4163,10 @@ function loadSources(){
   catch(e){SOURCES=[];}
   return SOURCES;
 }
-function saveSources(){try{localStorage.setItem(SRC_KEY,JSON.stringify(SOURCES||[]));}catch(e){}}
+function saveSources(){try{localStorage.setItem(SRC_KEY,JSON.stringify(SOURCES||[]));}
+catch(e){try{localStorage.setItem(SRC_KEY,JSON.stringify((SOURCES||[]).map(x=>
+  (x.apps&&x.apps.length>2000)?{...x,apps:[],status:(x.status||"")+"（包多重启后需刷新）"}:x)));}
+  catch(e2){}}}
 function srcHost(u){try{return new URL(u).host;}catch(e){return u;}}
 function srcFmtSize(n){n=Number(n)||0;if(!n)return "";
   return n>=1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";}
@@ -4186,6 +4189,8 @@ function srcPick(a,keys){for(const k of keys){
   const v=a?a[k]:null;if(v!=null&&v!=="")return v;}return "";}
 function parseSourceJSON(data,url){
   let root=(data&&typeof data==="object")?data:{};
+  if(typeof root.appstore_v2==="string"&&root.appstore_v2.length>40&&!root.apps)
+    throw new Error("这是全能签加密源（appstore_v2 密文），本软件解不了；请用该源的未加密/AltStore 格式地址");
   if(root.source&&typeof root.source==="object"&&!Array.isArray(root.source))
     root={...root.source,...root,apps:root.apps||root.source.apps};
   let rawApps=[];
@@ -4198,7 +4203,7 @@ function parseSourceJSON(data,url){
         root.downloadURL||root.download_url))rawApps=[root];}
   const seen=new Set(),apps=[];
   for(const a of rawApps){
-    if(!a||typeof a!=="object"||apps.length>=500)continue;
+    if(!a||typeof a!=="object"||apps.length>=30000)continue;
     const bid=String(srcPick(a,["bundleIdentifier","bundle_id","bundleId","bundleID","bid","identifier","id"])||"");
     const name=String(srcPick(a,["name","title","appName","app_name"])||bid||"未命名");
     /* versions 可能未排序:按日期(新优先)再版本号选最新,全部版本保留 */
@@ -4223,12 +4228,12 @@ function parseSourceJSON(data,url){
       ((top.downloadURL||top.version)?top:null);
     if(!best&&!bid)continue;
     const version=(best&&best.version)||top.version;
-    const key=(bid||name)+"|"+version;
+    const key=(bid||name)+"|"+version+"|"+((best&&best.downloadURL)||top.downloadURL||"");
     if(seen.has(key))continue;seen.add(key);
     apps.push({name,bid,
       dev:String(srcPick(a,["developerName","developer","author","sellerName","publisher"])||""),
       version,date:(best&&best.date)||top.date,
-      desc:String(srcPick(a,["localizedDescription","description","subtitle","desc"])||
+      desc:String(srcPick(a,["localizedDescription","description","versionDescription","subtitle","desc"])||
         (best&&best.desc)||"").slice(0,300),
       subtitle:String(a.subtitle||""),
       icon:srcAbs(srcPick(a,["iconURL","icon_url","iconUrl","icon","artworkUrl100","artwork"]),url),
@@ -4239,8 +4244,8 @@ function parseSourceJSON(data,url){
       versions:vers});
   }
   return {name:String(srcPick(root,["name","title","sourceName"])||srcHost(url)),
-    icon:srcAbs(srcPick(root,["iconURL","icon_url","iconUrl","icon","logo"]),url),
-    identifier:String(root.identifier||""),apps};
+    icon:srcAbs(srcPick(root,["iconURL","icon_url","iconUrl","icon","logo","sourceicon","sourceIcon"]),url),
+    identifier:String(root.identifier||""),message:String(root.message||root.announcement||""),apps};
 }
 function srcParseBody(body,url){
   const text=String(body||"").replace(/^\uFEFF/,"").trim();
@@ -4262,7 +4267,7 @@ function nativeSourceFetch(url){
   return new Promise((resolve,reject)=>{
     const reqId="src"+(++_srcReqSeq)+"-"+Date.now().toString(36);
     const timer=setTimeout(()=>{_srcReqs.delete(reqId);
-      reject(new Error("请求超时（25 秒）"));},25000);
+      reject(new Error("请求超时（60 秒）"));},60000);
     _srcReqs.set(reqId,{resolve,timer});
     if(!bridge({action:"sourceFetch",url,reqId},{quiet:true})){
       clearTimeout(timer);_srcReqs.delete(reqId);
@@ -4289,7 +4294,7 @@ async function fetchSource(src){
       finally{if(timer)clearTimeout(timer);}
     }
     const parsed=parseSourceJSON(srcParseBody(body,finalUrl),finalUrl);
-    src.name=parsed.name;src.icon=parsed.icon;src.apps=parsed.apps;
+    src.name=parsed.name;src.icon=parsed.icon;src.apps=parsed.apps;src.message=parsed.message||"";
     src.status="已加载 "+parsed.apps.length+" 个包";
     src.lastAt=Date.now();
   }catch(e){
@@ -4451,7 +4456,7 @@ function openSignSheet(app,keep){
    检查 GitHub Release 最新版 -> 下载后用自己的证书签名安装
    (openSignSheet 原生 signInstall 流程)。
    仓库私密时未授权请求会 404,如实提示,不假装无更新。 */
-const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=438;
+const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=439;
 let _updChecking=false,_updInfo=null;
 function updParseBuild(rel){
   /* 旧 workflow 标签/标题写死 build415-日期 前缀,不是真版本号
@@ -4594,7 +4599,11 @@ function renderSources(){
         <button class="miniBtn" data-src-pkgs="${esc(src.id)}">${open?"收起包列表":"查看包（"+apps.length+"）"}</button>
         <button class="miniBtn dangerBtn" data-src-del="${esc(src.id)}">删除</button>
       </div>
-      ${open?(apps.length?`<div class="srcPkgs">${apps.map((a,i)=>`
+      ${open&&src.message?`<p style="font-size:12px;color:var(--sub);margin:10px 0 0;line-height:1.6;white-space:pre-line;max-height:120px;overflow:auto">${esc(src.message.slice(0,1200))}</p>`:""}
+      ${open?(apps.length?`<div class="srcForm" style="margin-top:10px"><input id="srcQ" type="search" placeholder="搜索 ${apps.length} 个包…" value="${esc(_srcQuery)}"></div>
+        <div class="srcPkgs">${apps.map((a,i)=>({a,i}))
+          .filter(x=>!_srcQuery||(x.a.name+" "+x.a.version).toLowerCase().includes(_srcQuery.toLowerCase()))
+          .slice(0,_srcShow).map(({a,i})=>`
         <div class="srcPkg">
           ${a.icon?`<img loading="lazy" decoding="async" src="${esc(a.icon)}" alt="">`
             :`<span class="ric" style="--c:var(--acc)">${ic("grid",17)}</span>`}
@@ -4604,7 +4613,8 @@ function renderSources(){
             .filter(Boolean).join(" · ")||a.dev||"")}</span></span>
           <button class="miniBtn" data-src-sign="${esc(src.id)}:${i}">签名</button>
           <button class="btn" style="padding:8px 14px" data-src-dl="${esc(src.id)}:${i}" ${a.downloadURL?"":"disabled"}>下载 IPA</button>
-        </div>`).join("")}</div>`
+        </div>`).join("")}</div>
+        ${apps.length>_srcShow?`<button class="btn ghost" id="srcMore" style="width:100%;margin-top:10px">显示更多（已显示 ${_srcShow} / ${apps.length}，也可搜索）</button>`:""}`
         :`<p style="font-size:13px;color:var(--sub);margin:12px 0 2px">暂无包，先点刷新加载这个源。</p>`):""}
     </div>`;};
   el.innerHTML=`
@@ -4669,6 +4679,12 @@ function renderSources(){
   el.querySelector("[data-src-cert]").onclick=()=>openSignSheet(null);
   el.querySelector("[data-src-dlmgr]").onclick=()=>
     bridge({action:"tool",name:"dlmgr"});
+  const sq=el.querySelector("#srcQ");
+  if(sq)sq.oninput=()=>{_srcQuery=sq.value.trim();_srcShow=100;
+    const pos=sq.selectionStart;renderSources();
+    const nq=$("#srcQ");if(nq){nq.focus();try{nq.setSelectionRange(pos,pos);}catch(e){}}};
+  const sm=el.querySelector("#srcMore");
+  if(sm)sm.onclick=()=>{_srcShow+=200;renderSources();};
   el.scrollTop=_st;
 }
 

@@ -2877,6 +2877,60 @@
       } catch (e3) {}
     }, 5000);
   }
+  /* build438 千问登录弹窗白屏救援:登录表单在阿里 SSO 跨域 iframe
+     (passport.qianwen.com)里,真机只剩白框+关闭钮。iframe 可能
+     高度塌陷/被藏/桌面尺寸溢出。周期巡检:命中登录类 iframe 就
+     强制撑满弹窗可见可点,塌陷过的重载一次,状态变化记 diag
+     (host+尺寸)供日志核对。已登录无此 iframe 时零动作。 */
+  function daQianwenLoginFix438() {
+    try {
+      var frames = document.querySelectorAll('iframe');
+      var sig = '';
+      for (var i = 0; i < frames.length; i++) {
+        var f = frames[i];
+        var src = '';
+        try { src = f.src || f.getAttribute('src') || ''; } catch (e) {}
+        if (!/passport|login|aliyun|taobao|alibaba/i.test(src)) continue;
+        var r0 = f.getBoundingClientRect();
+        var collapsed = r0.width < 80 || r0.height < 80;
+        var st = f.style;
+        st.setProperty('display', 'block', 'important');
+        st.setProperty('visibility', 'visible', 'important');
+        st.setProperty('opacity', '1', 'important');
+        st.setProperty('pointer-events', 'auto', 'important');
+        st.setProperty('width', '100%', 'important');
+        st.setProperty('max-width', '100%', 'important');
+        st.setProperty('height', 'min(560px, calc(100dvh - 160px))', 'important');
+        st.setProperty('min-height', '420px', 'important');
+        st.setProperty('border', '0', 'important');
+        st.setProperty('background', '#fff', 'important');
+        /* 祖先弹窗:限宽限高可滚,不让桌面尺寸把表单推出屏外 */
+        var p = f.parentElement, hops = 0;
+        while (p && hops < 4) {
+          try {
+            p.style.setProperty('max-width', 'min(94vw, 440px)', 'important');
+            p.style.setProperty('max-height', '94dvh', 'important');
+            p.style.setProperty('overflow', 'auto', 'important');
+            p.style.setProperty('visibility', 'visible', 'important');
+            p.style.setProperty('opacity', '1', 'important');
+          } catch (e2) {}
+          p = p.parentElement; hops++;
+        }
+        if (collapsed && !f.dataset.daQwReload438) {
+          f.dataset.daQwReload438 = '1';
+          try { f.src = src; } catch (e3) {}
+        }
+        var host = src.replace(/^https?:\/\//, '').split('/')[0];
+        var r1 = f.getBoundingClientRect();
+        sig += host + ' ' + Math.round(r0.width) + 'x' + Math.round(r0.height) +
+          '->' + Math.round(r1.width) + 'x' + Math.round(r1.height) + ';';
+      }
+      if (sig && sig !== window.__daQwLoginSig438) {
+        window.__daQwLoginSig438 = sig;
+        post('diagnostic', 'build438 千问登录iframe ' + sig);
+      }
+    } catch (e4) {}
+  }
   function daNorm340(s) {
     return String(s == null ? '' : s).replace(/\s+/g, '')
       .replace(/[›»>…·]+$/, '');
@@ -4579,6 +4633,10 @@
   window.__daBridge = api;
 
   setTimeout(function () {
+    /* build438 登录弹窗巡检:800ms 一次,无登录 iframe 时空转极轻 */
+    if (!window.__daQwLoginTimer438)
+      window.__daQwLoginTimer438 = setInterval(daQianwenLoginFix438, 800);
+    daQianwenLoginFix438();
     startObserver();
     if (!checkLogin()) { scrapeConversations(true); scrapeMessages(true); scrapeSideItems(true); checkCloud(); }
     diagnostic();

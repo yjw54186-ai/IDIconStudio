@@ -25,6 +25,7 @@
 // 安全口径:p12 密码只存 Keychain(WhenUnlockedThisDeviceOnly),不落盘明文、
 // 不进日志、不回网页;证书文件 NSFileProtectionComplete。
 
+import CommonCrypto
 import Foundation
 import UIKit
 import UniformTypeIdentifiers
@@ -106,7 +107,7 @@ public final class IDSignBridge: NSObject {
             return
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
-                                 timeoutInterval: 20)
+                                 timeoutInterval: 60)
         request.httpMethod = "GET"
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
                          + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 "
@@ -114,8 +115,8 @@ public final class IDSignBridge: NSObject {
                          forHTTPHeaderField: "User-Agent")
         request.setValue("*/*", forHTTPHeaderField: "Accept")
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 20
-        config.timeoutIntervalForResource = 30
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 90
         let session = URLSession(configuration: config)
         session.dataTask(with: request) { data, response, error in
             session.finishTasksAndInvalidate()
@@ -129,7 +130,7 @@ public final class IDSignBridge: NSObject {
                 return
             }
             var bodyData = data ?? Data()
-            let cap = 8 * 1024 * 1024
+            let cap = 32 * 1024 * 1024
             if bodyData.count > cap { bodyData = bodyData.prefix(cap) }
             // UTF-8 有损解码:非法字节替换为 U+FFFD,不因个别字节整源失败
             let body = String(decoding: bodyData, as: UTF8.self)
@@ -247,13 +248,16 @@ public final class IDSignBridge: NSObject {
         var usedPassword = ""
         var status: OSStatus = errSecSuccess
         var message = ""
+        /// 系统导入不了但 App 内解析成功时,重包后的兼容 p12。
+        /// 导入落盘与签名都用它,不把旧式加密原文件留给 Zsign。
+        var normalizedData: Data?
     }
 
-    /// SecPKCS12Import 校验 p12 + 密码。密码正确却失败的常见原因逐个排除:
-    /// 首尾空格/换行(粘贴带入)、空密码证书、选错文件(.cer/.mobileprovision/PEM)、
-    /// 旧式加密(RC2/3DES)iOS 解不了。依次试原样/去首尾空白/空密码,
-    /// 哪个成功就用哪个落钥匙串,签名时传同一个密码。失败按 OSStatus 说真话,
-    /// 不许一律报"密码错误"。日志只记状态码,不记密码。
+    /// 校验 p12 + 密码。先试 SecPKCS12Import;系统拒绝时再走 App 内
+    /// PKCS#12 解析(旧式 RC2/3DES/RC4、PBES2/AES 等),解出证书与私钥后
+    /// 重包成 PBES2/AES-256 + SHA-256 MAC 的兼容 p12 落盘,不让用户去
+    /// 电脑上转换。依次试原样/去首尾空白/空密码,哪个成功就用哪个落
+    /// 钥匙串,签名时传同一个密码。日志只记状态码/算法 OID,不记密码。
     private static func validateP12Full(_ data: Data, password: String) -> P12Result {
         var result = P12Result()
         // 文件类型嗅探:选错文件直接明说,别让用户怀疑密码
@@ -308,17 +312,57 @@ public final class IDSignBridge: NSObject {
             result.status = errSecSuccess
             return result
         }
+        // 系统导入拒绝不等于密码错:旧式 RC2/3DES 与部分 PBES2 容器都会
+        // 被 SecPKCS12Import 笼统拒绝。App 内自己解析/解密/重包兼容。
+        var unsupportedOID = ""
+        var sawInvalid = false
+        for cand in candidates {
+            do {
+                let parsed = try IDP12Compat.parse(data, password: cand)
+                guard parsed.bags.contains(where: { $0.kind == .certificate }) else {
+                    result.status = errSecDecode
+                    result.message = "文件能打开，但里面没有证书，签不了名。换带证书和私钥的 .p12。"
+                    return result
+                }
+                guard parsed.bags.contains(where: { $0.kind == .privateKey }) else {
+                    result.status = errSecDecode
+                    result.message = "文件能打开，但里面没有私钥（只有证书），签不了名。换带私钥的 .p12。"
+                    return result
+                }
+                let normalized = parsed.needsNormalization
+                    ? try IDP12Compat.normalize(parsed, password: cand) : data
+                var info = P12Info()
+                if let certData = parsed.bags.first(where: { $0.kind == .certificate })?.value,
+                   let cert = SecCertificateCreateWithData(nil, certData as CFData),
+                   let summary = SecCertificateCopySubjectSummary(cert) {
+                    info.name = (summary as NSString) as String
+                }
+                NSLog("[cert] p12 compat parsed algorithms=%@ normalized=%d",
+                      parsed.algorithms.joined(separator: ","),
+                      parsed.needsNormalization ? 1 : 0)
+                result.info = info
+                result.usedPassword = cand
+                result.status = errSecSuccess
+                result.normalizedData = normalized
+                return result
+            } catch IDP12Compat.Failure.unsupported(let oid) {
+                unsupportedOID = oid
+                break
+            } catch IDP12Compat.Failure.invalid {
+                sawInvalid = true
+                break
+            } catch {
+                // 密码不对(MAC/填充/明文结构校验不过):换下一个候选密码
+                continue
+            }
+        }
         result.status = lastStatus
-        switch lastStatus {
-        case errSecAuthFailed, errSecPkcs12VerifyFailure:
-            result.message = "密码不对，或证书用了旧式加密（RC2/3DES）iOS 解不了。"
-                + "密码确认无误的话多半是旧式加密：在电脑上用 openssl 转一遍再导入——"
-                + "先 openssl pkcs12 -in 旧.p12 -legacy -nodes -out tmp.pem，"
-                + "再 openssl pkcs12 -export -in tmp.pem -out 新.p12（设新密码）。"
-        case errSecDecode:
+        if !unsupportedOID.isEmpty {
+            result.message = "这个 .p12 用了暂不支持的加密算法（\(unsupportedOID)），换个证书文件再试。"
+        } else if sawInvalid || lastStatus == errSecDecode {
             result.message = "这不是有效的 .p12 文件（可能选错成 .cer，或文件损坏/下载不完整），重新下载再导入。"
-        default:
-            result.message = "证书校验失败（系统错误码 \(lastStatus)），换个 .p12 文件再试。"
+        } else {
+            result.message = "密码不对，确认密码后重新导入。"
         }
         return result
     }
@@ -393,6 +437,863 @@ public final class IDSignBridge: NSObject {
     }
 }
 
+// MARK: - PKCS#12 App 内兼容解析(旧式 RC2/3DES/RC4 + PBES2)
+//
+// SecPKCS12Import 对旧式加密(RC2/3DES)与部分现代容器一律笼统拒绝,
+// 旧逻辑只能让用户去电脑上转换。这里自己做 DER 解析、MAC 校验、
+// PBE/PBES2 解密,解出证书与私钥后重包成 PBES2/AES-256 + SHA-256 MAC
+// 的兼容 p12,导入落盘与 Zsign 签名都用重包文件。密码不进日志。
+
+private enum IDP12Compat {
+    enum Failure: Error {
+        case invalid
+        case wrongPassword
+        case unsupported(String)
+    }
+
+    struct Bag {
+        enum Kind { case certificate, privateKey, raw }
+        var kind: Kind
+        /// certificate: 证书 DER;privateKey: PrivateKeyInfo DER;raw: 整包 DER
+        var value: Data
+        /// 原 SafeBag 属性(localKeyId/friendlyName)DER,原样保留保证配对
+        var attributes: Data
+    }
+
+    struct Parsed {
+        var bags: [Bag] = []
+        var algorithms: [String] = []
+        var needsNormalization = false
+    }
+
+    // MARK: ASN.1 DER
+
+    struct Node {
+        var tagClass: UInt8
+        var constructed: Bool
+        var tag: Int
+        var start: Int
+        var contentStart: Int
+        var contentEnd: Int
+        var end: Int
+    }
+
+    struct DER {
+        let bytes: [UInt8]
+
+        func parse(at offset: Int, limit: Int) throws -> Node {
+            guard offset >= 0, offset + 2 <= limit, limit <= bytes.count else {
+                throw Failure.invalid
+            }
+            var p = offset
+            let first = bytes[p]; p += 1
+            var tag = Int(first & 0x1f)
+            if tag == 0x1f {
+                tag = 0
+                var count = 0
+                while true {
+                    guard p < limit, count < 5 else { throw Failure.invalid }
+                    let b = bytes[p]; p += 1; count += 1
+                    tag = (tag << 7) | Int(b & 0x7f)
+                    if b & 0x80 == 0 { break }
+                }
+            }
+            guard p < limit else { throw Failure.invalid }
+            let lengthByte = bytes[p]; p += 1
+            var length = 0
+            if lengthByte & 0x80 != 0 {
+                let count = Int(lengthByte & 0x7f)
+                guard count > 0, count <= 4, p + count <= limit else {
+                    throw Failure.invalid
+                }
+                for _ in 0..<count {
+                    length = (length << 8) | Int(bytes[p]); p += 1
+                }
+            } else {
+                length = Int(lengthByte)
+            }
+            guard length >= 0, p + length <= limit else { throw Failure.invalid }
+            return Node(tagClass: first & 0xc0,
+                        constructed: first & 0x20 != 0,
+                        tag: tag, start: offset, contentStart: p,
+                        contentEnd: p + length, end: p + length)
+        }
+
+        func root(_ data: Data) throws -> Node {
+            let node = try parse(at: 0, limit: bytes.count)
+            guard node.end == bytes.count, data.count == bytes.count else {
+                throw Failure.invalid
+            }
+            return node
+        }
+
+        func children(_ node: Node) throws -> [Node] {
+            var out: [Node] = []
+            var p = node.contentStart
+            while p < node.contentEnd {
+                let child = try parse(at: p, limit: node.contentEnd)
+                out.append(child)
+                p = child.end
+            }
+            guard p == node.contentEnd else { throw Failure.invalid }
+            return out
+        }
+
+        func content(_ node: Node) -> Data {
+            Data(bytes[node.contentStart..<node.contentEnd])
+        }
+
+        func full(_ node: Node) -> Data {
+            Data(bytes[node.start..<node.end])
+        }
+
+        func oid(_ node: Node) throws -> [Int] {
+            guard node.tagClass == 0, node.tag == 6,
+                  node.contentEnd > node.contentStart else { throw Failure.invalid }
+            let body = [UInt8](content(node))
+            var arcs = [Int(body[0]) / 40, Int(body[0]) % 40]
+            var value = 0
+            var pending = false
+            for b in body.dropFirst() {
+                value = (value << 7) | Int(b & 0x7f)
+                pending = true
+                if b & 0x80 == 0 {
+                    arcs.append(value); value = 0; pending = false
+                }
+            }
+            guard !pending else { throw Failure.invalid }
+            return arcs
+        }
+
+        func integer(_ node: Node) throws -> Int {
+            guard node.tagClass == 0, node.tag == 2,
+                  node.contentEnd > node.contentStart,
+                  node.contentEnd - node.contentStart <= 5 else {
+                throw Failure.invalid
+            }
+            var value = 0
+            for b in bytes[node.contentStart..<node.contentEnd] {
+                value = (value << 8) | Int(b)
+            }
+            return value
+        }
+
+        func expectSequence(_ node: Node) throws -> [Node] {
+            guard node.tagClass == 0, node.tag == 16, node.constructed else {
+                throw Failure.invalid
+            }
+            return try children(node)
+        }
+
+        /// [0] EXPLICIT 包裹的唯一子节点
+        func explicitChild(_ node: Node) throws -> Node {
+            guard node.tagClass == 0x80, node.tag == 0, node.constructed else {
+                throw Failure.invalid
+            }
+            let kids = try children(node)
+            guard kids.count == 1 else { throw Failure.invalid }
+            return kids[0]
+        }
+
+        /// OCTET STRING 内容;构造式分段时拼回
+        func octetContent(_ node: Node) throws -> Data {
+            guard node.tagClass == 0, node.tag == 4 else { throw Failure.invalid }
+            if !node.constructed { return content(node) }
+            var out = Data()
+            for child in try children(node) {
+                out.append(try octetContent(child))
+            }
+            return out
+        }
+    }
+
+    static func oidString(_ arcs: [Int]) -> String {
+        arcs.map(String.init).joined(separator: ".")
+    }
+
+    // MARK: 摘要 / HMAC / KDF
+
+    enum Digest {
+        case md5, sha1, sha224, sha256, sha384, sha512
+        var length: Int {
+            switch self {
+            case .md5: return 16
+            case .sha1: return 20
+            case .sha224: return 28
+            case .sha256: return 32
+            case .sha384: return 48
+            case .sha512: return 64
+            }
+        }
+        var blockSize: Int {
+            switch self {
+            case .sha384, .sha512: return 128
+            default: return 64
+            }
+        }
+        var hmacAlgorithm: CCHmacAlgorithm {
+            switch self {
+            case .md5: return CCHmacAlgorithm(kCCHmacAlgMD5)
+            case .sha1: return CCHmacAlgorithm(kCCHmacAlgSHA1)
+            case .sha224: return CCHmacAlgorithm(kCCHmacAlgSHA224)
+            case .sha256: return CCHmacAlgorithm(kCCHmacAlgSHA256)
+            case .sha384: return CCHmacAlgorithm(kCCHmacAlgSHA384)
+            case .sha512: return CCHmacAlgorithm(kCCHmacAlgSHA512)
+            }
+        }
+        static func fromOID(_ arcs: [Int]) -> Digest? {
+            switch arcs {
+            case [1, 2, 840, 113549, 2, 5]: return .md5
+            case [1, 3, 14, 3, 2, 26]: return .sha1
+            case [2, 16, 840, 1, 101, 3, 4, 2, 4]: return .sha224
+            case [2, 16, 840, 1, 101, 3, 4, 2, 1]: return .sha256
+            case [2, 16, 840, 1, 101, 3, 4, 2, 2]: return .sha384
+            case [2, 16, 840, 1, 101, 3, 4, 2, 3]: return .sha512
+            default: return nil
+            }
+        }
+        static func fromPRFOID(_ arcs: [Int]) -> Digest? {
+            switch arcs {
+            case [1, 2, 840, 113549, 2, 6]: return .md5
+            case [1, 2, 840, 113549, 2, 7]: return .sha1
+            case [1, 2, 840, 113549, 2, 8]: return .sha224
+            case [1, 2, 840, 113549, 2, 9]: return .sha256
+            case [1, 2, 840, 113549, 2, 10]: return .sha384
+            case [1, 2, 840, 113549, 2, 11]: return .sha512
+            default: return nil
+            }
+        }
+    }
+
+    static func hash(_ digest: Digest, _ data: Data) -> Data {
+        var out = [UInt8](repeating: 0, count: digest.length)
+        data.withUnsafeBytes { input in
+            out.withUnsafeMutableBufferPointer { output in
+                let ptr = input.baseAddress
+                let len = CC_LONG(data.count)
+                switch digest {
+                case .md5: _ = CC_MD5(ptr, len, output.baseAddress)
+                case .sha1: _ = CC_SHA1(ptr, len, output.baseAddress)
+                case .sha224: _ = CC_SHA224(ptr, len, output.baseAddress)
+                case .sha256: _ = CC_SHA256(ptr, len, output.baseAddress)
+                case .sha384: _ = CC_SHA384(ptr, len, output.baseAddress)
+                case .sha512: _ = CC_SHA512(ptr, len, output.baseAddress)
+                }
+            }
+        }
+        return Data(out)
+    }
+
+    static func hmac(_ digest: Digest, key: Data, data: Data) -> Data {
+        var out = [UInt8](repeating: 0, count: digest.length)
+        key.withUnsafeBytes { keyBytes in
+            data.withUnsafeBytes { dataBytes in
+                out.withUnsafeMutableBufferPointer { output in
+                    CCHmac(digest.hmacAlgorithm,
+                           keyBytes.baseAddress, key.count,
+                           dataBytes.baseAddress, data.count,
+                           output.baseAddress)
+                }
+            }
+        }
+        return Data(out)
+    }
+
+    /// PKCS#12 口令编码:BMPString(UTF-16BE)+ 双零结尾;空口令即双零
+    static func bmpPassword(_ password: String) -> Data {
+        var out = Data()
+        for unit in password.utf16 {
+            out.append(UInt8(unit >> 8))
+            out.append(UInt8(unit & 0xff))
+        }
+        out.append(contentsOf: [0, 0])
+        return out
+    }
+
+    /// RFC 7292 附录 B 的 PKCS#12 KDF(id:1=密钥 2=IV 3=MAC)
+    static func pkcs12KDF(password: Data, salt: Data, iterations: Int,
+                          keyLength: Int, id: UInt8, digest: Digest) -> Data {
+        let v = digest.blockSize
+        let d = Data(repeating: id, count: v)
+        func repeated(_ data: Data) -> Data {
+            guard !data.isEmpty else { return Data() }
+            let total = ((data.count + v - 1) / v) * v
+            var out = Data()
+            while out.count < total { out.append(data) }
+            return out.prefix(total)
+        }
+        var material = repeated(salt) + repeated(password)
+        var out = Data()
+        while out.count < keyLength {
+            var block = hash(digest, d + material)
+            for _ in 1..<max(1, iterations) {
+                block = hash(digest, block)
+            }
+            out.append(block)
+            if out.count >= keyLength { break }
+            var b = Data()
+            while b.count < v { b.append(block) }
+            b = b.prefix(v)
+            var next = Data()
+            var offset = 0
+            while offset < material.count {
+                let chunk = [UInt8](material[offset..<offset + v])
+                var carry = 1
+                var sum = [UInt8](repeating: 0, count: v)
+                var i = v - 1
+                while i >= 0 {
+                    let total = Int(chunk[i]) + Int(b[i]) + carry
+                    sum[i] = UInt8(total & 0xff)
+                    carry = total >> 8
+                    i -= 1
+                }
+                next.append(contentsOf: sum)
+                offset += v
+            }
+            material = next
+        }
+        return out.prefix(keyLength)
+    }
+
+    static func pbkdf2(password: Data, salt: Data, iterations: Int,
+                       keyLength: Int, digest: Digest) -> Data {
+        var out = Data()
+        var index: UInt32 = 1
+        while out.count < keyLength {
+            var block = salt
+            block.append(UInt8((index >> 24) & 0xff))
+            block.append(UInt8((index >> 16) & 0xff))
+            block.append(UInt8((index >> 8) & 0xff))
+            block.append(UInt8(index & 0xff))
+            var u = hmac(digest, key: password, data: block)
+            var t = [UInt8](u)
+            for _ in 1..<max(1, iterations) {
+                u = hmac(digest, key: password, data: u)
+                for i in t.indices { t[i] ^= u[i] }
+            }
+            out.append(contentsOf: t)
+            index += 1
+        }
+        return out.prefix(keyLength)
+    }
+
+    static func crypt(algorithm: CCAlgorithm, encrypt: Bool, key: Data,
+                      iv: Data?, data: Data, padding: Bool) throws -> Data {
+        guard !data.isEmpty, !key.isEmpty else { throw Failure.wrongPassword }
+        let capacity = data.count + 64
+        var output = Data(count: capacity)
+        var moved = 0
+        let options = CCOptions(padding ? kCCOptionPKCS7Padding : 0)
+        let status = output.withUnsafeMutableBytes { outBytes in
+            key.withUnsafeBytes { keyBytes in
+                data.withUnsafeBytes { dataBytes in
+                    if let iv, !iv.isEmpty {
+                        return iv.withUnsafeBytes { ivBytes in
+                            CCCrypt(CCOperation(encrypt ? kCCEncrypt : kCCDecrypt),
+                                    algorithm, options,
+                                    keyBytes.baseAddress, key.count,
+                                    ivBytes.baseAddress,
+                                    dataBytes.baseAddress, data.count,
+                                    outBytes.baseAddress, capacity, &moved)
+                        }
+                    }
+                    return CCCrypt(CCOperation(encrypt ? kCCEncrypt : kCCDecrypt),
+                                   algorithm, options,
+                                   keyBytes.baseAddress, key.count, nil,
+                                   dataBytes.baseAddress, data.count,
+                                   outBytes.baseAddress, capacity, &moved)
+                }
+            }
+        }
+        guard status == kCCSuccess, moved >= 0, moved <= capacity else {
+            throw Failure.wrongPassword
+        }
+        return output.prefix(moved)
+    }
+
+    // MARK: 算法解密
+
+    /// 返回(明文, 是否已是重包目标格式 PBES2/AES-256/SHA-256)
+    static func decrypt(der: DER, algorithmNode: Node, encrypted: Data,
+                        password: String) throws -> (Data, Bool) {
+        let parts = try der.expectSequence(algorithmNode)
+        guard let first = parts.first else { throw Failure.invalid }
+        let arcs = try der.oid(first)
+        let params = parts.count > 1 ? parts[1] : nil
+
+        // PKCS#12 旧式 PBE(SHA1 + RC4/3DES/RC2)
+        let legacy: [String: (CCAlgorithm, Int, Int, Bool)] = [
+            "1.2.840.113549.1.12.1.1": (CCAlgorithm(kCCAlgorithmRC4), 16, 0, false),
+            "1.2.840.113549.1.12.1.2": (CCAlgorithm(kCCAlgorithmRC4), 5, 0, false),
+            "1.2.840.113549.1.12.1.3": (CCAlgorithm(kCCAlgorithm3DES), 24, 8, true),
+            "1.2.840.113549.1.12.1.4": (CCAlgorithm(kCCAlgorithm3DES), 16, 8, true),
+            "1.2.840.113549.1.12.1.5": (CCAlgorithm(kCCAlgorithmRC2), 16, 8, true),
+            "1.2.840.113549.1.12.1.6": (CCAlgorithm(kCCAlgorithmRC2), 5, 8, true),
+        ]
+        if let spec = legacy[oidString(arcs)] {
+            guard let params else { throw Failure.invalid }
+            let p = try der.expectSequence(params)
+            guard p.count == 2 else { throw Failure.invalid }
+            let salt = try der.octetContent(p[0])
+            let iterations = try der.integer(p[1])
+            guard iterations > 0, iterations <= 2_000_000 else {
+                throw Failure.invalid
+            }
+            let bmp = bmpPassword(password)
+            var key = pkcs12KDF(password: bmp, salt: salt, iterations: iterations,
+                                keyLength: spec.1, id: 1, digest: .sha1)
+            // 2-Key TripleDES:K1K2 展开成 K1K2K1,CommonCrypto 只收 24 字节
+            if spec.0 == CCAlgorithm(kCCAlgorithm3DES), key.count == 16 {
+                key.append(key.prefix(8))
+            }
+            let iv = spec.2 > 0
+                ? pkcs12KDF(password: bmp, salt: salt, iterations: iterations,
+                            keyLength: spec.2, id: 2, digest: .sha1) : nil
+            let plain = try crypt(algorithm: spec.0, encrypt: false, key: key,
+                                  iv: iv, data: encrypted, padding: spec.3)
+            return (plain, false)
+        }
+
+        // PKCS#5 v1.5 PBE(MD5/SHA1 + DES/RC2-64,PBKDF1)
+        let pkcs5: [String: (Digest, CCAlgorithm)] = [
+            "1.2.840.113549.1.5.3": (.md5, CCAlgorithm(kCCAlgorithmDES)),
+            "1.2.840.113549.1.5.6": (.md5, CCAlgorithm(kCCAlgorithmRC2)),
+            "1.2.840.113549.1.5.10": (.sha1, CCAlgorithm(kCCAlgorithmDES)),
+            "1.2.840.113549.1.5.11": (.sha1, CCAlgorithm(kCCAlgorithmRC2)),
+        ]
+        if let spec = pkcs5[oidString(arcs)] {
+            let digest = spec.0
+            guard let params else { throw Failure.invalid }
+            let p = try der.expectSequence(params)
+            guard p.count == 2 else { throw Failure.invalid }
+            let salt = try der.octetContent(p[0])
+            let iterations = try der.integer(p[1])
+            guard iterations > 0, iterations <= 2_000_000 else {
+                throw Failure.invalid
+            }
+            var derived = hash(digest, Data(password.utf8) + salt)
+            for _ in 1..<iterations { derived = hash(digest, derived) }
+            guard derived.count >= 16 else { throw Failure.invalid }
+            let plain = try crypt(algorithm: spec.1,
+                                  encrypt: false, key: derived.prefix(8),
+                                  iv: derived.dropFirst(8).prefix(8),
+                                  data: encrypted, padding: true)
+            return (plain, false)
+        }
+
+        // PBES2(PBKDF2 + AES/DES/3DES/RC2-CBC)
+        if arcs == [1, 2, 840, 113549, 1, 5, 13] {
+            guard let params else { throw Failure.invalid }
+            let p = try der.expectSequence(params)
+            guard p.count == 2 else { throw Failure.invalid }
+            let kdfParts = try der.expectSequence(p[0])
+            guard kdfParts.count == 2,
+                  try der.oid(kdfParts[0]) == [1, 2, 840, 113549, 1, 5, 12]
+            else { throw Failure.unsupported(oidString(arcs)) }
+            let kp = try der.expectSequence(kdfParts[1])
+            guard kp.count >= 2 else { throw Failure.invalid }
+            let salt = try der.octetContent(kp[0])
+            let iterations = try der.integer(kp[1])
+            guard iterations > 0, iterations <= 2_000_000 else {
+                throw Failure.invalid
+            }
+            var index = 2
+            var keyLength: Int?
+            if index < kp.count, kp[index].tagClass == 0, kp[index].tag == 2 {
+                keyLength = try der.integer(kp[index]); index += 1
+            }
+            var prf = Digest.sha1
+            if index < kp.count {
+                let prfParts = try der.expectSequence(kp[index])
+                guard let prfFirst = prfParts.first,
+                      let parsed = Digest.fromPRFOID(try der.oid(prfFirst))
+                else { throw Failure.unsupported(oidString(arcs)) }
+                prf = parsed
+            }
+            let encParts = try der.expectSequence(p[1])
+            guard encParts.count == 2 else { throw Failure.invalid }
+            let encOID = try der.oid(encParts[0])
+            let cipher: (CCAlgorithm, Int)
+            var iv: Data
+            switch oidString(encOID) {
+            case "2.16.840.1.101.3.4.1.2":
+                cipher = (CCAlgorithm(kCCAlgorithmAES), 16)
+                iv = try der.octetContent(encParts[1])
+            case "2.16.840.1.101.3.4.1.22":
+                cipher = (CCAlgorithm(kCCAlgorithmAES), 24)
+                iv = try der.octetContent(encParts[1])
+            case "2.16.840.1.101.3.4.1.42":
+                cipher = (CCAlgorithm(kCCAlgorithmAES), 32)
+                iv = try der.octetContent(encParts[1])
+            case "1.2.840.113549.3.7":
+                cipher = (CCAlgorithm(kCCAlgorithm3DES), 24)
+                iv = try der.octetContent(encParts[1])
+            case "1.3.14.3.2.7":
+                cipher = (CCAlgorithm(kCCAlgorithmDES), 8)
+                iv = try der.octetContent(encParts[1])
+            case "1.2.840.113549.3.2":
+                // RC2-CBC 参数:SEQUENCE { version INTEGER OPTIONAL, iv OCTET }
+                let rp = try der.expectSequence(encParts[1])
+                guard let last = rp.last else { throw Failure.invalid }
+                iv = try der.octetContent(last)
+                cipher = (CCAlgorithm(kCCAlgorithmRC2), keyLength ?? 16)
+            default:
+                throw Failure.unsupported(oidString(encOID))
+            }
+            let derivedLength = keyLength ?? cipher.1
+            guard derivedLength > 0, derivedLength <= 64 else {
+                throw Failure.invalid
+            }
+            var key = pbkdf2(password: Data(password.utf8), salt: salt,
+                             iterations: iterations, keyLength: derivedLength,
+                             digest: prf)
+            if cipher.0 == CCAlgorithm(kCCAlgorithm3DES), key.count == 16 {
+                key.append(key.prefix(8))
+            }
+            let plain = try crypt(algorithm: cipher.0, encrypt: false, key: key,
+                                  iv: iv, data: encrypted, padding: true)
+            let canonical = encOID == [2, 16, 840, 1, 101, 3, 4, 1, 42]
+                && prf == .sha256
+            return (plain, canonical)
+        }
+
+        throw Failure.unsupported(oidString(arcs))
+    }
+
+    // MARK: 容器解析
+
+    static func parse(_ data: Data, password: String) throws -> Parsed {
+        let der = DER(bytes: [UInt8](data))
+        let root = try der.root(data)
+        let top = try der.expectSequence(root)
+        guard top.count == 2 || top.count == 3 else { throw Failure.invalid }
+        _ = try der.integer(top[0])
+
+        let authParts = try der.expectSequence(top[1])
+        guard authParts.count == 2,
+              try der.oid(authParts[0]) == [1, 2, 840, 113549, 1, 7, 1]
+        else { throw Failure.invalid }
+        let authOctet = try der.explicitChild(authParts[1])
+        let authSafe = try der.octetContent(authOctet)
+
+        var parsed = Parsed()
+        if top.count == 3 {
+            let macParts = try der.expectSequence(top[2])
+            guard macParts.count == 2 || macParts.count == 3 else {
+                throw Failure.invalid
+            }
+            let digestParts = try der.expectSequence(macParts[0])
+            guard digestParts.count == 2,
+                  let algFirst = try der.expectSequence(digestParts[0]).first,
+                  let digest = Digest.fromOID(try der.oid(algFirst))
+            else { throw Failure.unsupported("mac") }
+            let expected = try der.octetContent(digestParts[1])
+            let salt = try der.octetContent(macParts[1])
+            let iterations = macParts.count == 3 ? try der.integer(macParts[2]) : 1
+            guard iterations > 0, iterations <= 2_000_000,
+                  expected.count == digest.length else { throw Failure.invalid }
+            let macKey = pkcs12KDF(password: bmpPassword(password), salt: salt,
+                                   iterations: iterations,
+                                   keyLength: expected.count, id: 3,
+                                   digest: digest)
+            let actual = hmac(digest, key: macKey, data: authSafe)
+            var diff: UInt8 = 0
+            for i in expected.indices { diff |= expected[i] ^ actual[i] }
+            guard diff == 0 else { throw Failure.wrongPassword }
+            if digest != .sha256 { parsed.needsNormalization = true }
+        } else {
+            parsed.needsNormalization = true
+        }
+
+        let authDER = DER(bytes: [UInt8](authSafe))
+        let authRoot: Node
+        do {
+            authRoot = try authDER.root(authSafe)
+        } catch { throw Failure.wrongPassword }
+        let contentInfos: [Node]
+        do {
+            contentInfos = try authDER.expectSequence(authRoot)
+        } catch { throw Failure.wrongPassword }
+
+        for info in contentInfos {
+            let parts: [Node]
+            do { parts = try authDER.expectSequence(info) }
+            catch { throw Failure.wrongPassword }
+            guard parts.count == 2 else { throw Failure.wrongPassword }
+            let typeOID = try authDER.oid(parts[0])
+            let content = try authDER.explicitChild(parts[1])
+            switch oidString(typeOID) {
+            case "1.2.840.113549.1.7.1": // data:明文 SafeContents
+                let safe = try authDER.octetContent(content)
+                try parseSafeContents(safe, password: password,
+                                      depth: 0, into: &parsed)
+                parsed.needsNormalization = true
+            case "1.2.840.113549.1.7.6": // encryptedData
+                let encryptedParts = try authDER.expectSequence(content)
+                guard encryptedParts.count == 2 else { throw Failure.invalid }
+                let eci = try authDER.expectSequence(encryptedParts[1])
+                guard eci.count == 3,
+                      try authDER.oid(eci[0]) == [1, 2, 840, 113549, 1, 7, 1]
+                else { throw Failure.invalid }
+                let algOID = try authDER.oid(
+                    try authDER.expectSequence(eci[1]).first ?? eci[1])
+                parsed.algorithms.append(oidString(algOID))
+                guard eci[2].tagClass == 0x80, eci[2].tag == 0 else {
+                    throw Failure.invalid
+                }
+                var ciphertext = authDER.content(eci[2])
+                if eci[2].constructed {
+                    ciphertext = Data()
+                    for child in try authDER.children(eci[2]) {
+                        ciphertext.append(try authDER.octetContent(child))
+                    }
+                }
+                let (plain, canonical) = try decrypt(
+                    der: authDER, algorithmNode: eci[1],
+                    encrypted: ciphertext, password: password)
+                if !canonical { parsed.needsNormalization = true }
+                try parseSafeContents(plain, password: password,
+                                      depth: 0, into: &parsed)
+            default:
+                throw Failure.unsupported(oidString(typeOID))
+            }
+        }
+        return parsed
+    }
+
+    static func parseSafeContents(_ data: Data, password: String,
+                                  depth: Int, into parsed: inout Parsed) throws {
+        guard depth <= 4 else { throw Failure.invalid }
+        let der = DER(bytes: [UInt8](data))
+        let root: Node
+        let bags: [Node]
+        do {
+            root = try der.root(data)
+            bags = try der.expectSequence(root)
+        } catch { throw Failure.wrongPassword }
+        for bag in bags {
+            let parts: [Node]
+            do { parts = try der.expectSequence(bag) }
+            catch { throw Failure.wrongPassword }
+            guard parts.count == 2 || parts.count == 3 else {
+                throw Failure.wrongPassword
+            }
+            let bagOID = try der.oid(parts[0])
+            let value = try der.explicitChild(parts[1])
+            let attributes = parts.count == 3 ? der.full(parts[2]) : Data()
+            switch oidString(bagOID) {
+            case "1.2.840.113549.1.12.10.1.1": // keyBag
+                try validatePrivateKeyInfo(der: der, node: value)
+                parsed.bags.append(Bag(kind: .privateKey,
+                                       value: der.full(value),
+                                       attributes: attributes))
+            case "1.2.840.113549.1.12.10.1.2": // pkcs8ShroudedKeyBag
+                let shrouded = try der.expectSequence(value)
+                guard shrouded.count == 2 else { throw Failure.wrongPassword }
+                let algOID = try der.oid(
+                    try der.expectSequence(shrouded[0]).first ?? shrouded[0])
+                parsed.algorithms.append(oidString(algOID))
+                let encrypted = try der.octetContent(shrouded[1])
+                let (plain, canonical) = try decrypt(
+                    der: der, algorithmNode: shrouded[0],
+                    encrypted: encrypted, password: password)
+                if !canonical { parsed.needsNormalization = true }
+                let keyDER = DER(bytes: [UInt8](plain))
+                let keyRoot: Node
+                do { keyRoot = try keyDER.root(plain) }
+                catch { throw Failure.wrongPassword }
+                try validatePrivateKeyInfo(der: keyDER, node: keyRoot)
+                parsed.bags.append(Bag(kind: .privateKey, value: plain,
+                                       attributes: attributes))
+            case "1.2.840.113549.1.12.10.1.3": // certBag
+                let certParts = try der.expectSequence(value)
+                guard certParts.count == 2 else { throw Failure.wrongPassword }
+                let certType = try der.oid(certParts[0])
+                guard certType == [1, 2, 840, 113549, 1, 9, 22, 1] else {
+                    throw Failure.unsupported(oidString(certType))
+                }
+                let certOctet = try der.explicitChild(certParts[1])
+                let cert = try der.octetContent(certOctet)
+                let certDER = DER(bytes: [UInt8](cert))
+                do {
+                    let certRoot = try certDER.root(cert)
+                    _ = try certDER.expectSequence(certRoot)
+                } catch { throw Failure.wrongPassword }
+                parsed.bags.append(Bag(kind: .certificate, value: cert,
+                                       attributes: attributes))
+            case "1.2.840.113549.1.12.10.1.6": // safeContentsBag
+                try parseSafeContents(der.full(value), password: password,
+                                      depth: depth + 1, into: &parsed)
+            default:
+                parsed.bags.append(Bag(kind: .raw, value: der.full(bag),
+                                       attributes: Data()))
+                parsed.needsNormalization = true
+            }
+        }
+    }
+
+    static func validatePrivateKeyInfo(der: DER, node: Node) throws {
+        let parts: [Node]
+        do { parts = try der.expectSequence(node) }
+        catch { throw Failure.wrongPassword }
+        guard parts.count >= 3 else { throw Failure.wrongPassword }
+        _ = try der.integer(parts[0])
+        _ = try der.expectSequence(parts[1])
+        _ = try der.octetContent(parts[2])
+    }
+
+    // MARK: DER 编码 / 重包
+
+    static func derLength(_ count: Int) -> Data {
+        if count < 128 { return Data([UInt8(count)]) }
+        var bytes: [UInt8] = []
+        var value = count
+        while value > 0 {
+            bytes.insert(UInt8(value & 0xff), at: 0)
+            value >>= 8
+        }
+        return Data([UInt8(0x80 | bytes.count)] + bytes)
+    }
+
+    static func tlv(_ tag: UInt8, _ content: Data) -> Data {
+        Data([tag]) + derLength(content.count) + content
+    }
+
+    static func sequence(_ parts: [Data]) -> Data {
+        tlv(0x30, parts.reduce(Data(), +))
+    }
+
+    static func octetString(_ data: Data) -> Data { tlv(0x04, data) }
+
+    static func integerDER(_ value: Int) -> Data {
+        var bytes: [UInt8] = []
+        var remaining = value
+        repeat {
+            bytes.insert(UInt8(remaining & 0xff), at: 0)
+            remaining >>= 8
+        } while remaining > 0
+        if bytes[0] & 0x80 != 0 { bytes.insert(0, at: 0) }
+        return tlv(0x02, Data(bytes))
+    }
+
+    static func oidDER(_ arcs: [Int]) -> Data {
+        var body = Data([UInt8(arcs[0] * 40 + arcs[1])])
+        for arc in arcs.dropFirst(2) {
+            var stack: [UInt8] = [UInt8(arc & 0x7f)]
+            var value = arc >> 7
+            while value > 0 {
+                stack.append(UInt8(0x80 | (value & 0x7f)))
+                value >>= 7
+            }
+            body.append(contentsOf: stack.reversed())
+        }
+        return tlv(0x06, body)
+    }
+
+    static func randomBytes(_ count: Int) throws -> Data {
+        var data = Data(count: count)
+        let status = data.withUnsafeMutableBytes { bytes in
+            SecRandomCopyBytes(kSecRandomDefault, count, bytes.baseAddress!)
+        }
+        guard status == errSecSuccess else { throw Failure.invalid }
+        return data
+    }
+
+    /// 重包为 PBES2/PBKDF2-HMAC-SHA256/AES-256-CBC + SHA-256 MAC。
+    /// 证书与私钥同放一个加密 SafeContents,属性原样保留;重包后立即
+    /// 用同一解析器回读校验,证书/私钥字节一致才算成功。
+    static func normalize(_ parsed: Parsed, password: String) throws -> Data {
+        var bagDERs: [Data] = []
+        for bag in parsed.bags {
+            switch bag.kind {
+            case .privateKey:
+                bagDERs.append(sequence([
+                    oidDER([1, 2, 840, 113549, 1, 12, 10, 1, 1]),
+                    tlv(0xa0, bag.value),
+                    bag.attributes,
+                ]))
+            case .certificate:
+                bagDERs.append(sequence([
+                    oidDER([1, 2, 840, 113549, 1, 12, 10, 1, 3]),
+                    tlv(0xa0, sequence([
+                        oidDER([1, 2, 840, 113549, 1, 9, 22, 1]),
+                        tlv(0xa0, octetString(bag.value)),
+                    ])),
+                    bag.attributes,
+                ]))
+            case .raw:
+                bagDERs.append(bag.value)
+            }
+        }
+        let safeContents = sequence(bagDERs)
+        let salt = try randomBytes(16)
+        let iv = try randomBytes(16)
+        let iterations = 10000
+        let key = pbkdf2(password: Data(password.utf8), salt: salt,
+                         iterations: iterations, keyLength: 32, digest: .sha256)
+        let encrypted = try crypt(algorithm: CCAlgorithm(kCCAlgorithmAES),
+                                  encrypt: true, key: key, iv: iv,
+                                  data: safeContents, padding: true)
+        let algorithm = sequence([
+            oidDER([1, 2, 840, 113549, 1, 5, 13]),
+            sequence([
+                sequence([
+                    oidDER([1, 2, 840, 113549, 1, 5, 12]),
+                    sequence([
+                        octetString(salt),
+                        integerDER(iterations),
+                        integerDER(32),
+                        sequence([oidDER([1, 2, 840, 113549, 2, 9]),
+                                  tlv(0x05, Data())]),
+                    ]),
+                ]),
+                sequence([
+                    oidDER([2, 16, 840, 1, 101, 3, 4, 1, 42]),
+                    octetString(iv),
+                ]),
+            ]),
+        ])
+        let encryptedContentInfo = sequence([
+            oidDER([1, 2, 840, 113549, 1, 7, 1]),
+            algorithm,
+            tlv(0x80, encrypted),
+        ])
+        let contentInfo = sequence([
+            oidDER([1, 2, 840, 113549, 1, 7, 6]),
+            tlv(0xa0, sequence([integerDER(0), encryptedContentInfo])),
+        ])
+        let authSafe = sequence([contentInfo])
+        let authContentInfo = sequence([
+            oidDER([1, 2, 840, 113549, 1, 7, 1]),
+            tlv(0xa0, octetString(authSafe)),
+        ])
+        let macSalt = try randomBytes(16)
+        let macKey = pkcs12KDF(password: bmpPassword(password), salt: macSalt,
+                               iterations: iterations, keyLength: 32, id: 3,
+                               digest: .sha256)
+        let mac = hmac(.sha256, key: macKey, data: authSafe)
+        let macData = sequence([
+            sequence([
+                sequence([oidDER([2, 16, 840, 1, 101, 3, 4, 2, 1]),
+                          tlv(0x05, Data())]),
+                octetString(mac),
+            ]),
+            octetString(macSalt),
+            integerDER(iterations),
+        ])
+        let pfx = sequence([integerDER(3), authContentInfo, macData])
+
+        let reparsed = try parse(pfx, password: password)
+        let before = parsed.bags.map { "\($0.kind):\($0.value.count)" }
+        let after = reparsed.bags.map { "\($0.kind):\($0.value.count)" }
+        guard before == after,
+              zip(parsed.bags, reparsed.bags).allSatisfy({ $0.value == $1.value })
+        else { throw Failure.invalid }
+        return pfx
+    }
+}
+
+
 // MARK: - 证书导入(系统文件选择)
 
 fileprivate final class IDCertPickerDelegate: NSObject, UIDocumentPickerDelegate {
@@ -441,8 +1342,10 @@ fileprivate final class IDCertPickerDelegate: NSObject, UIDocumentPickerDelegate
                         return
                     }
                     // 存真正校验通过的那个密码(可能已去首尾空白/为空),
-                    // 签名时 Zsign 拿到的与校验一致。
-                    IDSignBridge.storeP12(data, password: checked.usedPassword,
+                    // 签名时 Zsign 拿到的与校验一致。旧式加密已在 App 内
+                    // 重包兼容格式,落盘重包后的文件,不留原文件给签名引擎。
+                    IDSignBridge.storeP12(checked.normalizedData ?? data,
+                                          password: checked.usedPassword,
                                           completion: completion)
                     self.finish()
                 }
@@ -1303,6 +2206,13 @@ extension IDSignBridge {
             throw IDZipError.message(checked.message)
         }
         let password = checked.usedPassword
+        // 旧版本已落盘的旧式加密 p12 在此自愈:重包兼容格式覆盖原文件,
+        // 下面 Zsign 读到的就是兼容文件。
+        if let normalized = checked.normalizedData, normalized != p12Data {
+            do { try writeProtected(normalized, to: p12URL) } catch {
+                throw IDZipError.message("证书兼容转换后保存失败，重新导入一次 .p12")
+            }
+        }
         /* 本地已下载 IPA 传绝对路径(中文/空格路径不走 URL 编码) */
         let isLocalFile = urlStr.hasPrefix("/")
         guard let downloadURL = isLocalFile
@@ -1480,7 +2390,7 @@ extension IDSignBridge {
         // 换回 HTTPS 清单地址,itms-services 只认 HTTPS 清单。
         var relayRequest = URLRequest(
             url: URL(string: "https://api.palera.in/genPlist")!,
-            timeoutInterval: 20)
+            timeoutInterval: 60)
         relayRequest.httpMethod = "POST"
         relayRequest.httpBody = manifestData
         relayRequest.setValue("application/x-plist",
