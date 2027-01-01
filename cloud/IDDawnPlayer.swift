@@ -284,6 +284,38 @@ private struct DawnAirPlayView: UIViewRepresentable {
 
 @MainActor
 public enum IDDawnPlayerBridge {
+    // 内置 Coda 插件源:首次启动自动添加 meizi 源 + 国内备用,
+    // 用户不用手动粘贴地址、不用先登录。只加源(index),插件
+    // 本体仍由用户在插件页点安装/确认,不静默装第三方代码。
+    // 必须先 bootstrap() 读 registry 再 addIndex:未 load 时
+    // addIndex 的 save() 会把已有插件/状态写成空表覆盖掉。
+    private static var pluginSourceSeedStarted = false
+    public static func seedPluginSourcesIfNeeded() {
+        let seededKey = "id.player.pluginSourcesSeeded.v1"
+        guard !pluginSourceSeedStarted,
+              !UserDefaults.standard.bool(forKey: seededKey) else { return }
+        pluginSourceSeedStarted = true
+        let sources = [
+            "https://raw.githubusercontent.com/meizijiu-18/coda-plugins/main/index.json",
+            "https://gh-proxy.org/raw.githubusercontent.com/meizijiu-18/coda-plugins/main/index-ghproxy.json",
+        ]
+        Task { @MainActor in
+            await PluginManager.shared.bootstrap()
+            for address in sources
+            where !PluginManager.shared.indexes.contains(
+                where: { $0.url == address }) {
+                try? await PluginManager.shared.addIndex(address)
+            }
+            // 两个都在才记完成;只成一个下次冷启动补另一个。
+            // 记完成后用户手动删源不会被自动加回。
+            if sources.allSatisfy({ address in
+                PluginManager.shared.indexes.contains { $0.url == address }
+            }) {
+                UserDefaults.standard.set(true, forKey: seededKey)
+            }
+        }
+    }
+
     // 入口胶囊封面只有 30pt,原图常 1MB+ 下完整张才显示必然慢:
     // 给网页层的是 Coda resizedImageURL(128) 缩略图(各平台 CDN
     // 尺寸参数/档位由 Coda 逻辑处理,含签名 CDN 不改 query)。
@@ -1421,9 +1453,6 @@ public struct IDDawnPlayerView: View {
             .accessibilityLabel("播放选项")
         }
         .padding(.horizontal, 28)
-        // 封面背景上标题带一层主题底光晕,压住忙背景
-        .shadow(color: coverBGActive ? bg.opacity(0.55) : .clear,
-                radius: 7, y: 1)
     }
 
     private var subtitleLine: String {
@@ -1667,8 +1696,6 @@ public struct IDDawnPlayerView: View {
             }
             .accessibilityLabel(expandedLyrics ? "收起完整歌词" : "展开完整歌词")
             .accessibilityAddTraits(.isButton)
-            .shadow(color: coverBGActive ? bg.opacity(0.55) : .clear,
-                    radius: 7, y: 1)
         }
     }
 
@@ -2569,6 +2596,9 @@ public struct IDDawnPlayerView: View {
     @State private var openedPlaylist: (summary: PlaylistSummary, tracks: [Track])? = nil
     @State private var listLoading = false
     @State private var playlistGeneration = 0
+    // 个人歌单加载态:失败原因必须明示,不能装成「还没有歌单」。
+    @State private var libraryLoading = false
+    @State private var playlistDetailError: String? = nil
 
     private var playlistPage: some View {
         VStack(spacing: 12) {
@@ -2638,7 +2668,77 @@ public struct IDDawnPlayerView: View {
                 }
             }
         }
-        .task { await account.refreshLibrary(force: false) }
+        .task { await refreshUserLibrary(force: false) }
+        // 登录在 sheet 里完成、歌单页已挂载时 .task 不会重跑;
+        // 登录态/账号/平台一变就强制重拉,不靠退出重进。
+        .onChange(of: account.isLoggedIn) { loggedIn in
+            if loggedIn { Task { await refreshUserLibrary(force: true) } }
+        }
+        .onChange(of: account.profile?.userId) { _ in
+            if account.isLoggedIn { Task { await refreshUserLibrary(force: true) } }
+        }
+        .onChange(of: listTab) { tab in
+            // 切到歌单/收藏且为空或上次失败:强制重拉(force:false
+            // 会被 Coda 的 300 秒新鲜度门挡住,失败后一直空)。
+            if tab != .queue,
+               account.userPlaylists.isEmpty || account.sublistsError != nil {
+                Task { await refreshUserLibrary(force: true) }
+            }
+        }
+    }
+
+    /// 拉个人歌单+收藏。失败原因留在 account.sublistsError 里
+    /// 由列表页明示;插件没注册 library@1.getUserPlaylists 时
+    /// Coda 把 unsupported 过滤掉当成功,只能靠 supports() 区分。
+    private func refreshUserLibrary(force: Bool) async {
+        guard account.isLoggedIn else { return }
+        libraryLoading = true
+        await account.refreshLibrary(force: force)
+        await account.refreshSublists(force: force)
+        libraryLoading = false
+    }
+
+    @ViewBuilder
+    private func libraryEmptyState(kind: String) -> some View {
+        VStack(spacing: 14) {
+            if !account.isLoggedIn {
+                Text("登录平台后显示你的\(kind)")
+                    .font(.system(size: 15)).foregroundStyle(sub)
+            } else if libraryLoading {
+                ProgressView()
+                Text("正在加载\(kind)…")
+                    .font(.system(size: 15)).foregroundStyle(sub)
+            } else if kind == "歌单" && !account.provider.supports(.userPlaylists) {
+                Text("当前平台插件不支持个人歌单")
+                    .font(.system(size: 15)).foregroundStyle(sub)
+                Text("换一个支持歌单的插件或平台后再试")
+                    .font(.system(size: 13)).foregroundStyle(sub)
+            } else if let error = account.sublistsError {
+                Text("\(kind)加载失败")
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(ink)
+                Text(error)
+                    .font(.system(size: 13)).foregroundStyle(sub)
+                    .multilineTextAlignment(.center)
+                Button { Task { await refreshUserLibrary(force: true) } } label: {
+                    Text("重试")
+                        .font(.system(size: 15, weight: .bold)).foregroundStyle(accentInk)
+                        .padding(.horizontal, 24).padding(.vertical, 12)
+                        .background(green, in: Capsule())
+                }
+                .buttonStyle(DawnPressStyle())
+            } else {
+                Text("还没有\(kind)")
+                    .font(.system(size: 15)).foregroundStyle(sub)
+                Button { Task { await refreshUserLibrary(force: true) } } label: {
+                    Text("刷新")
+                        .font(.system(size: 15, weight: .bold)).foregroundStyle(accentInk)
+                        .padding(.horizontal, 24).padding(.vertical, 12)
+                        .background(green, in: Capsule())
+                }
+                .buttonStyle(DawnPressStyle())
+            }
+        }
+        .padding(.vertical, 36)
     }
 
     private func listTabButton(_ title: String, _ tab: ListTab) -> some View {
@@ -2725,6 +2825,21 @@ public struct IDDawnPlayerView: View {
             .padding(.vertical, 8)
             if listLoading {
                 ProgressView().padding(.vertical, 30)
+            } else if let error = playlistDetailError {
+                VStack(spacing: 12) {
+                    Text("歌单加载失败")
+                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(ink)
+                    Text(error).font(.system(size: 13)).foregroundStyle(sub)
+                        .multilineTextAlignment(.center)
+                    Button { openPlaylist(opened.summary) } label: {
+                        Text("重试")
+                            .font(.system(size: 15, weight: .bold)).foregroundStyle(accentInk)
+                            .padding(.horizontal, 24).padding(.vertical, 12)
+                            .background(green, in: Capsule())
+                    }
+                    .buttonStyle(DawnPressStyle())
+                }
+                .padding(.vertical, 30)
             } else if opened.tracks.isEmpty {
                 Text("这个歌单暂时没有歌曲").font(.system(size: 15))
                     .foregroundStyle(sub).padding(.vertical, 30)
@@ -2740,8 +2855,7 @@ public struct IDDawnPlayerView: View {
                 }
             }
         } else if account.userPlaylists.isEmpty {
-            Text(account.isLoggedIn ? "还没有歌单" : "登录平台后显示你的歌单")
-                .font(.system(size: 15)).foregroundStyle(sub).padding(.vertical, 36)
+            libraryEmptyState(kind: "歌单")
         } else {
             ForEach(account.userPlaylists) { pl in
                 Button { openPlaylist(pl) } label: {
@@ -2768,8 +2882,7 @@ public struct IDDawnPlayerView: View {
     @ViewBuilder
     private var favoritesList: some View {
         if account.likedAlbums.isEmpty && account.likedSongsPlaylist == nil {
-            Text(account.isLoggedIn ? "还没有收藏" : "登录平台后显示收藏")
-                .font(.system(size: 15)).foregroundStyle(sub).padding(.vertical, 36)
+            libraryEmptyState(kind: "收藏")
         } else {
             if let liked = account.likedSongsPlaylist {
                 Button { openPlaylist(liked); listTab = .playlists } label: {
@@ -2817,15 +2930,24 @@ public struct IDDawnPlayerView: View {
     private func openPlaylist(_ pl: PlaylistSummary) {
         openedPlaylist = (pl, [])
         listLoading = true
+        playlistDetailError = nil
         playlistGeneration += 1
         let generation = playlistGeneration
         Task {
-            let detail = try? await MusicLibrary.playlistDetail(id: pl.id)
+            // 失败明示原因,不再 try? 吞掉装成空歌单。
+            var tracks: [Track] = []
+            var failure: String? = nil
+            do {
+                tracks = try await MusicLibrary.playlistDetail(id: pl.id).playlist.tracks
+            } catch {
+                failure = error.localizedDescription
+            }
             // 已返回列表/打开别的歌单时,旧请求不能把页面顶回去,
             // 也不能把新歌单的 loading 提前关掉(同 id 重开也要靠代次区分)。
             guard generation == playlistGeneration,
                   openedPlaylist?.summary.id == pl.id else { return }
-            openedPlaylist = (pl, detail?.playlist.tracks ?? [])
+            openedPlaylist = (pl, tracks)
+            playlistDetailError = failure
             listLoading = false
         }
     }

@@ -76,6 +76,8 @@ public final class IDCodaBridge: NSObject {
         Task { @MainActor in
             installLifecycleObservers()
             IDLiveActivityManager.endExistingActivities()
+            // 首次启动自动添加内置插件源(meizi + 国内备用)。
+            IDDawnPlayerBridge.seedPluginSourcesIfNeeded()
         }
     }
 
@@ -156,6 +158,7 @@ public final class IDCodaBridge: NSObject {
         }
         if !started {
             started = true
+            IDDawnPlayerBridge.seedPluginSourcesIfNeeded()
             RunLog.recordLaunch()
             PerformanceMonitor.shared.start()
             ShakeOrientationController.shared.activate()
