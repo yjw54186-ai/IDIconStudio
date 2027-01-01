@@ -238,7 +238,7 @@ static void scanMainTick(const char *sel) {
    首条胜出与旧口径一致。512路不直接并行写 g_batch:同缓冲并发写必
    乱序/覆盖,提交段只是 memcpy,串行才是对的。 */
 #define PEND_ADD_LANES 512
-#define PEND_HASH_N 4096
+static int g_pendHashN;   /* 动态:> (已有+本批)*2,防满表死循环 */
 typedef struct {
     ScanItem *it;
     int verdict;          /* 0候选 1已入库 2已在未确认 3空bid */
@@ -249,7 +249,7 @@ typedef struct {
 /* 逐条终态(38 addPending 回 accepted/rejected 列表用):
    0已加入 1已入库 2已在未确认(含同批重复) 3容量/长行/空bid拒绝。
    只在主线程提交段写,调用方在 pendAddBatch512 返回后按下标读。 */
-static int g_pendAddVerdict[PEND_MAX];
+static int *g_pendAddVerdict;
 static int g_pendAddVerdictN;
 typedef struct {
     PendAddSlot *slots; int n; const char *region;
@@ -265,7 +265,7 @@ static unsigned pendHashOf(const char *bid, const char *region) {
     h = h * 33u + '|';
     for (const unsigned char *q = (const unsigned char *)region; *q; q++)
         h = h * 33u + *q;
-    return h & (PEND_HASH_N - 1);
+    return h & (unsigned)(g_pendHashN - 1);
 }
 static int pendHashHas(int *hash, const char *bid, const char *region) {
     unsigned h = pendHashOf(bid, region);
@@ -273,7 +273,7 @@ static int pendHashHas(int *hash, const char *bid, const char *region) {
         int i = hash[h] - 1;
         if (i < g_pendN && strEqNoCase(g_pendBid[i], bid) &&
             !strcmp(g_pendRegion[i], region)) return 1;
-        h = (h + 1) & (PEND_HASH_N - 1);
+        h = (h + 1) & (unsigned)(g_pendHashN - 1);
     }
     return 0;
 }
@@ -305,17 +305,22 @@ static int pendAddBatch512(ScanItem **items, int n, const char *region,
                            int *added, int *dupLib, int *dupPend, int *full) {
     g_pendAddVerdictN = 0;
     if (!items || n <= 0 || !region) return 0;
-    if (n > PEND_MAX) n = PEND_MAX;
+    if (n > PEND_BATCH_MAX) n = PEND_BATCH_MAX;   /* 单批5000,多批累积无总上限 */
+    { int *nv = (int *)realloc(g_pendAddVerdict, (size_t)n * sizeof(int));
+      if (!nv) { if (full) (*full) += n; return 0; } g_pendAddVerdict = nv; }
     for (int i = 0; i < n; i++) g_pendAddVerdict[i] = 3;
     g_pendAddVerdictN = n;
     loadDbEntries(); pendLoad();   /* 全批只读一次,不逐条重读 pend512 */
     PendAddSlot *slots = (PendAddSlot *)calloc((size_t)n, sizeof(PendAddSlot));
-    int *pendHash = (int *)calloc(PEND_HASH_N, sizeof(int));
+    g_pendHashN = 4096;
+    while (g_pendHashN < (g_pendN + n) * 2 + 16) g_pendHashN *= 2;
+    if (!pendEnsureCap(g_pendN + n)) { if (full) (*full) += n; return 0; }
+    int *pendHash = (int *)calloc((size_t)g_pendHashN, sizeof(int));
     if (!slots || !pendHash) { free(slots); free(pendHash); if (full) (*full) += n; return 0; }
     for (int i = 0; i < n; i++) slots[i].it = items[i];
-    for (int i = 0; i < g_pendN && i < PEND_MAX; i++) {
+    for (int i = 0; i < g_pendN; i++) {
         unsigned h = pendHashOf(g_pendBid[i], g_pendRegion[i]);
-        while (pendHash[h]) h = (h + 1) & (PEND_HASH_N - 1);
+        while (pendHash[h]) h = (h + 1) & (unsigned)(g_pendHashN - 1);
         pendHash[h] = i + 1;
     }
     PendAddJob job; job.slots = slots; job.n = n; job.region = region;
@@ -331,8 +336,8 @@ static int pendAddBatch512(ScanItem **items, int n, const char *region,
     /* 主线程按原顺序一次提交:同批重复首条胜出,已有勾选原地不动 */
     int basePendN = g_pendN, batchAdded = 0;
     size_t cur = g_pendingLen;
-    if (cur >= sizeof(g_batch) || g_batch[cur] != 0) cur = strlen(g_batch);
-    if (cur > 0 && g_batch[cur - 1] != '\n' && cur + 2 < sizeof(g_batch)) {
+    if (!g_batch || cur >= g_batchCap || g_batch[cur] != 0) cur = g_batch ? strlen(g_batch) : 0;
+    if (cur > 0 && g_batch[cur - 1] != '\n' && batchEnsure(cur + 2)) {
         g_batch[cur++] = '\n'; g_batch[cur] = 0;
     }
     /* 同批判重哈希:借 pendHash 继续登记新条(下标指向直append的槽位) */
@@ -345,7 +350,7 @@ static int pendAddBatch512(ScanItem **items, int n, const char *region,
             g_pendAddVerdict[i] = 2;
             if (dupPend) (*dupPend)++; continue;   /* 同批后到重复 */
         }
-        if (g_pendN >= PEND_MAX || cur + (size_t)sl->lineLen >= sizeof(g_batch)) {
+        if (!batchEnsure(cur + (size_t)sl->lineLen + 1)) {
             g_pendAddVerdict[i] = 3;
             if (full) (*full)++; continue;
         }
@@ -361,7 +366,7 @@ static int pendAddBatch512(ScanItem **items, int n, const char *region,
         g_pendSel[gi] = 0; g_pendDup[gi] = 0;
         g_pendN++; batchAdded++;
         { unsigned h = pendHashOf(g_pendBid[gi], region);
-          while (pendHash[h]) h = (h + 1) & (PEND_HASH_N - 1);
+          while (pendHash[h]) h = (h + 1) & (unsigned)(g_pendHashN - 1);
           pendHash[h] = gi + 1; }
     }
     (void)basePendN;

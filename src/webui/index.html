@@ -421,11 +421,12 @@ html[data-mode="dark"] #chatBackBottom .bbTxt{text-shadow:0 1px 0 rgba(0,0,0,.5)
 #chatBackBottom.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);
   transition:opacity .25s ease,transform .3s var(--dawn-spring),bottom .28s var(--dawn-tide)}
 /* 位置由 placeBackBottom 实测三栏顶边写入 inline bottom,上方 146px 仅作 JS 前兜底 */
-.msg{display:flex;gap:9px;max-width:88%;min-width:0}
+.msg{display:flex;gap:8px;max-width:88%;min-width:0}
 .msg.me{align-self:flex-end;flex-direction:row-reverse}
 .msg .bubble{min-width:0;flex:0 1 auto}
-.msg .mava{width:32px;height:32px;flex:none;margin-left:2px}
-.msg.me .uava{margin-right:2px}
+/* 用户/AI 头像同尺寸同边距:36 径,容器左右 padding16 对称,
+   不再单侧 2px 偏移;gap 8 气泡不压头像 */
+.msg .mava,.msg.me .uava{width:36px;height:36px;flex:none;margin:0}
 /* build411 两气泡统一 DawnUI 主题色+液态玻璃(同底同字色,靠左右/头像区分) */
 .bubble{padding:10px 13px;border-radius:20px;font-size:14.5px;line-height:1.55;color:var(--ink);
   background:linear-gradient(160deg,rgba(255,255,255,.38),rgba(255,255,255,.06) 42%,transparent 70%),
@@ -1979,12 +1980,17 @@ html[data-theme="white"][data-mode="dark"] #app{background:#000000}
   border-radius:999px;padding:0 16px;font-size:14px;outline:0;color:var(--ink);
   font-family:ui-monospace,Menlo,monospace}
 .colorSlider{width:100%;accent-color:var(--acc)}
-/* 用户头像:主题色描边环 */
+/* 用户头像全处一致(聊天/我的/头像预览):中性细环,不跟主题色;
+   存储图为方形完整图,cover 居中只裁圆形边角,不裁主体 */
+[data-user-ava]{border-radius:50%;object-fit:cover;object-position:50% 50%;
+  box-sizing:border-box;background:var(--chip);display:block}
 .userAvaBtn{flex:none;border-radius:50%;padding:0;display:grid;place-items:center;
-  box-shadow:0 0 0 2.5px var(--acc),0 6px 16px color-mix(in srgb,var(--acc) 35%,transparent)}
-.userAvaBtn img{width:60px;height:60px;border-radius:50%;object-fit:cover;display:block}
-.msg .uava{width:32px;height:32px;border-radius:50%;object-fit:cover;flex:none;
-  box-shadow:0 0 0 2px var(--acc)}
+  box-shadow:0 0 0 .5px color-mix(in srgb,var(--ink) 16%,transparent),
+   0 4px 12px rgba(0,0,0,.12)}
+.userAvaBtn img{width:60px;height:60px}
+.msg .uava,.msg .mava{border-radius:50%;object-fit:cover;object-position:50% 50%;
+  box-sizing:border-box;
+  box-shadow:0 0 0 .5px color-mix(in srgb,var(--ink) 16%,transparent)}
 /* ===== build433 性能:GPU 模糊只留悬浮层 =====
    旧:滚动区每张卡/每个气泡都 backdrop blur24,长列表滚动时
    数十层模糊逐帧重算。卡片/气泡底下只有 #app 渐变,模糊几乎
@@ -4324,13 +4330,13 @@ function syncIdFoot(){
     if(!hasBridge()){toast("需在 App 内加入未确认");return;}
     if(awaitingAdd){toast("正在提交，请稍候…");return;}
     /* 完整对象:name/bid/region(小写)/artist/art 一起发,
-       原生不再只能拿 bid 当名字。单批上限 512:超出的留在
+       原生不再只能拿 bid 当名字。单批上限 5000:超出的留在
        勾选里,本批确认后再点一次继续,不被原生静默截断。 */
     const pool=new Map();
     allSeedApps().concat(SYS_APPS,SEARCH_RESULTS||[])
       .forEach(x=>{if(x.bundleId&&!pool.has(x.bundleId))pool.set(x.bundleId,x);});
     const all=[...state.selected];
-    const batch=all.slice(0,512);
+    const batch=all.slice(0,5000);
     lastAddRest=all.length-batch.length;
     lastAddIds=batch;
     lastAddItems=batch.map(id=>{const x=pool.get(id)||{};
@@ -4340,7 +4346,7 @@ function syncIdFoot(){
     awaitingAdd=true;
     clearTimeout(addTimer);
     addTimer=setTimeout(()=>{if(awaitingAdd){awaitingAdd=false;
-      toast("加入未确认超时，勾选已保留，请重试");}},15000);
+      toast("加入未确认超时，勾选已保留，请重试");}},120000);
     bridge({action:"addPending",items:lastAddItems,
       region:String(state.region||"cn").toLowerCase()},{quiet:true});
     toast(lastAddRest>0
@@ -10792,13 +10798,13 @@ function registerCallbacks(){
         `识别到 ${ids.length} 个 Bundle ID：${ids.slice(0,5).join("、")}${ids.length>5?" 等":""}。加入未确认？`,
         ()=>{
           if(!hasBridge()){toast("需在 App 内加入未确认");return;}
-          const batch=ids.slice(0,512);
+          const batch=ids.slice(0,5000);
           lastAddIds=batch;lastAddRest=ids.length-batch.length;
           lastAddItems=batch.map(id=>({bid:id,bundleId:id,name:id,
             region:String(state.region||"cn").toLowerCase()}));
           awaitingAdd=true;clearTimeout(addTimer);
           addTimer=setTimeout(()=>{if(awaitingAdd){awaitingAdd=false;
-            toast("加入未确认超时，请重试");}},15000);
+            toast("加入未确认超时，请重试");}},120000);
           bridge({action:"addPending",items:lastAddItems,
             region:String(state.region||"cn").toLowerCase()},{quiet:true});
           toast(lastAddRest>0

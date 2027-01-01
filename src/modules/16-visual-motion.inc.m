@@ -111,7 +111,7 @@ static id_t thumbCache(void) {
         /* 2.6 NSCache 限量：500 张 222px 全驻留约 100MB 会引发内存压力卡顿，自动淘汰 */
         g_thumbCache = m0(m0(K("NSCache"), "alloc"), "init");
         if (respondsTo(g_thumbCache, "setCountLimit:")) v1Long(g_thumbCache, "setCountLimit:", 1000);
-        if (respondsTo(g_thumbCache, "setTotalCostLimit:")) v1Long(g_thumbCache, "setTotalCostLimit:", 96L*1024*1024);   /* perf.thumbcap:160MB驻留挤内存压力致全机慢;cost改按真实像素记,96MB仍容约900张54pt图,磁盘层兜底秒回 */
+        if (respondsTo(g_thumbCache, "setTotalCostLimit:")) v1Long(g_thumbCache, "setTotalCostLimit:", 48L*1024*1024);   /* perf444:96->48MB,冷启动驻留已近500MB,磁盘层兜底秒回 */
         if (g_thumbCache) v0(g_thumbCache, "retain");
     }
     __sync_lock_release(&tcLock);

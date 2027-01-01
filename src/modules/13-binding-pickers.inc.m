@@ -230,9 +230,9 @@ static char g_pendBindPath[MAX_PATH];
 static char g_pendBindName[160];
 static char g_pendBindOld[160];
 static int  g_pendBindFrom;            /* 1=图标选择器 2=ID选择器 3=文件选择 */
-#define ID_PICK_MAX (MAX_DB + MAX_MF)
-static char g_idPickBid[ID_PICK_MAX][160];
-static char g_idPickName[ID_PICK_MAX][72];
+static char (*g_idPickBid)[160];
+static char (*g_idPickName)[72];
+static int g_idPickCap;
 static int g_idPickN;
 static int g_idPickTrunc;   /* 候选装不下时明示,不静默丢 */
 
@@ -325,8 +325,9 @@ static void rebuildIdPicker(void) {
     CGRect_t sb = screenBounds();
     double listW = sb.size.w - 64;
     double y = 0;
-    static int mIdx[ID_PICK_MAX];
-    static int mScore[ID_PICK_MAX];
+    int *mIdx = (int *)malloc((size_t)(g_idPickN > 0 ? g_idPickN : 1) * sizeof(int));
+    int *mScore = (int *)malloc((size_t)(g_idPickN > 0 ? g_idPickN : 1) * sizeof(int));
+    if (!mIdx || !mScore) { free(mIdx); free(mScore); return; }
     int m = 0;
     for (int k = 0; k < g_idPickN; k++) {
         int sc = 0;
@@ -338,13 +339,12 @@ static void rebuildIdPicker(void) {
         }
         mIdx[m] = k; mScore[m] = sc; m++;
     }
-    /* 稳定冒泡：得分高的在前，同分保持原顺序 */
-    for (int a = 0; a < m - 1; a++)
-        for (int b = 0; b < m - 1 - a; b++)
-            if (mScore[b] < mScore[b + 1]) {
-                int ti = mIdx[b]; mIdx[b] = mIdx[b + 1]; mIdx[b + 1] = ti;
-                int ts = mScore[b]; mScore[b] = mScore[b + 1]; mScore[b + 1] = ts;
-            }
+    /* 得分只有0-3:计数分桶稳定排序 O(n),万条不卡 */
+    { int *oIdx = (int *)malloc((size_t)(m > 0 ? m : 1) * sizeof(int));
+      if (oIdx) { int pos = 0;
+        for (int sc = 3; sc >= 0; sc--)
+            for (int a = 0; a < m; a++) if (mScore[a] == sc) oIdx[pos++] = mIdx[a];
+        memcpy(mIdx, oIdx, (size_t)m * sizeof(int)); free(oIdx); } }
     int hit = m;
     for (int h = 0; h < m; h++) {
         int k = mIdx[h];
@@ -398,7 +398,14 @@ static void collectIdPickList(void) {
         int dup = 0;
         for (int j = 0; j < g_idPickN; j++) if (strEqNoCase(g_idPickBid[j], g_dbBid[i])) { dup = 1; break; }
         if (dup) continue;
-        if (g_idPickN >= ID_PICK_MAX) { g_idPickTrunc = 1; break; }
+        if (g_idPickN >= g_idPickCap) {
+            int cap = g_idPickCap ? g_idPickCap * 2 : 4096;
+            void *a = realloc(g_idPickBid, (size_t)cap * sizeof(*g_idPickBid));
+            if (!a) { g_idPickTrunc = 1; break; } g_idPickBid = a;
+            a = realloc(g_idPickName, (size_t)cap * sizeof(*g_idPickName));
+            if (!a) { g_idPickTrunc = 1; break; } g_idPickName = a;
+            g_idPickCap = cap;
+        }
         snprintf(g_idPickBid[g_idPickN], sizeof(g_idPickBid[0]), "%s", g_dbBid[i]);
         snprintf(g_idPickName[g_idPickN], sizeof(g_idPickName[0]), "%s", g_dbName[i]);
         g_idPickN++;
@@ -408,7 +415,14 @@ static void collectIdPickList(void) {
         int dup = 0;
         for (int j = 0; j < g_idPickN; j++) if (strEqNoCase(g_idPickBid[j], g_mfBid[i])) { dup = 1; break; }
         if (dup) continue;
-        if (g_idPickN >= ID_PICK_MAX) { g_idPickTrunc = 1; break; }
+        if (g_idPickN >= g_idPickCap) {
+            int cap = g_idPickCap ? g_idPickCap * 2 : 4096;
+            void *a = realloc(g_idPickBid, (size_t)cap * sizeof(*g_idPickBid));
+            if (!a) { g_idPickTrunc = 1; break; } g_idPickBid = a;
+            a = realloc(g_idPickName, (size_t)cap * sizeof(*g_idPickName));
+            if (!a) { g_idPickTrunc = 1; break; } g_idPickName = a;
+            g_idPickCap = cap;
+        }
         snprintf(g_idPickBid[g_idPickN], sizeof(g_idPickBid[0]), "%s", g_mfBid[i]);
         snprintf(g_idPickName[g_idPickN], sizeof(g_idPickName[0]), "%s", mfRowName(g_mfName[i], g_mfBid[i]));
         g_idPickN++;

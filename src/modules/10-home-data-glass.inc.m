@@ -77,33 +77,48 @@ static void clearSubviewsKeep(id_t v, id_t keep) {
 }
 
 /* ---------- 未确认结果：查询完就能在列表里看到，入库前是浅蓝「未确认」样式 ---------- */
-static char g_pendNm[PEND_MAX][200];  /* 输入名：写入数据库第一列 */
-static char g_pendShop[PEND_MAX][200];/* 商店里的 App 名：列表上显示这个 */
-static char g_pendRegion[PEND_MAX][8]; /* 区服：cn/us/hk/tw/jp */
+static char (*g_pendNm)[200];  /* 输入名：写入数据库第一列 */
+static char (*g_pendShop)[200];/* 商店里的 App 名：列表上显示这个 */
+static char (*g_pendRegion)[8]; /* 区服：cn/us/hk/tw/jp */
 static int g_regCollapsed[7];          /* 区服分组折叠状态 */
 static char g_pendFilter[128];         /* 未确认内搜索过滤词 */
 static int  g_pendInit;              /* 选择状态是否已初始化 */
 
+static int pendEnsureCap(int need) {   /* 多批无总上限:倍增扩容全部未确认数组 */
+    if (need <= g_pendCap) return 1;
+    int cap = g_pendCap ? g_pendCap : 1024;
+    while (cap < need) { if (cap > 1 << 29) return 0; cap *= 2; }
+    void *a;
+    a = realloc(g_pendDup, (size_t)cap * sizeof(int)); if (!a) return 0; g_pendDup = a;
+    a = realloc(g_pendSel, (size_t)cap * sizeof(int)); if (!a) return 0; g_pendSel = a;
+    a = realloc(g_pendOrder, (size_t)cap * sizeof(int)); if (!a) return 0; g_pendOrder = a;
+    a = realloc(g_pendRow, (size_t)cap * sizeof(*g_pendRow)); if (!a) return 0; g_pendRow = a;
+    a = realloc(g_pendBid, (size_t)cap * sizeof(*g_pendBid)); if (!a) return 0; g_pendBid = a;
+    a = realloc(g_pendNm, (size_t)cap * sizeof(*g_pendNm)); if (!a) return 0; g_pendNm = a;
+    a = realloc(g_pendShop, (size_t)cap * sizeof(*g_pendShop)); if (!a) return 0; g_pendShop = a;
+    a = realloc(g_pendRegion, (size_t)cap * sizeof(*g_pendRegion)); if (!a) return 0; g_pendRegion = a;
+    for (int i = g_pendCap; i < cap; i++) { g_pendSel[i] = 0; g_pendDup[i] = 0; }
+    g_pendCap = cap;
+    return 1;
+}
 static const char *pendDisplayName(int i) {
-    if (i < 0 || i >= PEND_MAX) return "";
+    if (i < 0 || i >= g_pendCap) return "";
     return g_pendShop[i][0] ? g_pendShop[i] : g_pendNm[i];
 }
 
 /* 未确认：第一条（查询返回的最高分）置顶，其余按名称 A-Z，写进 g_pendOrder */
+static int pendOrderCmp(const void *a, const void *b) {
+    return nameCompareNoCase(pendDisplayName(*(const int *)a),
+                             pendDisplayName(*(const int *)b));
+}
 static void buildPendOrder(void) {
     if (g_pendN < 0) g_pendN = 0;
-    if (g_pendN > PEND_MAX) g_pendN = PEND_MAX;
     int n = g_pendN;
     if (n <= 0) return;
+    if (!pendEnsureCap(n)) return;
     g_pendOrder[0] = 0;
     for (int i = 1; i < n; i++) g_pendOrder[i] = i;
-    for (int i = 2; i < n; i++) {
-        int k = g_pendOrder[i], j = i - 1;
-        while (j >= 1 && nameCompareNoCase(pendDisplayName(g_pendOrder[j]), pendDisplayName(k)) > 0) {
-            g_pendOrder[j + 1] = g_pendOrder[j]; j--;
-        }
-        g_pendOrder[j + 1] = k;
-    }
+    if (n > 2) qsort(g_pendOrder + 1, (size_t)(n - 1), sizeof(int), pendOrderCmp);   /* 万条不卡:O(n log n) */
 }
 /* 联网没查到的名字：单独提示「可能已下架」 */
 static void missAdd(const char *nm) {
@@ -120,17 +135,18 @@ static int  g_homeAnim = 1;            /* 1 = 本次重建允许入场动画（�
 static void pendSelReset(void) {
     for (int i = 0; i < 7; i++) g_regCollapsed[i] = 0;
     g_pendFilter[0] = 0;
-    for (int i = 0; i < PEND_MAX; i++) g_pendSel[i] = 0;
+    for (int i = 0; i < g_pendCap; i++) g_pendSel[i] = 0;
     g_pendInit = 1;
 }
 static int pendSelCount(void) {
     int c = 0;
-    for (int i = 0; i < g_pendN && i < PEND_MAX; i++) if (g_pendSel[i]) c++;
+    for (int i = 0; i < g_pendN; i++) if (g_pendSel[i]) c++;
     return c;
 }
 /* 已入库勾选:身份 bid+区服,同 bid 两区各自勾选互不连带 */
-static char g_dbSelBid[MAX_DB][160];
-static char g_dbSelRegion[MAX_DB][8];
+static char (*g_dbSelBid)[160];
+static char (*g_dbSelRegion)[8];
+static int g_dbSelCap;
 static int g_dbSelN;
 static int dbSelContains(const char *bid, const char *region) {
     if (!bid || !bid[0]) return 0;
@@ -140,7 +156,13 @@ static int dbSelContains(const char *bid, const char *region) {
     return 0;
 }
 static void dbSelAdd(const char *bid, const char *region) {
-    if (!bid || !bid[0] || dbSelContains(bid, region) || g_dbSelN >= MAX_DB) return;
+    if (!bid || !bid[0] || dbSelContains(bid, region)) return;
+    if (g_dbSelN >= g_dbSelCap) {
+        int cap = g_dbSelCap ? g_dbSelCap * 2 : 1024;
+        void *a = realloc(g_dbSelBid, (size_t)cap * sizeof(*g_dbSelBid)); if (!a) return; g_dbSelBid = a;
+        a = realloc(g_dbSelRegion, (size_t)cap * sizeof(*g_dbSelRegion)); if (!a) return; g_dbSelRegion = a;
+        g_dbSelCap = cap;
+    }
     snprintf(g_dbSelBid[g_dbSelN], sizeof(g_dbSelBid[0]), "%s", bid);
     snprintf(g_dbSelRegion[g_dbSelN], 8, "%s", region ? region : "");
     g_dbSelN++;
@@ -172,7 +194,8 @@ static void pendLoad(void) {
     pendRestoreOnce();   /* 启动恢复兜底:仓储晚就绪时在此补恢复,只跑一次 */
     g_pendN = 0;
     const char *p = g_batch;
-    while (p && *p && g_pendN < PEND_MAX) {
+    while (p && *p) {
+        if (!pendEnsureCap(g_pendN + 1)) break;
         const char *eol = strchr(p, '\n');
         size_t ll = eol ? (size_t)(eol - p + 1) : strlen(p);
         if (ll > 1 && *p != '#' && *p != '=' && *p != '-' && *p != '>' && *p != ' ') {
@@ -402,11 +425,11 @@ static void homePaintAll(void) {
         long tag = card && respondsTo(card, "tag") ? (long)m0(card, "tag") : 0;
         if (tag < HOME_CARD_TAG_BASE) continue;
         long rel = tag - HOME_CARD_TAG_BASE;
-        if (rel >= 100000L && rel < 100000L + PEND_MAX) {
+        if (rel >= 100000L && rel < 100000L + g_pendCap) {
             int i = (int)(rel - 100000L);
             if (i >= 0 && i < g_pendN)
                 homePaintRow(card, g_pendSel[i], 1, g_pendDup[i]);
-        } else if (rel >= 0 && rel < MAX_DB) {
+        } else if (rel >= 0 && rel < g_dbCap) {
             int i = (int)rel;
             if (i >= 0 && i < g_dbN)
                 homePaintRow(card, dbSelContains(g_dbBid[i], g_dbRegion[i]), 0, 0);
@@ -439,8 +462,8 @@ static void addAppRow(double pageW, double x, double y, const char *nm, const ch
     double iconS = cellW - 16.0; if (iconS > 48.0) iconS = 48.0; if (iconS < 44.0) iconS = 44.0; /* 2.7图标封顶48 */
     double ix = (cellW - iconS) / 2.0;
 
-    int isDupNow = (pending && animIdx >= 0 && animIdx < PEND_MAX) ? g_pendDup[animIdx] : 0;
-    int isSelNow = pending ? ((animIdx >= 0 && animIdx < PEND_MAX) ? g_pendSel[animIdx] : 0)
+    int isDupNow = (pending && animIdx >= 0 && animIdx < g_pendCap) ? g_pendDup[animIdx] : 0;
+    int isSelNow = pending ? ((animIdx >= 0 && animIdx < g_pendCap) ? g_pendSel[animIdx] : 0)
                            : dbSelContains(bid, (animIdx >= 0 && animIdx < g_dbN)
                                                  ? g_dbRegion[animIdx] : "");
 
@@ -544,7 +567,7 @@ static void addAppRow(double pageW, double x, double y, const char *nm, const ch
 }
 
 static void addHomeRow(double pageW, double x, double y, int i) {
-    if (i < 0 || i >= g_dbN || i >= MAX_DB || !g_homeList) return;
+    if (i < 0 || i >= g_dbN || i >= g_dbCap || !g_homeList) return;
     {
         static const char *kDbRegName[6] = { "国区", "美区", "港区", "台区", "日区", "" };
         static const char *kDbRegCode[5] = { "cn", "us", "hk", "tw", "jp" };

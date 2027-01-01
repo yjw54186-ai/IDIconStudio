@@ -731,6 +731,23 @@ static id_t dbAvatarWebEnsure(id_t page, double x, double y, double size) {
 static void dbAvatarWebLoad(int force) {
     if (!g_dbAvatarWeb) return;
     if (g_dbAvatarWebLoaded && !force) return;
+    /* perf444 冷启动卡顿:头像是 muse.ai 整页(440x800)WebView,
+       与 webui/当前AI页/图标包注入同秒拉起,内存 165->492MB 且首帧
+       settleLag 87.8。开屏期延后 2.5s 再载,poster 静态图先顶,
+       不与冷启动重活抢内存/CPU;force(未ready节流重载)不延后。 */
+    if (!force && g_splash) {
+        static int avatarDefer444;
+        if (!avatarDefer444) {
+            avatarDefer444 = 1;
+            extern char _dispatch_main_q;
+            dispatch_after(dispatch_time(0, 2500000000LL),
+                           (void *)&_dispatch_main_q, ^{
+                avatarDefer444 = 0;
+                if (!g_dbAvatarWebLoaded) dbAvatarWebLoad(0);
+            });
+        }
+        return;
+    }
     if (force && g_dbAvatarWebReady) return;   /* 已实时显示不重载闪烁 */
     id_t url = m1(K("NSURL"), "URLWithString:", ns("https://muse.ai/"));
     if (!url) return;

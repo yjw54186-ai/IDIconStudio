@@ -124,14 +124,14 @@ static void urlEncode(const char *in, char *out, size_t cap) {
     out[k] = 0;
 }
 
-/* 全局网络并发上限 128 路：查询（五区服×多名字）+ 图标下载共用一个闸门 */
+/* 全局网络并发上限 512 路：查询（五区服×多名字）+ 图标下载共用一个闸门 */
 static volatile int g_httpInFlight;
 /* 带超时:槽位泄漏/死锁时不再无限自旋挂死查询线程,超时返回 0 调用方放弃本次请求。
    120s:单请求最长约 16s(两次 8s 尝试),大批排队也远小于此,超时基本可判异常。 */
 static int httpAcquire(void) {
     for (long waitedMs = 0;; waitedMs += 2) {
         int cur = __sync_fetch_and_add(&g_httpInFlight, 0);
-        if (cur < 128 && __sync_bool_compare_and_swap(&g_httpInFlight, cur, cur + 1)) return 1;
+        if (cur < 512 && __sync_bool_compare_and_swap(&g_httpInFlight, cur, cur + 1)) return 1;
         if (waitedMs >= 120000) return 0;
         usleep(2000);
     }
@@ -588,7 +588,7 @@ static int queryCandidates(const char *name, char *out, size_t cap, int maxCand)
     /* 多接口兜底：国区无返回依次换美区/港区/台区/日区，任一有结果即用 */
     static const char *kCountries[5] = { "cn", "us", "hk", "tw", "jp" };
     id_t arrs[5] = { NULL, NULL, NULL, NULL, NULL };
-    /* 五区服并行发出（全局闸门封顶 128 路），不再逐区串行等 */
+    /* 五区服并行发出（全局闸门封顶 512 路），不再逐区串行等 */
     {
         RegionJob jobs[5];
         unsigned long ths[4] = {0, 0, 0, 0};
@@ -713,7 +713,7 @@ static int queryCandidates(const char *name, char *out, size_t cap, int maxCand)
             maxCand = sn;
         }
     }
-    /* 官方图标并行缓存（每名 8 路，全局闸门封顶 128），不再逐张串行下载拖住搜索 */
+    /* 官方图标并行缓存（每名 8 路，全局闸门封顶 512），不再逐张串行下载拖住搜索 */
     {
         IconJob ij; ij.cd = cd; ij.n = maxCand; ij.next = 0;
         int nw = maxCand < 8 ? maxCand : 8;
