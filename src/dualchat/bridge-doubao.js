@@ -6828,36 +6828,75 @@
             return false;
           }
           function nameHit(node) {
-            if (!wantName || wantName.length < 4 || !node) return false;
+            /* 通用名三卡全同,绝不作身份(448 日志 data-link 全空、
+               name 全「抖音视频」,旧版靠它恒命中第一卡) */
+            if (!wantName || wantName.length < 4 || !node ||
+                /^(视频|抖音视频)$/.test(wantName)) return false;
             return txt(node).replace(/\s+/g, '').indexOf(
               wantName.slice(0, 24)) >= 0;
           }
-          var vid = blk ? blk.querySelector('video') : null;
-          var card = blk ? blk.querySelector(
-            'a[href*="douyin"],a[href*="iesdouyin"],[class*="video-card"],[class*="video_card"],[data-testid*="video"],[data-video-url]') : null;
-          if (!vid && !card) {
-            var allV = document.querySelectorAll('video');
-            for (var vi = 0; vi < allV.length; vi++) {
-              if (coverHit(allV[vi]) ||
-                  coverHit(allV[vi].parentElement) ||
-                  nameHit(allV[vi].parentElement)) {
-                vid = allV[vi]; break;
+          function coverNear448(node) {
+            if (coverHit(node)) return true;
+            var par = node && node.parentElement;
+            if (!par || !coverHit(par)) return false;
+            /* 只认单卡父层:爬到含三卡的容器会人人命中封面 */
+            var sib = par.querySelectorAll(
+              'video,[class*="video-card"],[class*="video_card"]');
+            return sib.length <= 1;
+          }
+          function score448(node, isVid) {
+            var sc = 0;
+            if (coverNear448(node)) sc += 100;
+            var cl = '';
+            try { cl = cardLink443(node) || ''; } catch (e) {}
+            if (args.link && cl === args.link) sc += 90;
+            if (wantId && cl.indexOf(wantId) >= 0) sc += 90;
+            if (nameHit(node) || nameHit(node.parentElement)) sc += 10;
+            if (isVid && streamUrl443(videoElUrl443(node))) sc += 1;
+            return sc;
+          }
+          var vid = null, card = null, bestScore448 = 0;
+          function pick448(root) {
+            if (!root || !root.querySelectorAll) return;
+            var vs = root.querySelectorAll('video');
+            for (var i = 0; i < vs.length; i++) {
+              var sc1 = score448(vs[i], true);
+              if (sc1 > bestScore448) {
+                bestScore448 = sc1; vid = vs[i]; card = null;
+              }
+            }
+            var cs = root.querySelectorAll(
+              'a[href*="douyin"],a[href*="iesdouyin"],[class*="video-card"],[class*="video_card"],[data-testid*="video"],[data-video-url],[data-video-src],[data-play-url]');
+            for (var j = 0; j < cs.length; j++) {
+              if (cs[j].querySelector && cs[j].querySelector('video') &&
+                  coverNear448(cs[j])) continue; /* 内含真 video 已按 video 计 */
+              var sc2 = score448(cs[j], false);
+              if (sc2 > bestScore448) {
+                bestScore448 = sc2; card = cs[j]; vid = null;
               }
             }
           }
-          if (!vid && !card) {
-            var allC = document.querySelectorAll(
-              'a[href*="douyin"],a[href*="iesdouyin"],[class*="video-card"],[class*="video_card"],[data-testid*="video"],[data-video-url],[data-video-src],[data-play-url]');
-            for (var ci = 0; ci < allC.length; ci++) {
-              var cl = cardLink443(allC[ci]);
-              if ((args.link && cl === args.link) ||
-                  (wantId && cl.indexOf(wantId) >= 0) ||
-                  coverHit(allC[ci]) || nameHit(allC[ci])) {
-                card = allC[ci]; break;
-              }
-            }
+          pick448(blk);
+          if (!bestScore448) pick448(document);
+          if (!bestScore448 && !wantCover && !args.link && !wantId &&
+              blk) {
+            /* 无任何身份且块内只有一个候选才兜底;多卡不猜第一张 */
+            var onlyV = blk.querySelectorAll('video');
+            var onlyC = blk.querySelectorAll(
+              '[class*="video-card"],[class*="video_card"],[data-testid*="video"]');
+            if (onlyV.length === 1 && !onlyC.length) vid = onlyV[0];
+            else if (onlyC.length === 1 && !onlyV.length) card = onlyC[0];
           }
           var target = vid || card;
+          post('diag', 'build448 doubao playMsg score=' + bestScore448 +
+            ' vid=' + (vid ? 1 : 0) + ' card=' + (card ? 1 : 0) +
+            ' coverLen=' + wantCover.length);
+          var resBase448 = {};
+          try {
+            var rs0 = performance.getEntriesByType('resource');
+            for (var r0 = 0; r0 < rs0.length; r0++)
+              resBase448[rs0[r0].name] = 1;
+          } catch (e) {}
           if (target && target.scrollIntoView)
             target.scrollIntoView({ block: 'center' });
           if (vid && vid.play) {
@@ -6908,8 +6947,8 @@
             var all = document.querySelectorAll('video');
             for (var i = 0; i < all.length; i++)
               if (all[i] !== vid &&
-                  (coverHit(all[i]) || coverHit(all[i].parentElement) ||
-                   nameHit(all[i].parentElement) || !target))
+                  (coverNear448(all[i]) ||
+                   nameHit(all[i].parentElement)))
                 vids.push(all[i]);
             for (var j = 0; j < vids.length; j++) {
               var su = streamUrl443(videoElUrl443(vids[j]));
@@ -6923,7 +6962,10 @@
               var rs = performance.getEntriesByType('resource');
               for (var k = rs.length - 1; k >= 0; k--) {
                 var ru = streamUrl443(rs[k].name || '');
-                if (ru && /douyin|iesdouyin|byte|snssdk|toutiao|tosv/i
+                /* 只认点开后新出现的流:旧资源含第一卡已加载流,
+                   全量扫恒回第一个 dur(448 日志) */
+                if (ru && target && !resBase448[rs[k].name] &&
+                    /douyin|iesdouyin|byte|snssdk|toutiao|tosv/i
                       .test(ru)) {
                   finish443(ru, args.link || '', ''); return;
                 }

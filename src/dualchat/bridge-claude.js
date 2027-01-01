@@ -21,6 +21,7 @@
   var lastHash = '', lastConvHash = '', lastDiagByKind = {};
   var lastLoginState = '', lastLoginCheckAt = 0;
   var sentTexts = [];
+  var sentAttNames448 = []; /* build448 本轮发出附件名锚点 */
   var lastTail = '', lastGrowAt = 0, genSince = 0, wasGen = false;
   var lastGroups = [];
   var sideIndex = {};
@@ -861,6 +862,16 @@
       pendingSend431.turnId = turnId443;
     if (sentTexts.indexOf(flat(text)) < 0) sentTexts.push(flat(text));
     if (sentTexts.length > 40) sentTexts.shift();
+    /* build448 附件卡在粉气泡外(灰宽卡),文件名叶子无文本锚点
+       被灰+左几何投成assistant成回声;登记发出附件名作锚点 */
+    if (fileInfo443 && fileInfo443.files)
+      fileInfo443.files.forEach(function (f448) {
+        var nm448 = flat(f448.name || '');
+        if (nm448 && sentAttNames448.indexOf(nm448) < 0)
+          sentAttNames448.push(nm448);
+      });
+    if (sentAttNames448.length > 40)
+      sentAttNames448 = sentAttNames448.slice(-40);
     var before = scrapeCore().list;
     var beforeUsers = before.filter(function (m) {
       return m.role === 'user' && flat(m.content) === flat(text);
@@ -1966,6 +1977,12 @@
     if (sentTexts.indexOf(flat(unit.text)) >= 0) {
       score.user += 5; why.push('anchor');
     }
+    /* build448 发出附件文件名叶子/卡内叶子锚点:压过灰卡+左几何 */
+    var fn448 = '';
+    try { fn448 = flat(fileNameOf443(unit.text || '')); } catch (e448) {}
+    if (fn448 && sentAttNames448.indexOf(fn448) >= 0) {
+      score.user += 6; why.push('attAnchor');
+    }
     if (score.user === score.assistant) {
       /* build339 平局不继承prevRole:短caption被并入助手根因 */
       return { role: 'assistant', why: 'tie-independent' };
@@ -2642,6 +2659,52 @@
           link: md.url, name: md.name, size: md.size || '', cover: md.cover,
           blob: !!md.blob });
     });
+    /* build448 回声组合并(历史/重启无附件锚点):assistant组
+       正文只是文件名(±大小)或空文且附件与相邻user组同名/同url
+       =用户附件卡被误判的回声,附件并回user组整组删。真回复
+       文件名不同/带正文不碰。回声占assistant位还会让原生
+       union弱对齐缩表保留旧模型,真回复进不来,删回声即解。 */
+    var echo448 = 0;
+    groups = groups.filter(function (g, gi) {
+      if (g.role !== 'assistant') return true;
+      var txt448 = flat(g.parts.map(function (p) {
+        return p.text; }).join(' '));
+      var fnOnly448 = '';
+      try { fnOnly448 = flat(fileNameOf443(txt448)); } catch (e) {}
+      var isFnOnly448 = !!fnOnly448 &&
+        (txt448 === fnOnly448 ||
+         txt448.indexOf(fnOnly448) === 0 &&
+         /^[\d.]+(B|KB|MB|GB|K|M|G)?$/i
+           .test(txt448.slice(fnOnly448.length)));
+      if (!isFnOnly448 && txt448) return true;
+      var near448 = [groups[gi - 1], groups[gi + 1]].filter(
+        function (x) { return x && x.role === 'user'; });
+      if (!near448.length) return true;
+      var dup448 = isFnOnly448 && near448.some(function (u) {
+        return u.attachments.some(function (a) {
+          return flat(a.name || '') === fnOnly448; }) ||
+          sentAttNames448.indexOf(fnOnly448) >= 0;
+      });
+      if (!dup448 && !txt448 && g.attachments.length)
+        dup448 = g.attachments.every(function (a) {
+          return near448.some(function (u) {
+            return u.attachments.some(function (b) {
+              return (a.name && flat(a.name) === flat(b.name || '')) ||
+                (a.url && a.url === b.url); });
+          });
+        });
+      if (!dup448) return true;
+      var host448 = near448[0];
+      g.attachments.forEach(function (a) {
+        if (!host448.attachments.some(function (b) {
+              return (a.name && flat(a.name) === flat(b.name || '')) ||
+                (a.url && a.url === b.url); }))
+          host448.attachments.push(a);
+      });
+      echo448++;
+      return false;
+    });
+    if (echo448) diag('build448 muse附件回声合并 drop=' + echo448);
     /* 空条终检:正文剥首尾junk行后为空、且无可用附件
        (url/cover/blob任一)的组整条丢,不造空气泡;有附件时
        junk正文清成空串,图文消息只留图不留反应/chrome字。

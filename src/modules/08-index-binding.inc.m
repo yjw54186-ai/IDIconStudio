@@ -1030,6 +1030,145 @@ static int mapCancelBid(const char *bid, const char *name, const char *iconPath)
     return 1;
 }
 
+/* 批量取消绑定(已入库全选解除绑定):备份/排除集/快照各只落盘一次,
+   不逐条 mapCancelBid(每条重读重写整份备份,全选两千条 O(n^2) 卡死)。
+   bids/names 平行数组 n 条;failed 输出失败 bid(容量 n),*failedN 计数。
+   返回成功条数;-1=整批中止(备份/排除落盘失败,绑定未改动)。
+   已在排除集的算成功(本就无绑定);排除集满(MAX_EXCL)记失败保留。 */
+static int mapCancelBidsBatch(char (*bids)[160], char (*names)[72], int n,
+                              char (*failed)[160], int *failedN,
+                              void (*progress)(int done, int total)) {
+    if (failedN) *failedN = 0;
+    if (!bids || n <= 0) return 0;
+    storeEnsureOpen();
+    if (!storeReady()) return -1;
+    /* 去重(不分大小写,先到为准) */
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        if (!bids[i][0]) continue;
+        int dup = 0;
+        for (int k = 0; k < m; k++)
+            if (strEqNoCase(bids[k], bids[i])) { dup = 1; break; }
+        if (dup) continue;
+        if (m != i) {
+            snprintf(bids[m], sizeof(bids[0]), "%s", bids[i]);
+            if (names) snprintf(names[m], sizeof(names[0]), "%s", names[i]);
+        }
+        m++;
+    }
+    if (m == 0) return 0;
+    char (*paths)[MAX_PATH] =
+        (char (*)[MAX_PATH])calloc((size_t)m, sizeof(char[MAX_PATH]));
+    char *bad = (char *)calloc((size_t)m, 1);
+    if (!paths || !bad) { free(paths); free(bad); return -1; }
+    /* 先收当前匹配图(自动匹配备份用),进排除集后 iconForBid 就查不到 */
+    for (int i = 0; i < m; i++) {
+        const char *ic = iconForBid(bids[i],
+                                    names && names[i][0] ? names[i] : NULL);
+        if (ic) snprintf(paths[i], sizeof(paths[0]), "%s", ic);
+    }
+    /* 备份一次:手动条目+自动匹配行并入旧备份(恢复时整行去重) */
+    {
+        long oldLen = 0; char *old = mapBackupRead(&oldLen);
+        size_t cap = (size_t)(oldLen > 0 ? oldLen : 0) + 1024 +
+                     (size_t)(m + g_mapN) * (160 + MAX_PATH);
+        char *buf = (char *)malloc(cap);
+        if (!buf) { free(old); free(paths); free(bad); return -1; }
+        size_t w = 0;
+        if (old && oldLen > 0) { memcpy(buf, old, (size_t)oldLen); w = (size_t)oldLen; }
+        for (int i = 0; i < g_mapN; i++) {
+            int hit = 0;
+            for (int k = 0; k < m; k++)
+                if (strEqNoCase(g_mapBid[i], bids[k])) { hit = 1; break; }
+            if (hit)
+                w += (size_t)snprintf(buf + w, cap - w, "%s\t%s\n",
+                                      g_mapBid[i], g_mapPath[i]);
+        }
+        for (int i = 0; i < m; i++)
+            if (paths[i][0])
+                w += (size_t)snprintf(buf + w, cap - w, "%s\t%s\n",
+                                      bids[i], paths[i]);
+        int ok = mapBackupWrite(buf, (unsigned long)w);
+        free(buf); free(old);
+        if (!ok) { free(paths); free(bad); return -1; }
+    }
+    /* 排除集一次落盘 */
+    exclLoad();
+    int exclBefore = g_exclN;
+    for (int i = 0; i < m; i++) {
+        if (exclHas(bids[i], NULL)) continue;      /* 本就已解除 */
+        if (!exclAddMem(bids[i], names ? names[i] : NULL)) bad[i] = 1;
+    }
+    if (!exclSave()) {
+        g_exclN = exclBefore;
+        free(paths); free(bad);
+        return -1;
+    }
+    /* 逐条删 DB 手动绑定,失败记下稍后回滚其排除 */
+    int done = 0;
+    for (int i = 0; i < m; i++) {
+        if (!bad[i] &&
+            ids_binding_delete(g_store, "", bids[i], NULL) != 0)
+            bad[i] = 1;
+        done++;
+        if (progress && (done % 256 == 0 || done == m))
+            progress(done, m);
+    }
+    int failN = 0;
+    for (int i = 0; i < m; i++) if (bad[i]) failN++;
+    if (failN > 0) {
+        /* 失败条目排除回滚,绑定原样保留可重试 */
+        for (int i = 0; i < g_exclN;) {
+            int isBad = 0;
+            for (int k = 0; k < m; k++)
+                if (bad[k] && strEqNoCase(g_exclBid[i], bids[k])) {
+                    isBad = 1; break;
+                }
+            if (isBad) {
+                g_exclN--;
+                if (i < g_exclN) {
+                    snprintf(g_exclBid[i], sizeof(g_exclBid[0]), "%s",
+                             g_exclBid[g_exclN]);
+                    snprintf(g_exclName[i], sizeof(g_exclName[0]), "%s",
+                             g_exclName[g_exclN]);
+                }
+                continue;
+            }
+            i++;
+        }
+        exclSave();
+    }
+    /* 内存映射一次压紧(只删成功条目),快照落盘一次 */
+    for (int i = 0; i < g_mapN;) {
+        int hit = 0;
+        for (int k = 0; k < m; k++)
+            if (!bad[k] && strEqNoCase(g_mapBid[i], bids[k])) {
+                hit = 1; break;
+            }
+        if (hit) {
+            g_mapN--;
+            if (i < g_mapN) {
+                snprintf(g_mapBid[i], sizeof(g_mapBid[0]), "%s",
+                         g_mapBid[g_mapN]);
+                snprintf(g_mapPath[i], sizeof(g_mapPath[0]), "%s",
+                         g_mapPath[g_mapN]);
+            }
+            g_mapBid[g_mapN][0] = 0; g_mapPath[g_mapN][0] = 0;
+            continue;
+        }
+        i++;
+    }
+    mapSave();
+    if (failed && failedN) {
+        int f = 0;
+        for (int i = 0; i < m; i++)
+            if (bad[i]) snprintf(failed[f++], sizeof(failed[0]), "%s", bids[i]);
+        *failedN = f;
+    }
+    free(paths); free(bad);
+    return m - failN;
+}
+
 /* 从 ID 库删除指定 bid+区服一条(同 bid 其他区保留);返回删除条数,
    0=库里没有,-1=失败(仓储不可用/DB 错误,调用方不得报已删除)。
    P2:一条 DELETE 完成。旧版整文件读 2MB 过滤后 O_TRUNC 写回,

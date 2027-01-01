@@ -5611,11 +5611,21 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
                 isKindOfClass:[NSString class]] ? [d objectForKey:@"cover"] : @"";
             NSString *acPath = [[ac componentsSeparatedByString:@"?"]
                 firstObject] ?: @"";
-            BOOL hit = ([link length] && [al isEqualToString:link]) ||
-                ([coverPath length] && [acPath isEqualToString:coverPath]) ||
-                ([name length] && [an isEqualToString:name]) ||
-                (![au length] && [[d objectForKey:@"blob"] boolValue] &&
-                 ![link length] && ![coverPath length]);
+            /* 448 三卡同名「抖音视频」且 link 全空:名字绝不压过
+               封面身份,否则同消息第一附件恒命中。封面/链在场
+               只认精确命中;无身份才认非通用名/blob 兜底。 */
+            BOOL exact448 = ([link length] &&
+                    [al isEqualToString:link]) ||
+                ([coverPath length] &&
+                    [acPath isEqualToString:coverPath]);
+            BOOL hit = exact448 ||
+                (![link length] && ![coverPath length] &&
+                 (([name length] &&
+                   ![name isEqualToString:@"抖音视频"] &&
+                   ![name isEqualToString:@"视频"] &&
+                   [an isEqualToString:name]) ||
+                  (![au length] &&
+                   [[d objectForKey:@"blob"] boolValue])));
             if (!hit) continue;
             if (![_vidLink length] && [al length]) {
                 [_vidLink release]; _vidLink = [al retain];
