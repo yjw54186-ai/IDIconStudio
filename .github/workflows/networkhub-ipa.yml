@@ -1,66 +1,228 @@
+# IDIconStudio 云编译:主 App(ObjC unity + DawnUI 网页界面)+ Coda 播放器
+# (Wow-CaiCai/Coda,AGPL-3.0-or-later,固定 commit 克隆)。
+# 产物未签名 IPA,本地企业/p12 重签,证书不进 CI。
 name: cloud-ipa
+
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['src/**','cloud/**','NetworkHub/**','.github/workflows/networkhub-ipa.yml']
-permissions: {contents: write, issues: write}
-concurrency: {group: cloud-ipa, cancel-in-progress: true}
+    paths:
+      - 'src/**'
+      - 'cloud/**'
+      - '.github/workflows/networkhub-ipa.yml'
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: cloud-ipa
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - run: |
-          xcodebuild -version; swift --version
-          bash cloud/decode-assets.sh
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Xcode version
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Decode binary assets (base64 in repo)
+        run: bash cloud/decode-assets.sh
+
+      - name: Clone Coda (pinned, AGPL-3.0-or-later)
+        run: |
+          set -euo pipefail
           git clone --filter=blob:none https://github.com/Wow-CaiCai/Coda.git CodaPkg
           git -C CodaPkg checkout 1e8deb626ff2b2d270bd967a2a9e1c8f674b8c4c
-      - name: Coda package
-        run: |
           cat > CodaPkg/Package.swift <<'EOF'
           // swift-tools-version: 6.1
           import PackageDescription
-          let package = Package(name:"Coda",defaultLocalization:"zh-Hans",platforms:[.iOS("16.0")],products:[.library(name:"CodaCore",targets:["CodaCore"])],targets:[.target(name:"CodaCore",path:"Sources/Coda",exclude:["Resources"],resources:[.copy("Features/Home/QishuiModeIcons"),.copy("Core/Player/AutoMix/BeatNet")],swiftSettings:[.swiftLanguageMode(.v5)])])
+          let package = Package(
+              name: "Coda",
+              defaultLocalization: "zh-Hans",
+              platforms: [.iOS("16.0")],
+              products: [.library(name: "CodaCore", targets: ["CodaCore"])],
+              targets: [
+                  .target(
+                      name: "CodaCore",
+                      path: "Sources/Coda",
+                      exclude: ["Resources"],
+                      resources: [
+                          .copy("Features/Home/QishuiModeIcons"),
+                          .copy("Core/Player/AutoMix/BeatNet"),
+                      ],
+                      swiftSettings: [.swiftLanguageMode(.v5)]
+                  )
+              ]
+          )
           EOF
-      - uses: actions/setup-go@v5
-        with: {go-version: '1.26.11', cache: true, cache-dependency-path: NetworkHub/NetworkHubTunnelCore/go.sum}
-      - run: |
-          command -v xcodegen || brew install xcodegen
-          bash cloud/build-xcframework.sh
-          xcodegen generate --spec cloud/project.yml --project cloud
-          xcodebuild -resolvePackageDependencies -project cloud/IDIconStudio.xcodeproj -scheme ContainerExporter
-      - name: Build (device only)
+          ls CodaPkg/Sources/Coda | head
+
+      # 工具缓存:runner 每次全新,brew install xcodegen 实测约 4 分钟。
+      # 改为钉版下载官方 zip 并用 actions/cache 缓存,命中后零下载。
+      - name: Cache XcodeGen
+        id: cache-xcodegen
+        uses: actions/cache@v4
+        with:
+          path: .cache/tools/xcodegen
+          key: ${{ runner.os }}-xcodegen-2.49.1
+
+      - name: Install XcodeGen (pinned, cached)
         run: |
-          set -o pipefail; mkdir -p build
-          xcodebuild -project cloud/IDIconStudio.xcodeproj -scheme ContainerExporter -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build/xcodebuild.log
-      - name: IPA
+          set -euo pipefail
+          bin="$(find .cache/tools/xcodegen -type f -name xcodegen -perm +111 2>/dev/null | head -1 || true)"
+          if [ -z "$bin" ]; then
+            mkdir -p .cache/tools/xcodegen
+            curl -fsSL -o /tmp/xcodegen.zip \
+              https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+            ditto -x -k /tmp/xcodegen.zip .cache/tools/xcodegen
+            bin="$(find .cache/tools/xcodegen -type f -name xcodegen -perm +111 | head -1)"
+          fi
+          test -n "$bin"
+          echo "$PWD/$(dirname "$bin")" >> "$GITHUB_PATH"
+          "$bin" --version
+
+      # SwiftPM 依赖缓存,按 project.yml 钉版变化失效。
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            build/DerivedData/SourcePackages
+          key: ${{ runner.os }}-spm-${{ hashFiles('cloud/project.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      # 原 build-xcframework.sh 前半段:Coda 播放器内页注入 + 前台灵动岛抑制补丁。
+      # 网络中心移除后不再编 xcframework,但这步不能省,否则 IDCodaBridge
+      # 因 IDDawnPlayerView 未定义编译失败。
+      - name: Inject DawnPlayer into CodaCore
+        run: |
+          set -euo pipefail
+          test -f cloud/IDDawnPlayer.swift || { echo "ERROR: cloud/IDDawnPlayer.swift 缺失"; exit 1; }
+          test -d CodaPkg/Sources/Coda/Features || { echo "ERROR: CodaPkg/Sources/Coda/Features 缺失"; exit 1; }
+          cp cloud/IDDawnPlayer.swift CodaPkg/Sources/Coda/Features/IDDawnPlayer.swift
+          echo "== IDDawnPlayer.swift 已注入 CodaCore"
+          nowplaying="CodaPkg/Sources/Coda/Core/Player/NowPlayingManager.swift"
+          test -f "$nowplaying" || { echo "ERROR: NowPlayingManager.swift 缺失"; exit 1; }
+          test -f cloud/patch-coda-nowplaying.py || { echo "ERROR: patch-coda-nowplaying.py 缺失"; exit 1; }
+          python3 cloud/patch-coda-nowplaying.py "$nowplaying"
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec cloud/project.yml --project cloud
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project cloud/IDIconStudio.xcodeproj \
+            -scheme ContainerExporter
+
+      - name: Build app (unsigned)
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild \
+            -project cloud/IDIconStudio.xcodeproj \
+            -scheme ContainerExporter \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee build/xcodebuild.log
+
+      - name: Assemble and verify unsigned IPA
         run: |
           set -euo pipefail
           app="build/DerivedData/Build/Products/Release-iphoneos/ContainerExporter.app"
-          test -d "$app/PlugIns/LilaShiftPacketTunnel.appex"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = "com.bsngss.JW1"
-          test -s "$app/builtin-icons.zip"; test -d "$app/webui"
-          rm -rf build/Payload build/idstudio-unsigned.ipa; mkdir -p build/Payload; cp -R "$app" build/Payload/
-          ditto -c -k --sequesterRsrc --keepParent build/Payload build/idstudio-unsigned.ipa; ls -lh build/idstudio-unsigned.ipa; shasum -a 256 build/idstudio-unsigned.ipa
-      - uses: actions/upload-artifact@v4
-        with: {name: idstudio-unsigned, path: build/idstudio-unsigned.ipa, if-no-files-found: error, retention-days: 14}
-      - name: Release
+          test -d "$app" || { echo "ERROR: 主 App 产物不存在"; exit 1; }
+          test -x "$app/ContainerExporter" || { echo "ERROR: 主 App 可执行文件缺失"; exit 1; }
+          app_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")"
+          echo "bundle id: $app_id build: $ver"
+          [ "$app_id" = "com.bsngss.JW1" ] || { echo "ERROR: bundle id 不符"; exit 1; }
+          test -s "$app/builtin-icons.zip" || { echo "ERROR: builtin-icons.zip 缺失"; exit 1; }
+          test -d "$app/webui" || { echo "ERROR: webui 缺失"; exit 1; }
+          # LiveActivity 扩展须真进包(project.yml: IDPlayerLiveActivity embed:true,
+          # PRODUCT_NAME=IDPlayerLiveActivity -> PlugIns/IDPlayerLiveActivity.appex)
+          test -d "$app/PlugIns/IDPlayerLiveActivity.appex" || { echo "ERROR: LiveActivity appex 未进包"; exit 1; }
+          # Coda AGPL LICENSE 随包(project.yml: ../CodaPkg/LICENSE resources -> 包根 LICENSE)
+          test -s "$app/LICENSE" || { echo "ERROR: Coda LICENSE 未随包"; exit 1; }
+          # 防回归:主 App 不得含 PacketTunnel 扩展(网络中心已移除,自签可装)
+          if find "$app/PlugIns" -maxdepth 1 -iname '*PacketTunnel*' 2>/dev/null | grep -q .; then
+            echo "ERROR: 主 App 包内出现 PacketTunnel appex"; exit 1
+          fi
+          rm -rf build/Payload build/idstudio-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$app" build/Payload/
+          ditto -c -k --sequesterRsrc --keepParent build/Payload build/idstudio-unsigned.ipa
+          ls -lh build/idstudio-unsigned.ipa
+          shasum -a 256 build/idstudio-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: idstudio-unsigned
+          path: build/idstudio-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish release + report issue
         if: success()
-        env: {GH_TOKEN: '${{ github.token }}'}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/DerivedData/Build/Products/Release-iphoneos/ContainerExporter.app/Info.plist)"
           tag="build${ver}-$(date +%Y%m%d%H%M)"
-          gh release create "$tag" build/idstudio-unsigned.ipa --title "idstudio build${ver}" --notes "Unsigned IPA"
-          gh issue create --title "CI 成功 $tag" --body "run ${{ github.run_id }}"
-      - name: Failure
+          # 成功判定:release 存在还不够,必须带 idstudio-unsigned.ipa 附件,
+          # 否则 App 更新弹窗会指向一个下不到包的 Release。
+          has_ipa() {
+            gh release view "$tag" --json assets \
+              --jq '.assets[].name' 2>/dev/null | grep -qx 'idstudio-unsigned.ipa'
+          }
+          ok=0
+          for i in 1 2 3 4 5; do
+            if has_ipa; then ok=1; break; fi
+            if gh release view "$tag" >/dev/null 2>&1; then
+              # 同分钟 tag 已存在但附件缺失:补传附件,不报成功
+              echo "release $tag 已存在但缺 IPA 附件,补传 (attempt $i)"
+              gh release upload "$tag" build/idstudio-unsigned.ipa --clobber || true
+            else
+              gh release create "$tag" build/idstudio-unsigned.ipa \
+                --title "IDIconStudio 1.0 build${ver}" \
+                --notes "IDIconStudio 1.0 build${ver},未签名 IPA,下载后用自己的证书签名安装;已无隧道扩展,自签可直接装。音乐播放器基于 Coda(AGPL-3.0-or-later),对应源码见公开仓库 Wow-CaiCai/Coda 固定 commit 1e8deb626ff2b2d270bd967a2a9e1c8f674b8c4c,注入文件 cloud/IDDawnPlayer.swift 在本仓库内。" || true
+            fi
+            if has_ipa; then ok=1; break; fi
+            echo "release 附件校验未通过 (attempt $i),20s 后重试"; sleep 20
+          done
+          [ "$ok" = 1 ] || { echo "ERROR: release 发布重试5次仍无 IPA 附件"; exit 1; }
+          gh issue create --title "CI 成功 $tag" \
+            --body "云编译成功,Release $tag 已发布 idstudio-unsigned.ipa。run: ${{ github.run_id }}" || true
+
+      - name: Report failure issue
         if: failure()
-        env: {GH_TOKEN: '${{ github.token }}'}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tail -c 12000 build/xcodebuild.log > /tmp/tail.log 2>/dev/null || echo no-log > /tmp/tail.log
-          { echo "云编译失败 run ${{ github.run_id }}"; echo '```'; cat /tmp/tail.log; echo '```'; } > /tmp/body.md
+          set -uo pipefail
+          tail -c 12000 build/xcodebuild.log > /tmp/tail.log 2>/dev/null || echo "no xcodebuild log" > /tmp/tail.log
+          { echo "云编译失败 run: ${{ github.run_id }}"; echo '```'; cat /tmp/tail.log; echo '```'; } > /tmp/body.md
           gh issue create --title "CI 失败 $(date +%Y%m%d%H%M)" --body-file /tmp/body.md || true
-      - if: failure()
+
+      - name: Upload build log on failure
+        if: failure()
         uses: actions/upload-artifact@v4
-        with: {name: cloud-ipa-failure-log, path: build/xcodebuild.log, if-no-files-found: ignore, retention-days: 7}
+        with:
+          name: cloud-ipa-failure-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
