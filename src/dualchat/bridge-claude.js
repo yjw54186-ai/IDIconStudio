@@ -816,6 +816,11 @@
   }
   function doSend(text, isRetry, sig347, gated347, turnId443, fileInfo443) {
     turnId443 = turnId443 || '';
+    if (!gated347 && !daMeaningful460(text)) {
+      post('sendResult', { turnId: turnId443 || '', ok: false,
+        method: 'empty460', detail: '消息是空的，没有发送' });
+      return;
+    }
     var epoch443 = window.__daSendEpoch443 || 0; /*347*/ try{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}catch(e){} /*349 发送优先关左菜单*/
     text = String(text || '');
     /* build431 重试校验轮次:旧失败留档会话与当前会话不同,
@@ -1098,7 +1103,7 @@
       if (idx < attempts.length) {
         post('sendLog', { step: 'retry', detail: attempts[idx].name });
         try { attempts[idx].run(); } catch (e) {}
-        setTimeout(function () { verify(8); }, 300);
+        setTimeout(function () { verify(16); }, 300);
       } else {
         sending = false;
         post('sendResult', { turnId: turnId443, ok: false, method: 'unverified',
@@ -1108,9 +1113,16 @@
       }
     }
     try { attempts[0].run(); } catch (e) {}
-    setTimeout(function () { verify(8); }, 300);
+    setTimeout(function () { verify(16); }, 300);
   }
   function sendWithFiles(args) {
+    var capErr460 = daCapErr460((args && args.files) || []);
+    if (capErr460) {
+      post('sendResult', { turnId: (args && args.turnId) || '',
+        ok: false, method: 'attach-cap460', detail: capErr460 });
+      post('error', capErr460);
+      return;
+    }
     var turnId443 = (args && args.turnId) || '';
     var epoch443 = window.__daSendEpoch443 || 0;
     var files = (args && args.files) || [];
@@ -1215,6 +1227,13 @@
       if (files.length > 1 && inp.multiple) score += 2;
       if (score > inputScore443) { inputScore443 = score; input = inp; }
     });
+    if (input && inputScore443 < 0 && files.length) {
+      daSendRelease347(sendKey347);
+      finishFiles443({ turnId: turnId443, ok: false,
+        method: 'attach-accept460',
+        detail: 'Muse附件入口不接受这类文件，附件未发送' });
+      return;
+    }
     if (!input) {
       /* 有附件却无入口:不许退化成只发文本假报成功 */
       daSendRelease347(sendKey347);
@@ -2031,7 +2050,7 @@
       fetch(src, { credentials: 'include' })
         .then(function (r) { return r.blob(); })
         .then(function (b) {
-          if (b.size > (maxBytes443 || 3000000)) { done(''); return; }
+          if (b.size > (maxBytes443 || 3000000)) { done('oversized:' + b.size); return; }
           var fr = new FileReader();
           fr.onload = function () { done(fr.result); };
           fr.onerror = function () { done(''); };
@@ -2076,7 +2095,8 @@
     function blobData443(el, src, maxBytes) {
       var cached = imgDataCache[src];
       if (cached && cached !== 'pending' &&
-          cached.indexOf('fail') !== 0) return cached;
+          cached.indexOf('fail') !== 0 &&
+            cached.indexOf('oversized:') !== 0) return cached;
       convertImg(el, src, maxBytes || 12000000);
       return '';
     }
@@ -2217,7 +2237,7 @@
           push({ el: im, kind: 'image', url: src, name: name, cover: '' });
         } else {
           var cached = imgDataCache[src];
-          if (cached && cached !== 'pending' && cached.indexOf('fail')!==0)
+          if (cached && cached !== 'pending' && cached.indexOf('fail')!==0 && cached.indexOf('oversized:')!==0)
             push({ el: im, kind: 'image', url: cached, name: name,
                    cover: '' });
           else {
@@ -2235,8 +2255,10 @@
     });
     all('a[download], a[href], [class*="file-card"], ' +
         '[data-testid*="file"], [class*="attachment"], ' +
+        '[class*="document"], [data-testid*="document"], ' +
         '[data-url], [data-href], [data-download-url], ' +
-        'button[aria-label*="下载"], button[aria-label*="download" i]'
+        'button[aria-label*="下载"], button[aria-label*="download" i], ' +
+        '[role="button"]'
         ).forEach(function (fe) {
       if (inTray443(fe) || inExcludedTree(fe, comp, true)) return;
       var href = fe.href || attr(fe, 'data-download-url') ||
@@ -2263,6 +2285,7 @@
          无文件名不认。 */
       var isFile = (dl !== null && dl !== undefined && !!fname443) ||
         hrefIsFile443 || (isCard443 && !!fname443) ||
+        (!!fname443 && !!fileSizeOf443(cardText443)) ||
         (!!fname443 && /下载|download/i.test(label(fe)));
       if (!isFile) return;
       var name443 = fname443 || dl ||
@@ -2274,7 +2297,8 @@
         /* blob文件转data回填(上限12MB),转出前占位上屏 */
         var cachedF443 = imgDataCache[href];
         if (cachedF443 && cachedF443 !== 'pending' &&
-            cachedF443.indexOf('fail') !== 0)
+            cachedF443.indexOf('fail') !== 0 &&
+            cachedF443.indexOf('oversized:') !== 0)
           push({ el: fe, kind: kind443, url: cachedF443,
                  name: name443, size: size443, cover: '' });
         else {
@@ -3049,6 +3073,7 @@
       }
       if (IN_FRAME && !core.list.length) return; /* 子框架空表不覆盖 */
       if (!IN_FRAME) core.list = merge458(core.list, cid333);
+      daNormAtts460(core.list);
       lastGroups = core.groups;
       var gs = generatingState(core.list, cid333, core.thinkHint);
       var asst = core.list.filter(function (m) {
@@ -3910,12 +3935,12 @@
   }
   /* 主聊天/无真实cid合成主行不可删(deleteAll与单删同口径) */
   function daIsMainConv346(id, title) {
-    if (String(title || '').trim() === '主聊天') return true;
+    /* 主聊天只认稳定 id/路径,不认标题:真对话叫主聊天可删可切 */
     var s = String(id || '');
     if (daIsVirtual347(s)) return true; /*347 local:虚拟键不可删 */
     var p = s.replace(/^[a-z]+:\/\/[^/]+/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
     return !s || s === 'muse-main' || s === '/' || s === 'main' ||
-      /^[^/]+-main$/.test(s) || /^idx_\d+_主聊天$/.test(s) ||
+      /^[^/]+-main$/.test(s) ||
       ['', '/home', '/index', '/new', '/chat', '/c', '/app', '/main',
        'home', 'index', 'new', 'chat', 'app'].indexOf(p) >= 0;
   }
@@ -4943,6 +4968,7 @@
     var queue = [], seen347 = new Set(), failed347 = new Set(); /*347 精确id Set去重*/
     var batchDeadline347 = Date.now() + 15 * 60 * 1000; /*347 总批上限15min*/
     var done = 0, failed = 0, total = 0, attempts = 0;
+    var exhausted460 = false, rediscovered460 = false;
     function keyOf(c) { return String(c && c.id); } /*347 只按精确id去重,同名不同id不合并*/
     function ingest(list) {
       (list || []).forEach(function (c) {
@@ -4967,7 +4993,11 @@
         progress('cancelled', '已取消清除，已删 ' + done + ' 个，仍剩 ' +
           list.length + ' 个', list.length);
       else if (batchTimeout347) progress('partial', '清除总时长已达上限，已删 ' + done + ' 个，仍剩 ' + list.length + ' 个，再点一次继续', list.length); /*347*/
-      else if (!list.length && !failed) progress('done', '全部对话已清除', 0);
+      else if (!list.length && !failed && exhausted460)
+        progress('done', '全部对话已清除', 0);
+      else if (!list.length && !failed)
+        progress('partial', '已删 ' + done +
+          ' 个，但历史未滚动加载穷尽，未确认全部清除，再点一次继续', -1);
       else progress('partial', '已删 ' + done + ' 个，仍剩 ' + list.length +
         ' 个（' + failed + ' 个网页删除失败，可展开网页版手动处理）', list.length);
     }
@@ -4981,7 +5011,19 @@
       ingest(curList346);
       var cur = null;
       while (queue.length) { var c = queue.shift(); if (!failed347.has(keyOf(c)) && !daIsVirtual347(c.id)) { cur = c; break; } } /*347*/
-      if (!cur) { finish(); return; }
+      if (!cur) {
+        if (!exhausted460 && !rediscovered460) {
+          rediscovered460 = true;
+          progress('running', '正在滚动加载历史确认是否删完…', -1);
+          daScrollExhaust460(function (ex460, acc460) {
+            exhausted460 = ex460;
+            ingest(acc460); ingest(daDelList334());
+            if (queue.length) step(); else finish();
+          });
+          return;
+        }
+        finish(); return;
+      }
       if (!daPendingAdd347(cur.id)) { /*347 已在单删中不重入*/
         progress('running', '跳过正在删除：' + cur.title, queue.length);
         setTimeout(step, 60) /*352 删除推进*/; return;
@@ -5032,10 +5074,20 @@
         setTimeout(step, 60) /*352 删除推进*/;
       });
     }
-    ingest(daDelList334());
-    if (!total) { clearAllRunning = false; progress('done', '暂无对话历史可清除', 0); return; }
-    progress('running', '开始清除 ' + total + ' 个对话…', total);
-    step();
+    progress('running', '正在滚动加载全部历史对话…', -1);
+    daScrollExhaust460(function (ex460, acc460) {
+      exhausted460 = ex460;
+      ingest(acc460); ingest(daDelList334());
+      if (!total) {
+        clearAllRunning = false;
+        if (exhausted460) progress('done', '暂无对话历史可清除', 0);
+        else progress('partial',
+          '当前已加载列表为空，但历史未滚动加载穷尽，未确认全部清除，再点一次继续', -1);
+        return;
+      }
+      progress('running', '开始清除 ' + total + ' 个对话…', total);
+      step();
+    });
   }
 
   /* build334 删除三层回读:请求钩子+DOM确认+列表消失,结果统一
@@ -5133,7 +5185,6 @@
       .replace(/[?#].*$/, '').replace(/\/+$/, '');
     if (!id335 || id335 === 'muse-main' || id335 === '/' ||
         id335 === 'main' || /^[^/]+-main$/.test(id335) ||
-        /^idx_\d+_主聊天$/.test(id335) ||
         ['', '/home', '/index', '/new', '/chat', '/c', '/app',
          '/main', 'home', 'index', 'new', 'chat', 'app']
           .indexOf(path335) >= 0) {
@@ -5223,6 +5274,467 @@
     } else finish(false, 'unsupported', '此 AI 无删除入口');
   }
 
+
+  /* ===== build460 七AI自测修复 helper(逐家参数 DA460) ===== */
+  var DA460 = { pid: 'muse', name: 'Muse', home: 'https://muse.ai/',
+    workLabel: '', video: 0, audio: 0,
+    convSel: 'a[href*="/chat/"], aside a[href], nav a[href]',
+    isHome: function (p, q) { return p==='/'||p===''; } };
+  var daDiagAt460 = {}, daMergeCache460 = { cid: '', list: [] },
+      daMergeAsstOffset460 = 0;
+  function daDiag460(stage, e) {
+    try {
+      var now = Date.now();
+      if (now - (daDiagAt460[stage] || 0) < 5000) return;
+      daDiagAt460[stage] = now;
+      post('diagnostic', 'build460 ' + DA460.pid + ' ' + stage + ' ' +
+        String((e && e.message) || e || '').slice(0, 180));
+    } catch (e460) {}
+  }
+  function daNorm460(s) {
+    return String(s == null ? '' : s)
+      .replace(/[\u200b\u200c\u200d\ufeff]/g, '')
+      .replace(/\s+/g, ' ').trim();
+  }
+  function daMeaningful460(s) { return daNorm460(s).length > 0; }
+  function daVisible460(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    try {
+      var r = el.getBoundingClientRect(), st = getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && st.display !== 'none' &&
+        st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0;
+    } catch (e) { daDiag460('visible', e); return false; }
+  }
+  function daBadScope460(el) {
+    return !!(el && el.closest && el.closest(
+      'aside, nav, [class*="sidebar"], [class*="side-bar"], ' +
+      '[class*="history"], [class*="conversation-item"], ' +
+      '[class*="conv-item"], [contenteditable="true"], textarea'));
+  }
+  /* 裸词/短词只认整词全等:历史标题含「工作/专家/Agent」不命中 */
+  function daExactEl460(words, root) {
+    if (!words || !words.length) return null;
+    var els = (root || document).querySelectorAll(
+      'button, [role="button"], [role="menuitem"], [role="option"], div, span');
+    var best = null, bestArea = 1e18;
+    for (var i = 0; i < els.length && i < 8000; i++) {
+      var el = els[i];
+      if (!daVisible460(el) || daBadScope460(el)) continue;
+      if (el.tagName === 'A') continue;
+      var fields = [daNorm460(el.innerText || el.textContent || ''),
+        daNorm460(el.getAttribute && el.getAttribute('aria-label')),
+        daNorm460(el.getAttribute && el.getAttribute('title'))];
+      var hit = false;
+      for (var j = 0; j < words.length && !hit; j++)
+        for (var k = 0; k < fields.length; k++)
+          if (fields[k] && fields[k] === daNorm460(words[j])) hit = true;
+      if (!hit) continue;
+      var r = el.getBoundingClientRect(), area = r.width * r.height;
+      if (area > 0 && area < bestArea) { bestArea = area; best = el; }
+    }
+    if (best && best.closest) {
+      var btn = best.closest('button, [role="button"], [role="menuitem"]');
+      if (btn && daNorm460(btn.innerText || btn.textContent || '') ===
+          daNorm460(best.innerText || best.textContent || '')) return btn;
+    }
+    return best;
+  }
+  function daClick460(el) {
+    if (!el) return false;
+    try { el.click(); return true; }
+    catch (e) { daDiag460('click', e); return false; }
+  }
+  function daMsgCount460() {
+    try {
+      if (typeof lastEntries !== 'undefined' && lastEntries)
+        return lastEntries.length;
+    } catch (e) {}
+    try {
+      if (typeof lastPostedCount431 !== 'undefined')
+        return lastPostedCount431;
+    } catch (e2) {}
+    return -1;
+  }
+  /* 新对话回读验证:路径归首页形态且消息归零才报 verified;
+     点了没生效明示后导航首页,不假报已开新对话 */
+  function daNewConv460(findBtn, homeUrl) {
+    var beforePath = location.pathname + location.search;
+    try { scrapeMessages(true); } catch (e) { daDiag460('new-scrape', e); }
+    setTimeout(function () {
+      var btn = null;
+      try { btn = findBtn ? findBtn() : null; }
+      catch (e2) { daDiag460('new-find', e2); }
+      var navigated = false;
+      if (btn && daClick460(btn)) {
+        post('diagnostic', 'build460 newConversation click ' + beforePath);
+      } else {
+        navigated = true;
+        post('error', '网页版没找到新对话入口，正在导航首页开新对话');
+        post('diagnostic', 'build460 newConversation navigate-home ' +
+          beforePath);
+        location.href = homeUrl || DA460.home;
+      }
+      var tries = 0;
+      (function poll460() {
+        setTimeout(function () {
+          try { scrapeMessages(true); }
+          catch (e3) { daDiag460('new-verify-scrape', e3); }
+          setTimeout(function () {
+            var cnt = daMsgCount460();
+            var home = DA460.isHome(location.pathname, location.search);
+            if (home && cnt === 0) {
+              post('diagnostic', 'newConversation-verified460 ' +
+                DA460.pid + ' path=' + location.pathname);
+              try { scrapeConversations(true); } catch (e4) {}
+              return;
+            }
+            if (++tries < 4) { poll460(); return; }
+            if (!navigated) {
+              navigated = true; tries = 0;
+              post('error', '新对话没验证通过（路径/消息未归零），正在导航首页');
+              location.href = homeUrl || DA460.home;
+              poll460(); return;
+            }
+            post('error', '新对话失败：已导航首页但消息未归零，请展开网页版确认');
+            try { scrapeConversations(true); } catch (e5) {}
+          }, 300);
+        }, 650);
+      })();
+    }, 250);
+  }
+  /* 清除全部滚动穷尽:滚历史容器到底+无新 id 两轮才算穷尽;
+     无可滚容器须两轮收集稳定;超时/步数满报未穷尽(partial) */
+  function daScrollEl460() {
+    var cands = document.querySelectorAll(
+      'aside, nav, [class*="sidebar"], [class*="side-bar"], ' +
+      '[class*="history"], [class*="conversation-list"], ' +
+      '[class*="chat-list"], [class*="scroll"]');
+    var best = null, bestScore = 0;
+    for (var i = 0; i < cands.length; i++) {
+      var el = cands[i];
+      if (!daVisible460(el)) continue;
+      var over = el.scrollHeight - el.clientHeight;
+      if (over < 40) continue;
+      var rows = 0;
+      try { rows = el.querySelectorAll(DA460.convSel).length; }
+      catch (e) { daDiag460('scroll-sel', e); }
+      var score = over + rows * 1000;
+      if (rows > 0 && score > bestScore) { bestScore = score; best = el; }
+    }
+    return best;
+  }
+  function daScrollExhaust460(done) {
+    var acc = {}, list = [];
+    function collect() {
+      try {
+        (daDelList334() || []).forEach(function (c) {
+          if (c && c.id && !acc[c.id]) { acc[c.id] = 1; list.push(c); }
+        });
+      } catch (e) { daDiag460('delete-collect', e); }
+    }
+    collect();
+    var sc = daScrollEl460();
+    if (!sc) {
+      setTimeout(function () {
+        var n = list.length; collect();
+        done(list.length === n, list);
+      }, 700);
+      return;
+    }
+    var steps = 0, stable = 0, lastCount = list.length;
+    (function tick() {
+      try {
+        sc.scrollTop = sc.scrollHeight;
+        sc.dispatchEvent(new Event('scroll', { bubbles: true }));
+      } catch (e) { daDiag460('delete-scroll', e); }
+      setTimeout(function () {
+        collect();
+        var atBottom = sc.scrollTop + sc.clientHeight >=
+          sc.scrollHeight - 4;
+        if (list.length === lastCount && atBottom) stable++;
+        else stable = 0;
+        lastCount = list.length;
+        if (stable >= 2) { done(true, list); return; }
+        if (++steps > 40) { done(false, list); return; }
+        tick();
+      }, 450);
+    })();
+  }
+  /* 附件逐家能力预检(桥侧第二道门):图/txt/文档/压缩/视频/
+     音频/个数/单件/总大小;明确不支持发送前明示 */
+  function daFileKind460(name, mime) {
+    var ext = String(name || '').split('.').pop().toLowerCase();
+    mime = String(mime || '').toLowerCase();
+    if (/^(png|jpe?g|gif|webp|heic|heif|bmp|svg|tiff?|avif)$/.test(ext) ||
+        mime.indexOf('image/') === 0) return 'image';
+    if (/^(txt|md|csv|json|log|xml|ya?ml|html?|tsv)$/.test(ext) ||
+        mime.indexOf('text/') === 0) return 'txt';
+    if (/^(pdf|docx?|xlsx?|pptx?|rtf|odt|ods|odp|epub)$/.test(ext))
+      return 'doc';
+    if (/^(zip|rar|7z|tar|gz|tgz)$/.test(ext)) return 'archive';
+    if (/^(mp4|mov|m4v|webm|mkv|avi)$/.test(ext) ||
+        mime.indexOf('video/') === 0) return 'video';
+    if (/^(mp3|m4a|wav|aac|ogg|opus|flac)$/.test(ext) ||
+        mime.indexOf('audio/') === 0) return 'audio';
+    if (/^(exe|msi|dmg|apk|ipa)$/.test(ext)) return 'exec';
+    return 'other';
+  }
+  function daCapErr460(files) {
+    files = files || [];
+    if (files.length > 10)
+      return DA460.name + '一次最多发10个附件，你选了' +
+        files.length + '个，没发送';
+    var total = 0;
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i] || {};
+      var name = f.name || '附件';
+      var size = f.size || (f.b64 ? f.b64.length * 0.75 : 0);
+      total += size;
+      if (size > 20 * 1024 * 1024)
+        return '「' + name + '」超过' + DA460.name +
+          '单件20MB上限，没发送';
+      var kind = daFileKind460(name, f.mime || f.type);
+      if (kind === 'video' && !DA460.video)
+        return DA460.name + '不支持发视频附件「' + name + '」，没发送';
+      if (kind === 'audio' && !DA460.audio)
+        return DA460.name + '不支持发音频附件「' + name + '」，没发送';
+      if (kind === 'exec')
+        return DA460.name + '不支持发安装包/可执行文件「' + name +
+          '」，没发送';
+    }
+    if (total > 24 * 1024 * 1024)
+      return '附件超过' + DA460.name + '总上限24MB，没发送';
+    return '';
+  }
+  function daAcceptOk460(input, f) {
+    var acc = String((input && input.getAttribute &&
+      input.getAttribute('accept')) || '').toLowerCase().trim();
+    if (!acc) return true;
+    var type = String((f && (f.mime || f.type)) || '').toLowerCase();
+    var ext = '.' + String((f && f.name) || '').split('.').pop()
+      .toLowerCase();
+    return acc.split(',').some(function (tok) {
+      tok = tok.trim();
+      return tok === '*/*' || (type && tok === type) ||
+        (type && tok.slice(-2) === '/*' &&
+         tok.slice(0, -1) === type.split('/')[0] + '/') ||
+        (tok.charAt(0) === '.' && tok === ext);
+    });
+  }
+  /* openAttachment 打分选入口:composer 近/accept 全兼容/
+     multiple 优先,头像/设置/历史/侧栏重罚,不点首个 input */
+  function daScoreInput460(input, files) {
+    if (!input || input.disabled) return -1e9;
+    var score = 0;
+    var sig = String(input.className || '') + ' ' +
+      ((input.getAttribute && (input.getAttribute('aria-label') || '')) || '') +
+      ' ' + ((input.getAttribute &&
+        (input.getAttribute('data-testid') || '')) || '');
+    if (/avatar|profile|头像|settings|设置/i.test(sig)) score -= 1000;
+    if (input.closest && input.closest(
+        'aside, nav, [class*="history"], [class*="sidebar"]'))
+      score -= 500;
+    var comp = document.querySelector(
+      'textarea, [contenteditable="true"]');
+    if (comp && input.closest && comp.closest) {
+      var form = comp.closest('form');
+      if (form && form.contains(input)) score += 500;
+      else {
+        try {
+          var a = comp.getBoundingClientRect(),
+              b = input.getBoundingClientRect();
+          var dist = Math.abs(a.top - b.top) + Math.abs(a.left - b.left);
+          score += Math.max(0, 300 - dist / 4);
+        } catch (e) {}
+      }
+    }
+    if (input.multiple) score += 50;
+    else if ((files || []).length > 1) score -= 400;
+    (files || []).forEach(function (f) {
+      score += daAcceptOk460(input, f) ? 300 : -400;
+    });
+    return score;
+  }
+  function daBestInput460(files) {
+    var inputs = document.querySelectorAll('input[type="file"]');
+    var best = null, bestScore = -1e9;
+    for (var i = 0; i < inputs.length; i++) {
+      var s = daScoreInput460(inputs[i], files);
+      if (s > bestScore) { bestScore = s; best = inputs[i]; }
+    }
+    return bestScore > -500 ? best : null;
+  }
+  function daOpenAttach460() {
+    var input = daBestInput460([]);
+    if (input) { daClick460(input); return; }
+    var attachSel = (typeof CFG !== 'undefined' && CFG.attachSelectors) || [];
+    var attachWords = (typeof CFG !== 'undefined' && CFG.attachWords) ||
+      ['上传文件', '添加文件', '附件', '上传', 'Attach', 'Upload'];
+    var ab = null;
+    try {
+      ab = (typeof qVisible === 'function' && attachSel.length)
+        ? qVisible(attachSel) : null;
+    } catch (e) { daDiag460('attach-sel', e); }
+    if (!ab) ab = daExactEl460(attachWords);
+    if (!ab) { post('error', '网页版没找到附件按钮'); return; }
+    daClick460(ab);
+    setTimeout(function () {
+      var f2 = daBestInput460([]);
+      if (f2) { daClick460(f2); return; }
+      var item = daExactEl460(['上传文件', '添加文件', '上传图片',
+        'Upload files', 'Add files', 'Upload', '文件', '图片']);
+      if (item) daClick460(item);
+      setTimeout(function () {
+        var f3 = daBestInput460([]);
+        if (f3) daClick460(f3);
+        else post('error', '网页版附件入口没打开文件选择（页面可能改版）');
+      }, 500);
+    }, 500);
+  }
+  /* 虚拟列表锚点合并:当前窗是缓存子集时补回窗外条目,
+     锚点=角色+正文前缀+附件名,顺序匹配防同文误并 */
+  function daAnchor460(m) {
+    return (m.role || '') + '|' +
+      daNorm460(m.content || '').slice(0, 120) + '|' +
+      (m.attachments || []).map(function (a) {
+        return (a.kind || '') + ':' + (a.name || '');
+      }).join(',');
+  }
+  function daMergeVirtual460(list, cid) {
+    if (!list || !list.length) {
+      daMergeCache460 = { cid: cid, list: [] };
+      daMergeAsstOffset460 = 0;
+      return list;
+    }
+    if (daMergeCache460.cid !== cid) {
+      daMergeCache460 = { cid: cid, list: list.slice() };
+      daMergeAsstOffset460 = 0;
+      return list;
+    }
+    var cache = daMergeCache460.list;
+    if (list.length >= cache.length) {
+      daMergeCache460.list = list.slice(0, 300);
+      daMergeAsstOffset460 = 0;
+      return list;
+    }
+    var pos = {}, i, j;
+    for (i = 0; i < cache.length; i++) {
+      var a = daAnchor460(cache[i]);
+      (pos[a] = pos[a] || []).push(i);
+    }
+    var first = -1, last = -1, matched = 0, cursor = -1;
+    for (j = 0; j < list.length; j++) {
+      var cands = pos[daAnchor460(list[j])] || [];
+      var hit = -1;
+      for (i = 0; i < cands.length; i++)
+        if (cands[i] > cursor) { hit = cands[i]; break; }
+      if (hit >= 0) {
+        if (first < 0) first = hit;
+        last = hit; cursor = hit; matched++;
+      }
+    }
+    if (matched < Math.min(3, list.length) || first < 0) {
+      daMergeCache460.list = list.slice(0, 300);
+      daMergeAsstOffset460 = 0;
+      return list;
+    }
+    var pre = cache.slice(0, first), post = cache.slice(last + 1);
+    var merged = pre.concat(list).concat(post).slice(0, 300);
+    daMergeAsstOffset460 = pre.filter(function (m) {
+      return m.role !== 'user';
+    }).length;
+    daMergeCache460.list = merged.slice();
+    if (pre.length || post.length)
+      daDiag460('virtual-merge', 'pre=' + pre.length +
+        ' post=' + post.length + ' cur=' + list.length);
+    return merged;
+  }
+  /* 生成增长推断:末条助手持续变长=生成中(停止钮漏认兜底),
+     稳定2.5s结束;新用户轮/切会话重置 */
+  function daGrowth460(messages, st) {
+    var cid = location.pathname, userN = 0, i;
+    for (i = 0; i < messages.length; i++)
+      if (messages[i].role === 'user') userN++;
+    var last = messages[messages.length - 1];
+    var len = last && last.role !== 'user'
+      ? (last.content || '').length + (last.thinking || '').length : 0;
+    var now = Date.now();
+    if (st.cid !== cid || st.userN !== userN) {
+      st.cid = cid; st.userN = userN; st.len = len;
+      st.until = 0; return false;
+    }
+    if (len > st.len && last && last.role !== 'user')
+      st.until = now + 2500;
+    st.len = len;
+    return now < (st.until || 0);
+  }
+  /* 原生选项卡解析:助手块内选项钮/芯片/卡片补进正文,
+     操作行与猜你想问建议不算选项 */
+  function daAppendOptions460(content, root) {
+    if (!root || !root.querySelectorAll) return content;
+    try {
+      var els = root.querySelectorAll(
+        'button, [role="button"], [class*="option"], ' +
+        '[class*="choice"], [class*="chip"], [data-testid*="option"]');
+      var lines = [], seen = {};
+      for (var i = 0; i < els.length && lines.length < 12; i++) {
+        var el = els[i];
+        if (!daVisible460(el)) continue;
+        if (el.closest && el.closest(
+            '[class*="suggest"], [class*="recommend"]')) continue;
+        var t = daNorm460(el.innerText || el.textContent || '');
+        if (!t || t.length > 300 || seen[t]) continue;
+        if (/猜你想问|^(复制|分享|朗读|重新生成|赞|踩|点赞|点踩|更多|展开|收起|发送|停止|Copy|Share|Like|Dislike|Regenerate|More actions|Try again)$/i
+              .test(t)) continue;
+        var cls = String(el.className || '') + ' ' +
+          ((el.getAttribute && (el.getAttribute('data-testid') || '')) || '');
+        var isOpt = /^(?:选项\s*)?[A-Ha-h]\s*[.、)）:：]\s*\S/.test(t) ||
+          (/option|choice/i.test(cls) && t.length <= 120);
+        if (!isOpt) continue;
+        seen[t] = 1;
+        if (daNorm460(content).indexOf(t) < 0) lines.push(t);
+      }
+      if (lines.length)
+        return (content ? content + '\n\n' : '') + lines.join('\n');
+    } catch (e) { daDiag460('options', e); }
+    return content;
+  }
+  /* 附件载荷统一:kind/name/url/cover/link/size/mime/blob/
+     oversized 字段齐全,原生不再猜缺省 */
+  function daMime460(name) {
+    var ext = String(name || '').split('.').pop().toLowerCase();
+    var map = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+      gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+      mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
+      mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav',
+      pdf: 'application/pdf', zip: 'application/zip',
+      txt: 'text/plain', md: 'text/markdown', csv: 'text/csv',
+      json: 'application/json', doc: 'application/msword',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xls: 'application/vnd.ms-excel',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      ppt: 'application/vnd.ms-powerpoint',
+      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+    return map[ext] || '';
+  }
+  function daNormAtts460(list) {
+    (list || []).forEach(function (m) {
+      (m.attachments || []).forEach(function (a) {
+        a.kind = a.kind || 'file';
+        a.name = a.name || (a.kind === 'image' ? '图片' :
+          a.kind === 'video' ? '视频' : '附件');
+        a.url = a.url || '';
+        a.cover = a.cover || '';
+        a.link = a.link || '';
+        a.size = a.size || '';
+        a.mime = a.mime || daMime460(a.name);
+        a.blob = !!a.blob;
+        a.oversized = !!a.oversized;
+      });
+    });
+    return list;
+  }
+
   var api = {
     ver322: 322, /* build322 版本标记,探针区分新桥/旧标记残留 */
     /* build322 evaluate直取:原生evaluate返回值直接带回刮取结果,
@@ -5270,6 +5782,21 @@
     },
     cmd: function (name, args) {
       args = args || {};
+      var known460 = { refreshConversations:1, clickSide:1, playMsg:1,
+        fetchSources:1, scrapeMessages:1, diagnostic:1,
+        switchConversation:1, newConversation:1, send:1, sendWithFiles:1,
+        stop:1, regenerate:1, deleteAllConversations:1, cancelDeleteAll:1,
+        cancelDeleteAllConversations:1, deleteConversation:1,
+        renameConversation:1, search:1, setToggle:1, like:1,
+        dislikeFeedback:1, editResend:1, openAttachment:1 };
+      if (!known460[name]) {
+        post('cmdAck', { name: name, state: 'unknown', ok: false,
+          detail: '未知命令' });
+        return false;
+      }
+      if (name !== 'refreshConversations' && name !== 'scrapeMessages' &&
+          name !== 'diagnostic')
+        post('cmdAck', { name: name, state: 'accepted', ok: true });
       var turnId443 = args.turnId || '';
       try {
         if (name === 'send') {
@@ -5320,15 +5847,11 @@
           });
         }
         else if (name === 'newConversation') {
-          convOverride333 = '';
-          var b = findByText(['新对话', '新建对话', 'New chat']);
-          diag('build319 newConversation ' + (b ? 'click' : 'navigate') +
-               ' ' + location.pathname);
-          if (b) clickEl(b);
-          else post('error', 'build339 网页版没找到新对话入口，未开新对话'); /* 不导航首页冒充 */
-          setTimeout(function () {
-            scrapeMessages(true); scrapeConversations(true);
-          }, 1000);
+          daMergeCache460 = { cid: '', list: [] };
+          daNewConv460(function () {
+            convOverride333 = '';
+            return daExactEl460(['新对话', '新建对话', 'New chat']);
+          }, DA460.home);
         }
         else if (name === 'stop') {
           window.__daSendEpoch443 = (window.__daSendEpoch443 || 0) + 1; /* 取消在途发送/附件等待 */
@@ -5592,23 +6115,16 @@
             })();
           } else post('videoStream',{url:'',link:args.link||''}); /* build435 回终局 */
         }
-        else if (name === 'openAttachment') {
-          var ab = null;
-          buttons().forEach(function (b) {
-            /* 取第一个匹配:旧版后命中覆盖,常点到菜单末尾的
-               其它上传入口 */
-            if (!ab && !btnDisabled(b) &&
-                /添加|附件|上传|attach|upload/i.test(label(b))) ab = b;
-          });
-          if (ab) clickEl(ab);
-          else post('error', 'build319 网页版没找到附件按钮');
-        }
+        else if (name === 'openAttachment') { daOpenAttach460(); }
         else diag('build319 未知cmd ' + name);
       } catch (e) {
         post('error', 'build319 Muse桥执行出错：' +
              (e && e.message || e));
+        post('cmdAck', { name: name, state: 'failed', ok: false,
+          detail: String((e && e.message) || e).slice(0, 180) });
         diag('build319 cmd异常 ' + name + ' ' + (e && e.message || e));
       }
+      return true;
     }
   };
   window.__daBridge = api;

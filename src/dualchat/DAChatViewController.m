@@ -894,6 +894,89 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         ![m.conversationId hasSuffix:_lastCid327]) return NO;
     return YES;
 }
+/* 附件逐家能力表(VC 第二道门,与宿主 36b 同口径):重试/直发
+   绕过托盘时也预检,明确不支持类发送前明示不建 pending。 */
+- (NSString *)attachCapError460:(NSArray *)files {
+    if (![files count]) return nil;
+    NSString *pid = _provider.providerId ?: @"";
+    BOOL videoOK = [pid isEqualToString:@"doubao"] ||
+                   [pid isEqualToString:@"kimi"] ||
+                   [pid isEqualToString:@"gemini"] ||
+                   [pid isEqualToString:@"qianwen"];
+    BOOL audioOK = videoOK;
+    if ([files count] > 10)
+        return [NSString stringWithFormat:
+            @"%@一次最多发10个附件，你选了%lu个，没发送",
+            _provider.name, (unsigned long)[files count]];
+    unsigned long long total = 0;
+    for (NSUInteger i = 0; i < [files count]; i++) {
+        NSDictionary *f = [files objectAtIndex:i];
+        if (![f isKindOfClass:[NSDictionary class]]) continue;
+        NSString *name = [f objectForKey:@"name"];
+        if (![name isKindOfClass:[NSString class]]) name = @"附件";
+        NSString *ext = [[name pathExtension] lowercaseString];
+        NSString *b64 = [f objectForKey:@"b64"];
+        unsigned long long approx = [b64 isKindOfClass:[NSString class]]
+            ? (unsigned long long)([b64 length] * 0.75) : 0;
+        total += approx;
+        if (approx > 20ULL * 1024 * 1024)
+            return [NSString stringWithFormat:
+                @"「%@」超过%@单件20MB上限，没发送", name, _provider.name];
+        NSArray *vid = [NSArray arrayWithObjects:@"mp4",@"mov",@"m4v",
+            @"webm",@"mkv",@"avi",nil];
+        NSArray *aud = [NSArray arrayWithObjects:@"mp3",@"m4a",@"wav",
+            @"aac",@"ogg",@"opus",@"flac",nil];
+        NSArray *exe = [NSArray arrayWithObjects:@"exe",@"msi",@"dmg",
+            @"apk",@"ipa",nil];
+        if ([vid containsObject:ext] && !videoOK)
+            return [NSString stringWithFormat:
+                @"%@不支持发视频附件「%@」，没发送", _provider.name, name];
+        if ([aud containsObject:ext] && !audioOK)
+            return [NSString stringWithFormat:
+                @"%@不支持发音频附件「%@」，没发送", _provider.name, name];
+        if ([exe containsObject:ext])
+            return [NSString stringWithFormat:
+                @"%@不支持发安装包/可执行文件「%@」，没发送",
+                _provider.name, name];
+    }
+    if (total > 24ULL * 1024 * 1024)
+        return [NSString stringWithFormat:
+            @"附件超过%@总上限24MB，没发送", _provider.name];
+    return nil;
+}
+- (NSString *)mimeForName460:(NSString *)name kind:(NSString *)kind {
+    NSString *ext = [[name pathExtension] lowercaseString];
+    NSDictionary *map = [NSDictionary dictionaryWithObjectsAndKeys:
+        @"image/png",@"png", @"image/jpeg",@"jpg", @"image/jpeg",@"jpeg",
+        @"image/gif",@"gif", @"image/webp",@"webp", @"image/heic",@"heic",
+        @"image/heif",@"heif", @"image/bmp",@"bmp", @"image/svg+xml",@"svg",
+        @"image/tiff",@"tiff", @"image/avif",@"avif",
+        @"video/mp4",@"mp4", @"video/mp4",@"m4v",
+        @"video/quicktime",@"mov", @"video/webm",@"webm",
+        @"video/x-matroska",@"mkv", @"video/x-msvideo",@"avi",
+        @"audio/mpeg",@"mp3", @"audio/mp4",@"m4a", @"audio/wav",@"wav",
+        @"audio/aac",@"aac", @"audio/ogg",@"ogg", @"audio/ogg",@"opus",
+        @"audio/flac",@"flac", @"text/plain",@"txt", @"text/markdown",@"md",
+        @"text/csv",@"csv", @"application/json",@"json",
+        @"text/plain",@"log", @"text/html",@"html", @"application/xml",@"xml",
+        @"application/yaml",@"yaml", @"application/yaml",@"yml",
+        @"application/pdf",@"pdf", @"application/msword",@"doc",
+        @"application/vnd.openxmlformats-officedocument.wordprocessingml.document",@"docx",
+        @"application/vnd.ms-excel",@"xls",
+        @"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",@"xlsx",
+        @"application/vnd.ms-powerpoint",@"ppt",
+        @"application/vnd.openxmlformats-officedocument.presentationml.presentation",@"pptx",
+        @"application/rtf",@"rtf", @"application/epub+zip",@"epub",
+        @"application/zip",@"zip", @"application/vnd.rar",@"rar",
+        @"application/x-7z-compressed",@"7z",
+        @"application/x-tar",@"tar", @"application/gzip",@"gz", nil];
+    NSString *mime = [map objectForKey:ext];
+    if (mime) return mime;
+    if ([kind isEqualToString:@"image"]) return @"image/png";
+    if ([kind isEqualToString:@"video"]) return @"video/mp4";
+    if ([kind isEqualToString:@"audio"]) return @"audio/mpeg";
+    return @"application/octet-stream";
+}
 - (NSArray *)retryFiles431:(DAMessage *)m ok:(BOOL *)ok {
     if (ok) *ok = YES;
     if (![m.attachments count]) return nil;
@@ -934,20 +1017,24 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         if (![name isKindOfClass:[NSString class]] || ![name length])
             name = [path lastPathComponent] ?: @"attachment";
         NSString *ext = [[name pathExtension] lowercaseString];
-        NSString *mime = @"application/octet-stream";
-        if ([ext isEqualToString:@"png"]) mime = @"image/png";
-        else if ([ext isEqualToString:@"jpg"] ||
-                 [ext isEqualToString:@"jpeg"]) mime = @"image/jpeg";
-        else if ([ext isEqualToString:@"gif"]) mime = @"image/gif";
-        else if ([ext isEqualToString:@"webp"]) mime = @"image/webp";
-        else if ([ext isEqualToString:@"heic"]) mime = @"image/heic";
-        else if ([ext isEqualToString:@"mp4"]) mime = @"video/mp4";
-        else if ([ext isEqualToString:@"mov"]) mime = @"video/quicktime";
-        else if ([ext isEqualToString:@"pdf"]) mime = @"application/pdf";
-        else if ([ext isEqualToString:@"txt"] ||
-                 [ext isEqualToString:@"md"]) mime = @"text/plain";
-        else if ([[at objectForKey:@"kind"] isEqualToString:@"image"])
-            mime = @"image/png";
+        NSString *mime = [self mimeForName460:name
+                                         kind:[at objectForKey:@"kind"]];
+        if ([ext isEqualToString:@"heic"] ||
+            [ext isEqualToString:@"heif"]) {
+            /* 重试同托盘口径:HEIC 转 JPEG 再发,转失败整条不发 */
+            extern NSData *UIImageJPEGRepresentation(id, double);
+            id img460 = [UIImage imageWithContentsOfFile:path];
+            NSData *jpg460 = img460
+                ? UIImageJPEGRepresentation(img460, 0.92) : nil;
+            if (![jpg460 length]) {
+                [pool443 release];
+                if (ok) *ok = NO; return nil;
+            }
+            data = jpg460;
+            name = [[name stringByDeletingPathExtension]
+                stringByAppendingPathExtension:@"jpg"];
+            mime = @"image/jpeg";
+        }
         [files addObject:[NSDictionary dictionaryWithObjectsAndKeys:
             name, @"name", mime, @"mime",
             [data base64EncodedStringWithOptions:0], @"b64", nil]];
@@ -3481,6 +3568,49 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
    本地,未刮回的本地保留上屏。位置门:刮回位>=baseline-4
    (chrome过滤/虚拟缩表位移容差)且本地条在其后,历史同文
    不吞新发。空文只认附件token/kind+name,不拿空对空。 */
+- (NSString *)stripOptionPrefix460:(NSString *)s {
+    NSString *t = [DAMessageMerger normalize:s ?: @""];
+    if ([t length] >= 3) {
+        unichar c0 = [t characterAtIndex:0];
+        unichar c1 = [t characterAtIndex:1];
+        if (((c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z')) &&
+            (c1 == '.' || c1 == ')' || c1 == ':' || c1 == 0x3001))
+            t = [DAMessageMerger normalize:[t substringFromIndex:2]];
+    }
+    return t;
+}
+- (BOOL)weakAnchor460:(DAMessage *)local match:(DAMessage *)cand {
+    /* 回声弱锚点:附件名/选项标题。通用名不算,须具体文件名或
+       足够长的选项标题;调用方已做 baseline/距离门,只认本轮。 */
+    NSArray *generic = [NSArray arrayWithObjects:@"图片",@"附件",@"文件",
+        @"视频",@"文档",@"音频",@"image",@"file",@"video",nil];
+    for (NSUInteger a = 0; a < [local.attachments count]; a++) {
+        NSDictionary *da = [local.attachments objectAtIndex:a];
+        NSString *nm = [da objectForKey:@"name"];
+        if (![nm isKindOfClass:[NSString class]] || [nm length] < 4)
+            continue;
+        NSString *base = [[nm lastPathComponent]
+            stringByDeletingPathExtension];
+        if ([generic containsObject:nm] || [generic containsObject:base])
+            continue;
+        if ([cand.content rangeOfString:nm].location != NSNotFound)
+            return YES;
+        for (NSUInteger b = 0; b < [cand.attachments count]; b++) {
+            NSString *cn = [[cand.attachments objectAtIndex:b]
+                objectForKey:@"name"];
+            if ([cn isKindOfClass:[NSString class]] &&
+                [cn isEqualToString:nm]) return YES;
+        }
+    }
+    NSString *lt = [self stripOptionPrefix460:local.content];
+    NSString *ct = [self stripOptionPrefix460:cand.content];
+    if ([lt length] >= 3 && [lt isEqualToString:ct]) return YES;
+    if ([lt length] >= 4 && [ct length] > [lt length] &&
+        [ct rangeOfString:lt].location != NSNotFound) return YES;
+    if ([ct length] >= 4 && [lt length] > [ct length] &&
+        [lt rangeOfString:ct].location != NSNotFound) return YES;
+    return NO;
+}
 - (NSArray *)dedupe346:(NSArray *)merged {
     merged = [[merged copy] autorelease]; /* build350 快照持有防去重摘pending时条释放 */
     if ([merged count] < 2) return merged;
@@ -3536,7 +3666,12 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
             if (mm.baseline > 0 && (NSInteger)j < mm.baseline - 4) continue;
             NSString *lt = daNorm346(mm.content), *ct = daNorm346(cand.content);
             BOOL same = NO;
-            if ([lt length] && [ct length]) same = [self fp328:mm match:cand];
+            if ([lt length] && [ct length])
+                same = [self fp328:mm match:cand] ||
+                       [self weakAnchor460:mm match:cand];
+            else if ([mm.attachments count] &&
+                     ([cand.attachments count] || [ct length]) &&
+                     [self weakAnchor460:mm match:cand]) same = YES;
             else if (![lt length] && ![ct length] &&
                      [mm.attachments count] && [cand.attachments count]) {
                 for (NSUInteger a = 0; a < [mm.attachments count] && !same; a++)
@@ -4540,8 +4675,12 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     _loggedInKnown = YES; _loggedIn = NO;
     [self noteBlock422:@"登录已失效"]; /* build422 */
     [self notifyState];
-    /* 不自动展开网页层,状态提示点网页版登录 */
-    [self status:@"未登录，点网页版登录" kind:3]; /* build240 */
+    /* 匿名口径分开:Kimi/Gemini/ChatGPT/千问未登录可游客聊天,
+       不报红色失效;Muse/豆包/DeepSeek 须登录才红字提示。 */
+    if (_aiIdx >= 3)
+        [self status:@"未登录，可游客聊天" kind:0];
+    else
+        [self status:@"未登录，点网页版登录" kind:3];
 }
 - (void)bridgeLoggedIn:(DAWebBridge *)b {
     _loggedInKnown = YES; _loggedIn = YES;
@@ -4571,34 +4710,139 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     [self status:hint kind:3];
     [self notifyState];
 }
+- (BOOL)toggleSupported460:(NSString *)name {
+    NSString *pid = _provider.providerId ?: @"";
+    if ([pid isEqualToString:@"muse"]) return NO;
+    if ([pid isEqualToString:@"kimi"])
+        return [name isEqualToString:@"thinking"] ||
+               [name isEqualToString:@"work"];
+    if ([pid isEqualToString:@"gemini"])
+        return [name isEqualToString:@"work"];
+    return [name isEqualToString:@"thinking"] ||
+           [name isEqualToString:@"webSearch"] ||
+           [name isEqualToString:@"work"];
+}
+- (NSString *)toggleLabel460:(NSString *)name {
+    NSString *pid = _provider.providerId ?: @"";
+    if ([name isEqualToString:@"thinking"])
+        return [pid isEqualToString:@"kimi"] ? @"进阶模式" : @"深度思考";
+    if ([name isEqualToString:@"webSearch"])
+        return [pid isEqualToString:@"deepseek"] ? @"智能搜索" : @"联网搜索";
+    if ([name isEqualToString:@"work"]) {
+        if ([pid isEqualToString:@"doubao"]) return @"工作模式";
+        if ([pid isEqualToString:@"deepseek"]) return @"专家模式";
+        if ([pid isEqualToString:@"kimi"]) return @"深度研究";
+        if ([pid isEqualToString:@"gemini"]) return @"Deep Research";
+        if ([pid isEqualToString:@"chatgpt"]) return @"Agent 模式";
+        if ([pid isEqualToString:@"qianwen"]) return @"任务模式";
+        return @"工作模式";
+    }
+    return name ?: @"开关";
+}
+- (void)beginToggleCalibration460:(NSString *)why {
+    if (!_toggleDesired460)
+        _toggleDesired460 = [[NSMutableDictionary alloc] init];
+    [_toggleDesired460 setObject:[NSNumber numberWithBool:_thinkingOn]
+                          forKey:@"thinking"];
+    [_toggleDesired460 setObject:[NSNumber numberWithBool:_webOn]
+                          forKey:@"webSearch"];
+    [_toggleDesired460 setObject:[NSNumber numberWithBool:_workOn]
+                          forKey:@"work"];
+    _toggleCalibUntil460 = [[NSDate date] timeIntervalSince1970] + 10.0;
+    DABootLog([NSString stringWithFormat:
+        @"toggle校准记期望 %@ why=%@ think=%d web=%d work=%d",
+        _provider.providerId, why ?: @"", _thinkingOn, _webOn, _workOn]);
+}
 - (void)bridge:(DAWebBridge *)b didChangeToggle:(NSString *)name on:(BOOL)on found:(BOOL)found {
+    if (![name isEqualToString:@"thinking"] &&
+        ![name isEqualToString:@"webSearch"] &&
+        ![name isEqualToString:@"work"]) return;
+    NSString *label = [self toggleLabel460:name];
+    BOOL calib460 = [[NSDate date] timeIntervalSince1970] <
+                    _toggleCalibUntil460 && _toggleDesired460;
+    BOOL desired460 = calib460
+        ? [[_toggleDesired460 objectForKey:name] boolValue] : on;
+    if (![self toggleSupported460:name]) {
+        if ([name isEqualToString:@"thinking"]) _thinkingOn = NO;
+        if ([name isEqualToString:@"webSearch"]) _webOn = NO;
+        if ([name isEqualToString:@"work"]) _workOn = NO;
+        [self persistToggle443:name on:NO];
+        [self status:[NSString stringWithFormat:@"%@没有%@开关",
+            _provider.name, label] kind:0];
+        daHostToggleResult((int)_aiIdx, [name UTF8String], 0, 0);
+        daHostToggleSync((int)_aiIdx);
+        return;
+    }
+    if (calib460 && found && on != desired460) {
+        /* afterLoad/新对话药丸被网页重置:按落盘期望重放一次,
+           20s 内同开关只重放一次防循环;本地期望态不被覆盖。 */
+        if (!_toggleReplayAt460)
+            _toggleReplayAt460 = [[NSMutableDictionary alloc] init];
+        double lastReplay = [[_toggleReplayAt460 objectForKey:name]
+            doubleValue];
+        double now460 = [[NSDate date] timeIntervalSince1970];
+        if (now460 - lastReplay > 20.0) {
+            [_toggleReplayAt460 setObject:
+                [NSNumber numberWithDouble:now460] forKey:name];
+            DABootLog([NSString stringWithFormat:
+                @"toggle校准重放 %@ %@ 网页=%d 期望=%d",
+                _provider.providerId, label, on, desired460]);
+            daHostToggleResult((int)_aiIdx, [name UTF8String],
+                               on ? 1 : 0, 1);
+            [self performSelector:@selector(replayToggle460:)
+                       withObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                           name, @"name",
+                           [NSNumber numberWithBool:desired460], @"on", nil]
+                       afterDelay:0.35];
+            daHostToggleSync((int)_aiIdx);
+            return;
+        }
+    }
+    if (calib460 && !found) {
+        /* 校准期没找到开关(药丸缺席/在菜单里):期望开时重放
+           一次 setToggle 让桥开菜单找,20s 防循环;期望关保持 */
+        DABootLog([NSString stringWithFormat:
+            @"toggle校准没找到 %@ %@ 保持期望=%d",
+            _provider.providerId, label, desired460]);
+        daHostToggleResult((int)_aiIdx, [name UTF8String],
+                           desired460 ? 1 : 0, 0);
+        if (desired460) {
+            if (!_toggleReplayAt460)
+                _toggleReplayAt460 = [[NSMutableDictionary alloc] init];
+            double lastReplay = [[_toggleReplayAt460 objectForKey:name]
+                doubleValue];
+            double now460 = [[NSDate date] timeIntervalSince1970];
+            if (now460 - lastReplay > 20.0) {
+                [_toggleReplayAt460 setObject:
+                    [NSNumber numberWithDouble:now460] forKey:name];
+                [self performSelector:@selector(replayToggle460:)
+                    withObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                        name, @"name",
+                        [NSNumber numberWithBool:YES], @"on", nil]
+                    afterDelay:0.35];
+            }
+        }
+        daHostToggleSync((int)_aiIdx);
+        return;
+    }
     if ([name isEqualToString:@"thinking"]) _thinkingOn = on;
     if ([name isEqualToString:@"webSearch"]) _webOn = on;
     if ([name isEqualToString:@"work"]) _workOn = on;
     if (!found) {
-        NSString *label = [name isEqualToString:@"thinking"]
-            ? ([_provider.providerId isEqualToString:@"kimi"] ? @"进阶模式" : @"深度思考")
-            : ([_provider.providerId isEqualToString:@"deepseek"] ? @"智能搜索" : @"联网搜索");
-        DABootLog([NSString stringWithFormat:@"toggle not found %@ %@", _provider.providerId, label]);
-        [self status:@"开关未生效" kind:0];
+        DABootLog([NSString stringWithFormat:@"toggle not found %@ %@",
+            _provider.providerId, label]);
+        [self status:[NSString stringWithFormat:@"%@未生效", label] kind:0];
         if ([name isEqualToString:@"thinking"]) _thinkingOn = !on;
         if ([name isEqualToString:@"webSearch"]) _webOn = !on;
         if ([name isEqualToString:@"work"]) _workOn = !on;
     }
-    /* 开关真值落盘:只落回滚落定后的本地真值(桥回读校准
-       found=true 时即桥真值),乐观下发态不落盘,重启恢复
-       显示与网页版药丸一致 */
     if ([name isEqualToString:@"thinking"])
         [self persistToggle443:name on:_thinkingOn];
     else if ([name isEqualToString:@"webSearch"])
         [self persistToggle443:name on:_webOn];
     else if ([name isEqualToString:@"work"])
         [self persistToggle443:name on:_workOn];
-    /* 终态回网页:found=false 时桥上报的是期望值,本地态已回滚为
-       !on,传落定后的本地真值,网页据此回滚开关不假显已开 */
-    if ([name isEqualToString:@"thinking"] ||
-        [name isEqualToString:@"webSearch"] ||
-        [name isEqualToString:@"work"]) {
+    {
         int trueOn = [name isEqualToString:@"thinking"]
                      ? (_thinkingOn ? 1 : 0)
                      : ([name isEqualToString:@"work"]
@@ -4608,9 +4852,21 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     }
     daHostToggleSync((int)_aiIdx);
 }
+- (void)replayToggle460:(NSDictionary *)info {
+    NSString *name = [info objectForKey:@"name"];
+    BOOL on = [[info objectForKey:@"on"] boolValue];
+    /* 重放走正常下发链(桥回读验证),校准窗延长等终态 */
+    _toggleCalibUntil460 = [[NSDate date] timeIntervalSince1970] + 6.0;
+    if ([name isEqualToString:@"thinking"]) _thinkingOn = on;
+    if ([name isEqualToString:@"webSearch"]) _webOn = on;
+    if ([name isEqualToString:@"work"]) _workOn = on;
+    [_bridge setToggle:name on:on];
+}
 - (void)bridge:(DAWebBridge *)b diagnostic:(NSString *)text {
     if (![text length]) return;
-    daHostCrumb([[NSString stringWithFormat:@"diag %@ %@", _provider.providerId, text] UTF8String]); /* build291 诊断进导出日志,boot-log用户看不见 */
+    daHostCrumb([[NSString stringWithFormat:@"diag %@ %@", _provider.providerId, text] UTF8String]);
+    if ([text hasPrefix:@"toggle-calibration460"])
+        [self beginToggleCalibration460:text];
     /* build174 网页提示诊断只进日志,不进气泡 */
 }
 - (void)bridge:(DAWebBridge *)b didFail:(NSString *)message {
@@ -4697,7 +4953,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     if ([self sendState347:m] == 2) return YES; /* build347 已定案 */
     if (m.sendAcked) return YES; /* 桥回执(只由本条槽位回执置位) */
     NSString *mt331 = [DAMessageMerger normalize:m.content];
-    if (![mt331 length]) return NO; /* 空文附件条只认桥回执 */
+    if (![mt331 length] && ![m.attachments count]) return NO;
     NSInteger floor331 = 0;
     if (m.baseline > 0 && m.baseline <= (NSInteger)[_messages count])
         floor331 = m.baseline; /* 缩表放宽同合并器口径 */
@@ -4709,8 +4965,10 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
            防连发同文第二条被第一条本地副本误确认 */
         if ([(x.messageId ?: @"") hasPrefix:@"pending_"]) continue;
         if ([x.role isEqualToString:@"user"] &&
-            [[DAMessageMerger normalize:x.content] isEqualToString:mt331])
-            return YES; /* 同文user刮回 */
+            (([mt331 length] &&
+              [[DAMessageMerger normalize:x.content] isEqualToString:mt331]) ||
+             [self weakAnchor460:m match:x]))
+            return YES; /* 同文/附件名/选项标题弱锚点刮回(baseline后) */
     }
     return NO;
 }
@@ -4905,7 +5163,27 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 /* build300 发送逻辑:托盘附件随发(文字可空),附件注入网页上传后
    再发送,永不弹系统文件选择器。待发气泡带本地附件预览。 */
 - (void)hostSendText:(NSString *)text files:(NSArray *)files turnId:(NSString *)turnId {
-    if (![text length] && ![files count]) return;
+    NSString *trim460 = [[text ?: @""
+        stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        stringByReplacingOccurrencesOfString:@"\u200b" withString:@""];
+    trim460 = [trim460 stringByReplacingOccurrencesOfString:@"\u200c"
+                                                  withString:@""];
+    trim460 = [trim460 stringByReplacingOccurrencesOfString:@"\u200d"
+                                                  withString:@""];
+    trim460 = [trim460 stringByReplacingOccurrencesOfString:@"\ufeff"
+                                                  withString:@""];
+    if (![trim460 length] && ![files count]) {
+        [self status:@"消息是空的，没有发送" kind:3];
+        return;
+    }
+    NSString *capErr460 = [self attachCapError460:files];
+    if (capErr460) {
+        [self status:capErr460 kind:3];
+        DABootLog([NSString stringWithFormat:@"附件预检拦 %@ %@",
+            _provider.providerId, capErr460]);
+        return;
+    }
     /* build349 发送优先:取消左功能延后刷新,不与发送抢页面/刮取 */
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshSoon) object:nil];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(hostRefreshLeft) object:nil];
@@ -5102,10 +5380,21 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
    didChangeToggle 以桥真值更新本地+落盘并回网页;桥没回
    (开关没找到)保持落盘恢复值,不假报已校准 */
 - (void)hostRefreshToggle443 {
+    [self beginToggleCalibration460:@"hostRefresh"];
     if (_bridge) [_bridge requestDiagnostic];
 }
 - (void)hostSetToggle:(NSString *)name on:(BOOL)on {
     [self activate];
+    if (![self toggleSupported460:name]) {
+        if ([name isEqualToString:@"thinking"]) _thinkingOn = NO;
+        if ([name isEqualToString:@"webSearch"]) _webOn = NO;
+        if ([name isEqualToString:@"work"]) _workOn = NO;
+        [self status:[NSString stringWithFormat:@"%@没有%@开关",
+            _provider.name, [self toggleLabel460:name]] kind:0];
+        daHostToggleResult((int)_aiIdx, [name UTF8String], 0, 0);
+        daHostToggleSync((int)_aiIdx);
+        return;
+    }
     if ([name isEqualToString:@"thinking"]) _thinkingOn = on;
     if ([name isEqualToString:@"webSearch"]) _webOn = on;
     if ([name isEqualToString:@"work"]) _workOn = on;
@@ -6084,7 +6373,25 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     BOOL blob = [[a objectForKey:@"blob"] boolValue];
     NSInteger idx = [self indexOfCell:cell];
     if ([kind isEqualToString:@"image"] && (blob || ![url length])) {
-        [self status:@"图片转换中，稍后再点预览" kind:3]; return;
+        NSString *link460 = [[a objectForKey:@"link"]
+            isKindOfClass:[NSString class]] ? [a objectForKey:@"link"] : @"";
+        BOOL over460 = [[a objectForKey:@"oversized"] boolValue];
+        if ([link460 hasPrefix:@"http"]) {
+            /* 大图超内嵌上限:宿主下载原图,不假报转换中 */
+            [self status:@"图片太大，正在下载原图预览" kind:1];
+            const char *u460 = [link460 UTF8String];
+            const char *n460 =
+                [[a objectForKey:@"name"] isKindOfClass:[NSString class]]
+                    ? [[a objectForKey:@"name"] UTF8String] : "图片";
+            int k460 = 1;
+            daHostPreviewGroup(&u460, &n460, &k460, 1, 0,
+                               (int)_aiIdx, (int)idx);
+            return;
+        }
+        [self status:(over460
+            ? @"图片太大，没法内嵌预览，可在网页版打开下载"
+            : @"图片转换中，稍后再点预览") kind:3];
+        return;
     }
     if ([kind isEqualToString:@"video"]) {
         /* build211 控件弹窗播放,不展开网页版:有真流直接弹窗AVPlayer,

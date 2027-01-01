@@ -10,37 +10,41 @@
     name: '千问', handler: 'daBridge_qianwen', home: 'https://www.qianwen.com/', newURL: 'https://www.qianwen.com/',
     convSelectors: ['a[href*="/chat/"]', '[class*="history"] a[href]', '[class*="conversation"] a[href]', 'aside a[href]', 'nav a[href]'],
     convSkip: ['新建对话', '新对话', 'New chat', '千问', '通义千问'],
-    groupSelectors: ['[class*="chat-content-item"]', '[class*="message-item"]',
-      '[class*="chat-message"]', '[class*="message-container"]', '[class*="conversation-turn"]',
-      '[data-role="user"]', '[data-role="assistant"]'],
-    userSelectors: ['[class*="chat-content-item-user"]', '.user-content', '[class*="user-content"]',
-      '[class*="user-message"]', '[class*="message-user"]', '[data-role="user"]', '[class*="human-message"]'],
-    aiSelectors: ['[class*="chat-content-item-assistant"]', '[class*="segment-content"]',
-      '[class*="assistant-message"]', '[class*="message-assistant"]', '[data-role="assistant"]',
-      '.markdown', '.markdown-content', '[class*="markdown-content"]', '[class*="answer"]'],
-    blockSelectors: ['[class*="chat-content-item-user"]', '.user-content', '[class*="user-message"]',
-      '[data-role="user"]', '[class*="segment-content"]', '.markdown', '.markdown-content',
-      '[class*="markdown-content"]', '[class*="answer-content"]', '[data-role="assistant"]'],
-    userClassRe: /chat-content-item-user|user-content|user-message|message-user|(^|[-_\s])user([-_\s]|$)/i,
-    aiClassRe: /chat-content-item-assistant|segment-content|assistant|markdown|answer/i,
+    /* 选择器收窄通用形态(真机未核):语义属性/角色/主区结构,
+       不再用 Kimi 的 chat-content-item/segment-content 类名 */
+    groupSelectors: ['article', '[data-role="user"]', '[data-role="assistant"]',
+      '[data-testid*="message"]', '[data-testid*="turn"]',
+      'main [class*="message-item"]', '[class*="conversation-turn"]'],
+    userSelectors: ['[data-role="user"]', '[data-testid*="user-message"]',
+      '[class*="user-message"]', '[class*="message-user"]'],
+    aiSelectors: ['[data-role="assistant"]', '[data-testid*="assistant"]',
+      '[class*="assistant-message"]', '[class*="message-assistant"]',
+      'main .markdown-content', 'main [class*="markdown-content"]'],
+    blockSelectors: ['[data-role="user"]', '[class*="user-message"]',
+      '[data-role="assistant"]', '[class*="assistant-message"]',
+      'main .markdown-content', 'main [class*="markdown-content"]',
+      '[class*="answer-content"]'],
+    userClassRe: /user-message|message-user|(^|[-_\s])user([-_\s]|$)/i,
+    aiClassRe: /assistant|markdown|answer/i,
     textBlocks: true,
     textSkipWords: ['内容由AI生成，请仔细甄别', '内容由AI生成,请仔细甄别', '千问', '通义千问'],
-    textTopSkip: 170,
-    thinkingSelectors: ['[class*="thinking"]', '[class*="reasoning"]', '[class*="thought"]',
-      '[class*="think"]'],
+    textTopSkip: 96,
+    thinkingSelectors: ['[data-testid*="thinking"]', '[class*="thinking"]', '[class*="reasoning"]'],
     contentSelectors: ['.markdown-content', '[class*="markdown-content"]', '[class*="markdown"]'],
-    actionWords: ['分享', '朗读', '复制', '重新生成', '赞', '踩', '点赞', '点踩', '思考已完成', '编辑'],
+    actionWords: ['分享', '朗读', '复制', '重新生成', '赞', '踩', '点赞', '点踩', '编辑'],
     visibleOnly: true,
     composerSelectors: ['textarea[placeholder*="千问"]', 'textarea[placeholder*="问题"]',
       '[contenteditable="true"][data-placeholder*="千问"]', '[class*="chat-input"] [contenteditable="true"]',
       'textarea', '[contenteditable="true"]'],
+    refsSelectors: ['[class*="source-list"]', '[class*="reference-list"]', '[class*="search-result"]'],
     sendSelectors: ['[class*="send-button"]', '[class*="sendButton"]', 'button[aria-label*="发送"]',
       '[role="button"][aria-label*="发送"]', 'button[type="submit"]'],
-    stopSelectors: ['[class*="stop-button"]', 'button[aria-label*="停止"]'],
-    newSelectors: ['[class*="new-chat"]'],
-    attachSelectors: ['[class*="upload"]', 'button[aria-label*="上传"]', '[class*="attach"]'],
-    regenSelectors: ['[class*="regenerate"]'],
-    likeSelectors: ['[class*="like"]:not([class*="dislike"])'], dislikeSelectors: ['[class*="dislike"]'],
+    stopSelectors: ['button[aria-label*="停止"]', '[role="button"][aria-label*="停止"]', '[data-testid*="stop"]'],
+    newSelectors: ['button[aria-label*="新对话"]', '[role="button"][aria-label*="新对话"]', '[data-testid*="new-chat"]'],
+    attachSelectors: ['button[aria-label*="上传"]', 'button[aria-label*="附件"]', '[data-testid*="upload"]', '[data-testid*="attach"]'],
+    regenSelectors: ['button[aria-label*="重新生成"]', '[data-testid*="regenerate"]'],
+    likeSelectors: ['button[aria-label*="赞"]', '[data-testid*="like"]:not([data-testid*="dislike"])'],
+    dislikeSelectors: ['button[aria-label*="踩"]', '[data-testid*="dislike"]'],
     sendWords: ['发送', 'Send'], stopWords: ['停止生成', '停止', 'Stop'],
     regenWords: ['重新生成', '重新回答', 'Regenerate', 'regenerate'], likeWords: ['赞', '点赞', '好评', 'Like', '有用'],
     dislikeWords: ['踩', '点踩', '差评', 'Dislike', '没用', 'dislike'], newWords: ['新建对话', '新对话', 'New chat'],
@@ -51,7 +55,7 @@
     sideNoiseWords: ['复制', '重新生成', '分享', '赞', '踩', '点赞', '点踩', '停止生成', '编辑', '朗读', '来源', '参考资料', '深度思考', '联网搜索', 'AI搜索'],
     /* 千问网页版有深度思考/AI搜索开关(未真机核对词面);找不到
        开关时桥如实报失败,不误点。 */
-    toggles: { thinking: ['深度思考'], webSearch: ['联网搜索', 'AI搜索'], work: ['任务模式', '深度研究', '深度调研'] }, thinkingOffWords: []
+    toggles: { thinking: ['深度思考'], webSearch: ['联网搜索', 'AI搜索'], work: ['任务模式'] }, thinkingOffWords: []
   };
   var lastMsgHash = '', lastConvHash = '', lastDiag = '', wasGenerating = false, lastLoginPost = 0, lastBlockedPost = 0, lastLoggedInPost = 0, observer = null, timer = null, scheduleSince = 0;
   /* Generic (CFG-driven, all providers): sidebar mirror (sideItems),
@@ -110,7 +114,7 @@
     });
     return out;
   }
-  /* build179 Kimi/豆包顺序倒置根因:两站消息容器 DOM 序与视觉序相反
+  /* build179 顺序倒置根因:两站消息容器 DOM 序与视觉序相反
      (column-reverse/虚拟列表新消息在 DOM 前),compareDocumentPosition
      排出来整表倒序,本地气泡 baseline 也随之错位。改按视觉位置
      (getBoundingClientRect.top)排序:上=旧、下=新;零尺寸隐藏副本
@@ -124,7 +128,18 @@
     } catch (e) {}
     return domSort([a, b])[0] === a ? -1 : 1;
   }
-  function visualSort(els) { return els.slice().sort(visualCmp); }
+  function visualSort(els) {
+    /* rect 只量一次,比较器不再每对重排版 */
+    var deco460 = els.map(function (el) {
+      var r460 = { top: 0, left: 0 };
+      try { r460 = el.getBoundingClientRect(); } catch (e) {}
+      return { el: el, top: r460.top, left: r460.left };
+    });
+    deco460.sort(function (a, b) {
+      return (a.top - b.top) || (a.left - b.left);
+    });
+    return deco460.map(function (d) { return d.el; });
+  }
   function domSort(els) {
     return els.slice().sort(function (a, b) {
       try {
@@ -321,7 +336,7 @@
           out.push('\n' + bt443 + '\n');
         return;
       }
-      /* hidden mirror/animation copies (Kimi user bubble x5, build177):
+      /* hidden mirror/animation copies (hidden mirror copies):
          aria-hidden / hidden / inline display:none never body text */
       if (node !== root && node.getAttribute) {
         if (node.getAttribute('aria-hidden') === 'true' ||
@@ -347,7 +362,7 @@
          codeEl ? codeEl.textContent : node.textContent,
          node.innerText, node.textContent].forEach(function (v351) {
           if (v351 && v351.length > code351.length) code351 = v351; });
-        /* build431 Kimi代码行重建:segment-code逐行div与外层
+        /* build431 代码行重建:segment-code逐行div与外层
            lines容器同被[class*=line]命中,整段+逐行拼=每行
            重复;行内line-number槽textContent又把行号拼进代码。
            只收最内层真行(整token/segment-code-line类),逐行
@@ -630,7 +645,7 @@
        一份。框内已有单份原文时非 chars 策略直接认账不重填;已是重复
        份先修复回单份;chars 清不掉框就停手不追加。 */
     var cur0 = normT(composerText(el)), want0 = normT(text);
-    /* build435 Kimi真机:你好发成5遍。编辑器状态与DOM不一致,
+    /* build435 编辑器状态与DOM不一致。编辑器状态与DOM不一致,
        每级填字升级(paste/chars/native/refill)都在状态里追加一份,
        DOM去重检查却次次过。框内已有单份/重复份时任何策略都不再
        填字,只认账/修复DOM,发送靠点钮/Enter,不靠重填逼状态。 */
@@ -745,7 +760,7 @@
       for (var i = 0; i < btns.length; i++) {
         var b = btns[i];
         if (b.closest && b.closest(
-            '.history-chat-item, [class*="history"], aside, nav')) continue;
+            '[class*="history"], aside, nav')) continue;
         if (!visible(b) || !b.querySelector || !b.querySelector('svg')) continue;
         if (txt(b).length > 2) continue; /* text pills are toggles, not send */
         var blabel = txt(b) + ' ' + ((b.getAttribute && b.getAttribute('aria-label')) || '') +
@@ -798,14 +813,14 @@
       (b.getAttribute && b.getAttribute('data-testid')) || '', txt(b), btnBg(b),
       svgSig.length + ':' + svgSig.slice(0, 80)].join('|');
   }
-  /* build431 Kimi发送钮严格定位:旧版sendButton选择器miss后
+  /* build431 发送钮严格定位:旧版sendButton选择器miss后
      findByText(['发送'])全局扫a/button,历史会话标题正好叫
      「发送」时精确档命中会话链接,点开旧对话。发送只认:
      输入区附近的send类钮,或button/role=button精确发送/aria
      发送;历史项/侧栏/会话链接一律排除,几何兜底同排除。 */
   function qwInHistory431(el) {
     return !!(el && el.closest && el.closest(
-      '.history-chat-item, [class*="history"], aside, nav, a[href*="/chat/"]'));
+      '[class*="history"], aside, nav, a[href*="/chat/"]'));
   }
   function sendButton() {
     var c = composer();
@@ -937,7 +952,7 @@
     }
     return scope;
   }
-  /* build431 Kimi附件托盘确认:输入区上方预览卡(文件名/图片/
+  /* build431 附件托盘确认:输入区上方预览卡(文件名/图片/
      upload/file类卡)出现且无上传中/进度,才算上传落位。 */
   function qwTray431(files, base431, skipName443) {
     var scope = qwComposerScope431();
@@ -1039,6 +1054,19 @@
     return '';
   }
   function sendWithFiles300(args) {
+    var capErr460 = daCapErr460((args && args.files) || []);
+    if (capErr460) {
+      post('sendResult', { turnId: (args && args.turnId) || '',
+        ok: false, method: 'attach-cap460', detail: capErr460 });
+      post('error', capErr460);
+      return;
+    }
+    if (!daMeaningful460(args && args.text) &&
+        !((args && args.files) || []).length) {
+      post('sendResult', { turnId: (args && args.turnId) || '',
+        ok: false, method: 'empty460', detail: '消息是空的，没有发送' });
+      return;
+    }
     /* qw443 同轮附件发送在途排队(见 qwSendBegin443) */
     var key443 = qwSendKey443(args && args.text,
       daAttachSig347(args && args.files), args && args.turnId);
@@ -1264,6 +1292,11 @@
     setTimeout(go, 600);
   }
   function doSend(text, isRetry, sig347, gated347, turnId443, inKey443, att443) {
+    if (!gated347 && !daMeaningful460(text)) {
+      post('sendResult', { turnId: turnId443 || '', ok: false,
+        method: 'empty460', detail: '消息是空的，没有发送' });
+      return;
+    }
     /* qw443 同轮在途排队:gated(附件路转交)已持键直入;
        原生重试/卡住恢复同 turnId 再发时排队等首发定案,
        定案后页面已有该条报 already-sent,否则真发一次。
@@ -1340,9 +1373,12 @@
     var beforeUsers = before.users;
     if (isRetry && norm(composerText(c)) !== norm(text)) {
       /* anti-duplicate: retry only if the page does not already show it */
-      for (var i = 0; i < beforeUsers.length; i++) {
+      for (var i = beforeUsers.length - 1; i < beforeUsers.length; i++) {
+        if (i < 0) break;
         var bu = norm(beforeUsers[i]), bw = norm(text);
-        if (bu === bw || (bw && bu.length > bw.length && bu.split(bw).join('') === '')) {
+        if ((bu === bw || (bw && bu.length > bw.length && bu.split(bw).join('') === '')) &&
+            ((before.assistants || []).length < beforeUsers.length ||
+             isGenerating())) {
           qwSendEnd443(inKey443);
           sendLog('retry-already-sent', 'user message already on page, skip resend');
           post('sendResult', { turnId: turnId443, ok: true, method: 'already-sent', detail: '网页上已有该条，未重复发送' });
@@ -1488,7 +1524,7 @@
           if (isGenerating()) return false;
           var cc = composer();
           if (!cc || norm(composerText(cc)) !== norm(text)) return false;
-          /* build435 不逐字重填(Kimi状态追加根源),只再点发送 */
+          /* build435 不逐字重填(状态追加根源),只再点发送 */
           if (norm(composerText(cc)) === norm(text)) fillMatched431 = true;
           var b = sendButton(); sendLog('attempt-refill', describeBtn(b));
           /* 单次点击:pointer序列已含click,再b.click()会点到
@@ -1547,14 +1583,14 @@
         finish(false, 'stopped443', '已停止，发送未完成'); return;
       }
       scrapeMessages(true);
-      if (left <= 0) { finish(false, 'all', '多级发送均未生效（按钮/Enter/表单都试过，轮询无回复）'); return; }
+      if (left <= 0) { scrapeMessages(true); var v460 = verified(); if (v460) { finish(true, 'timeout-scrape460', v460); return; } finish(false, 'all', '多级发送均未生效（按钮/Enter/表单都试过，轮询无回复）'); return; }
       setTimeout(function () { pollVerify(left - 1); }, 700);
     }
     function runAttempt(idx, genWaits431) {
       if (epoch443 !== (window.__daSendEpoch443 || 0)) {
         finish(false, 'stopped443', '已停止，发送未完成'); return;
       }
-      if (idx >= attempts.length) { pollVerify(11); return; }
+      if (idx >= attempts.length) { pollVerify(18); return; }
       var v = verified();
       if (v && idx > 0) { finish(true, attempts[idx - 1].name, v); return; }
       if (!v && idx > 0 && qwLoginModal443()) { loginFail443(); return; } /* qw443 弹窗后不再多级点击 */
@@ -1567,7 +1603,7 @@
             runAttempt(idx, (genWaits431 || 0) + 1); }, 800);
           return;
         }
-        pollVerify(11); return;
+        pollVerify(18); return;
       }
       var did = false;
       try { did = attempts[idx].run(); } catch (e) { sendLog('attempt-error', attempts[idx].name + ' ' + (e && e.message)); }
@@ -1626,6 +1662,7 @@
      >定稿最大长64字。真生成中未定稿不受影响。 */
   var qwDone443 = { at: 0, cid: '', userN: 0, maxLen: 0 };
   var qwPrevGen443 = false, qwPrevCid443 = '', qwMaxLen443 = 0;
+  var qwGrowth460 = { cid: '', userN: -1, len: 0, until: 0 };
   function qwDoneLatched443() {
     if (!qwDone443.at) return false;
     if (qwDone443.cid !== location.pathname ||
@@ -1654,7 +1691,7 @@
         (userN443 > qwDone443.userN ||
          lastLen443 > qwDone443.maxLen + 64))
       qwNewRound443();
-    var gen443 = isGenerating();
+    var gen443 = isGenerating() || daGrowth460(messages, qwGrowth460);
     if (gen443 && lastLen443 > qwMaxLen443)
       qwMaxLen443 = lastLen443;
     if (qwPrevGen443 && !gen443 && last443 &&
@@ -1848,7 +1885,7 @@
 
   function thinkingOf(aiEl) {
     if (CFG.name === '千问') {
-      /* Kimi 思考头与思考正文常是同类名(thinking-*)的兄弟节点,
+      /* 思考头与思考正文常是同类名(thinking-*)的兄弟节点,
          q() 首命中只拿排在前面的思考头,剥掉「思考已完成」后恒空,
          正文段永远刮不到。改并集取最外层逐段拼:整容器命中时与
          旧版一致,头/正文分体或多段思考时全收;纯思考头段与重复
@@ -1938,6 +1975,8 @@
      至少两个才算反应行(单表情可能是真回复);allowEmojiOnly
      为假时纯表情不丢(用户真发表情保留),菜单词拼合照丢 */
   function isMenuChromeCombo(s, allowEmojiOnly) {
+    if (/^(?:选项\s*)?[A-Ha-h]\s*[.、)）:：]\s*\S/m.test(String(s || '')))
+      return false; /* 选项行保护,不作菜单chrome丢 */
     var c = String(s || '').replace(/\s+/g, '');
     if (!c || c.length > 120) return false;
     var noTime = c.replace(/(今天|昨天|星期.|周.)?\d{1,2}:\d{2}(:\d{2})?/g, '');
@@ -1960,8 +1999,10 @@
     return hits >= 2 || noTime !== c || emojiCount > 0;
   }
   /* Whole content made only of action words (编辑分享 / 分享 / 思考已完成)
-     is chrome, not a message (Kimi build177). */
+     is chrome, not a message . */
   function isActionOnly(s) {
+    if (/^(?:选项\s*)?[A-Ha-h]\s*[.、)）:：]\s*\S/m.test(String(s || '')))
+      return false; /* 选项行保护 */
     var c = (s || '').replace(/\s+/g, '');
     if (!c) return false;
     var words = (CFG.actionWords || []).concat(MENU_CHROME_WORDS).slice().sort(function (a, b) { return b.length - a.length; });
@@ -2213,7 +2254,7 @@
   function convertImg(img, src) {
     var _c334=imgDataCache[src]; if (_c334 && !(_c334.indexOf && _c334.indexOf('fail:')===0 && Date.now()-parseInt(_c334.slice(5),10)>8000)) return; /* build334 失败隔轮重试不永久灰 */
     daImgPut346(src, 'pending');
-    function done(d) { daImgPut346(src, d || ('fail:'+Date.now())); if (d) schedule(); }
+    function done(d) { daImgPut346(src, d || ('fail:'+Date.now())); if (d) schedule(); } /* oversized: 前缀同 d 入缓存 */
     try {
       var w = img.naturalWidth || img.clientWidth || 0, h = img.naturalHeight || img.clientHeight || 0;
       if (w && h) {
@@ -2227,7 +2268,34 @@
     try {
       fetch(src, { credentials: 'include' }).then(function (r) { return r.blob(); })
         .then(function (b) {
-          if (b.size > 3000000) { done(''); return; }
+          if (b.size > 3000000) {
+            /* 大图先 canvas 缩图内嵌,缩不了标 oversized 明示 */
+            try {
+              var ou460 = URL.createObjectURL(b);
+              var im460 = new Image();
+              im460.onload = function () {
+                try {
+                  var sc460 = Math.min(1, 1280 /
+                    Math.max(im460.naturalWidth, im460.naturalHeight));
+                  var cv460 = document.createElement('canvas');
+                  cv460.width = Math.max(1, Math.round(
+                    im460.naturalWidth * sc460));
+                  cv460.height = Math.max(1, Math.round(
+                    im460.naturalHeight * sc460));
+                  cv460.getContext('2d').drawImage(im460, 0, 0,
+                    cv460.width, cv460.height);
+                  URL.revokeObjectURL(ou460);
+                  done(cv460.toDataURL('image/jpeg', 0.82));
+                } catch (e460) { done('oversized:' + b.size); }
+              };
+              im460.onerror = function () {
+                URL.revokeObjectURL(ou460);
+                done('oversized:' + b.size);
+              };
+              im460.src = ou460;
+            } catch (e461) { done('oversized:' + b.size); }
+            return;
+          }
           var fr = new FileReader();
           fr.onload = function () { done(fr.result); };
           fr.onerror = function () { done(''); };
@@ -2421,47 +2489,68 @@
           push({ kind: 'image', name: im.getAttribute('alt') || '图片', url: src, cover: '' });
         } else {
           var cached = imgDataCache[src];
-          if (cached && cached !== 'pending' && cached.indexOf('fail')!==0)
+          if (cached && cached !== 'pending' && cached.indexOf('fail')!==0 && cached.indexOf('oversized:')!==0)
             push({ kind: 'image', name: im.getAttribute('alt') || '图片', url: cached, cover: '' });
           else { convertImg(im, src);
-                 push({ kind: 'image', name: im.getAttribute('alt') || '图片', url: '', cover: '', blob: true }); }
+                 push({ kind: 'image', name: im.getAttribute('alt') || '图片', url: '', cover: '', blob: true, oversized: !!(cached && cached.indexOf('oversized:') === 0), link: /^https?:/i.test(src) ? src : '' }); }
         }
         continue;
       }
       push({ kind: 'image', name: im.getAttribute('alt') || '图片', url: src, cover: '' });
     }
-    var files = el.querySelectorAll('a[download], a[href], [class*="file-card"], [data-testid*="file"], [class*="attachment"], [data-url], [data-href]');
+    var files = el.querySelectorAll('a[download], a[href], [class*="file-card"], [data-testid*="file"], [class*="attachment"], [class*="document"], [data-url], [data-href], [data-download-url], button[aria-label*="下载"], button[aria-label*="download" i], [role="button"]');
     for (var j = 0; j < files.length && out.length < 10; j++) {
       var fe = files[j];
       if (inMenuOverlay(fe) || !mediaOwns340(fe, el, role, strict340)) continue;
       var href = qwAbsUrl443(fe.href ||
+        fe.getAttribute('data-download-url') ||
         fe.getAttribute('data-url') ||
         fe.getAttribute('data-href') || '');
+      if (!href && fe.querySelector) {
+        var innerA460 = fe.querySelector(
+          'a[href], [data-download-url], [data-url], [data-href]');
+        if (innerA460) href = qwAbsUrl443(innerA460.href ||
+          innerA460.getAttribute('data-download-url') ||
+          innerA460.getAttribute('data-url') ||
+          innerA460.getAttribute('data-href') || '');
+      }
       var dl = fe.getAttribute && fe.getAttribute('download');
-      var isFile = dl !== null && dl !== undefined ||
-        /\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|txt|md|csv|mp3|wav|m4a|ogg|flac|mp4|mov|webm|png|jpe?g|gif|webp)(\?|#|$)/i.test(href) ||
-        /file-card|attachment/i.test(fe.className || '');
-      if (!isFile || !href) continue;
-      var t = dl || txt(fe).split('\n')[0];
-      /* qw443 卡片文案是「下载/附件」等泛词时文件名取
-         地址末段,原生下载落盘不叫「下载」 */
-      if (!t || /^(下载|附件|文件|查看|预览|Download)$/i.test(
-            t.trim())) {
+      var cardText460 = txt(fe);
+      var nameM460 = cardText460.match(
+        /[^\s\/\\]{1,80}\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|tar|gz|txt|md|csv|json|mp3|wav|m4a|aac|ogg|flac|mp4|mov|webm|png|jpe?g|gif|webp|epub)\b/i);
+      var sizeM460 = cardText460.match(
+        /(\d+(?:\.\d+)?\s*(?:B|KB|MB|GB))\b/i);
+      var isCard460 = /file-card|attachment|document/i
+        .test(String(fe.className || '') + ' ' +
+          ((fe.getAttribute && fe.getAttribute('data-testid')) || ''));
+      var hrefIsFile460 = /\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|tar|gz|txt|md|csv|json|mp3|wav|m4a|ogg|flac|mp4|mov|webm|png|jpe?g|gif|webp|epub)(\?|#|$)/i
+          .test(href) || /\/download(\/|\?|$)|download=1/i.test(href);
+      var isFile = (dl !== null && dl !== undefined && !!nameM460) ||
+        hrefIsFile460 || (isCard460 && !!nameM460) ||
+        (!!nameM460 && !!sizeM460) ||
+        (!!nameM460 && /下载|download/i.test(
+          (fe.getAttribute && fe.getAttribute('aria-label')) || ''));
+      if (!isFile) continue;
+      var t = (nameM460 && nameM460[0]) || dl || '';
+      if (!t || /^(下载|附件|文件|查看|预览|Download)$/i.test(t.trim())) {
         try {
           var base443 = decodeURIComponent(
             href.split(/[?#]/)[0].split('/').pop() || '');
           if (base443) t = base443;
-        } catch (e443n) {}
+        } catch (e443n) { daDiag460('qw-file-name', e443n); }
       }
       if (!t) t = '附件';
-      /* 按扩展名归形态,原生预览/下载走对的控件 */
-      var kind443 = /\.(mp3|wav|m4a|ogg|flac)(\?|#|$)/i.test(href)
+      var kind443 = /\.(mp3|wav|m4a|ogg|flac)(\?|#|$)/i.test(t + href)
         ? 'audio'
-        : /\.(mp4|mov|webm)(\?|#|$)/i.test(href) ? 'video'
-        : /\.(png|jpe?g|gif|webp)(\?|#|$)/i.test(href) ? 'image'
+        : /\.(mp4|mov|webm)(\?|#|$)/i.test(t + href) ? 'video'
+        : /\.(png|jpe?g|gif|webp)(\?|#|$)/i.test(t + href) ? 'image'
         : 'file';
-      push({ kind: kind443, name: t.slice(0, 60), url: href,
-             cover: '', blob: /^(blob|data):/i.test(href) });
+      /* 无 href 的生成文件卡不丢:blob 占位明示,原生点开走
+         网页下载/WKDownload,不静默消失 */
+      push({ kind: kind443, name: t.slice(0, 80), url: href,
+             cover: '', size: sizeM460 ? sizeM460[1].replace(/\s+/g, '') : '',
+             mime: daMime460(t),
+             blob: !href || /^(blob|data):/i.test(href) });
     }
     return out;
   }
@@ -2528,7 +2617,7 @@
     return el;
   }
   function assistantEntry(aIdx) {
-    var seen = -1;
+    var seen = (typeof daMergeAsstOffset460 === 'number' ? daMergeAsstOffset460 : 0) - 1;
     for (var i = 0; i < lastEntries.length; i++) {
       if (lastEntries[i].msg && lastEntries[i].msg.role !== 'user') {
         seen++; if (seen === aIdx) return lastEntries[i];
@@ -2536,7 +2625,37 @@
     }
     return null;
   }
+  var daEntryCache460 = (typeof WeakMap !== 'undefined')
+    ? new WeakMap() : null;
   function entryOf(el, role) {
+    /* 增量刮取:签名未变的条目复用解析结果,流式末条长度变即重算 */
+    if (!daEntryCache460 || !el) return entryOfRaw460(el, role);
+    var sig460 = '';
+    try {
+      var tc460 = el.textContent || '';
+      sig460 = role + '|' + tc460.length + '|' +
+        el.childElementCount + '|' +
+        el.querySelectorAll('img,video,a[download]').length + '|' +
+        el.querySelectorAll('[aria-pressed="true"]').length + '|' +
+        tc460.slice(0, 80) + '|' + tc460.slice(-80);
+    } catch (e) { return entryOfRaw460(el, role); }
+    var hit460 = daEntryCache460.get(el);
+    if (hit460 && hit460.sig === sig460) {
+      var m460 = hit460.entry.msg;
+      return { el: el, blk: hit460.entry.blk,
+        msg: { role: m460.role, content: m460.content,
+          thinking: m460.thinking,
+          sources: (m460.sources || []).slice(),
+          attachments: (m460.attachments || []).slice(),
+          messageId: m460.messageId, liked: m460.liked,
+          disliked: m460.disliked } };
+    }
+    var fresh460 = entryOfRaw460(el, role);
+    if (fresh460 && fresh460.msg)
+      daEntryCache460.set(el, { sig: sig460, entry: fresh460 });
+    return fresh460;
+  }
+  function entryOfRaw460(el, role) {
     var blk = blockAncestor(el);
     if (role === 'user') {
       var uc = collapseRepeat(toMarkdown(el));
@@ -2546,7 +2665,7 @@
                               attachments: uatt } };
     }
     var ac = contentOf(el);
-    /* avatar name row scraped into body (Kimi): leading exact-name line
+    /* avatar name row scraped into body leading exact-name line
        is chrome; name-only content drops in scrapeMessages filter */
     if (CFG.name && ac.indexOf(CFG.name + '\n') === 0)
       ac = ac.slice(CFG.name.length + 1).trim();
@@ -2589,6 +2708,7 @@
     var atts340 = ownAttachments340(el, blk, 'assistant');
     if (!ac && !thinkingOf(blk) && !atts340.length) return null;
     var st = likeState(blk);
+    ac = daAppendOptions460(ac, blk || el);
     return { el: el, blk: blk, msg: { role: 'assistant', content: ac, thinking: thinkingOf(blk),
                             sources: sourcesOf(blk), searchInfo: searchInfoOf(blk),
                             attachments: (function(){ var at=atts340;
@@ -2625,7 +2745,7 @@
       var divs = document.querySelectorAll('div, section, article');
       var skipWords = (CFG.convSkip || []).concat(['深度思考', '智能搜索', '联网搜索',
         '下载应用', '登录', '新对话', '开启新对话', '消息', '发送消息',
-        '分享', '朗读', '复制', '重新生成', '快速', '进阶', '思考已完成'],
+        '分享', '朗读', '复制', '重新生成'],
         CFG.actionWords || []);
       for (var i = 0; i < divs.length && i < 8000; i++) {
         var el = divs[i];
@@ -2687,7 +2807,7 @@
       var vw = window.innerWidth || 430, vh = window.innerHeight || 932;
       var c = composer();
       var skip = (CFG.convSkip || []).concat(['深度思考', '智能搜索', '联网搜索',
-        '下载应用', '登录', '新对话', '消息', '发送消息', '快速', '进阶'],
+        '下载应用', '登录', '新对话', '消息', '发送消息'],
         CFG.textSkipWords || []);
       var els = document.querySelectorAll('main div, main p, main span, main li, div, p, span, li');
       var seen = [];
@@ -2708,7 +2828,7 @@
         if (c && (el.contains(c) || c.contains(el))) continue;
         var r = el.getBoundingClientRect();
         if (r.width < 12 || r.height < 12) continue;
-        if (r.bottom < (CFG.textTopSkip || 64)) continue; /* fixed header zone (Kimi标题行) */
+        if (r.bottom < (CFG.textTopSkip || 64)) continue; /* fixed header zone (标题行) */
         if (r.top > vh - 96) continue;               /* composer/bottom nav */
         var fs = 16;
         try { fs = parseFloat(daStyle346(el).fontSize) || 16; } catch (e) {}
@@ -2757,12 +2877,12 @@
      so a site whose classes we cannot name (Muse) still verifies. */
   /* build431 猜你想问追问建议不是用户消息:建议容器类名
      (suggest/recommend/follow-up)或含「猜你想问」标题的
-     祖先内的条目整条排除;真用户轮(chat-content-item-user)
+     祖先内的条目整条排除;真用户轮
      不受影响。 */
   function qwIsSuggestion431(el) {
     if (!el) return false;
     if (el.closest && el.closest(
-        '[class*="chat-content-item-user"], [class*="user-content"]'))
+        '[data-role="user"], [class*="user-message"]'))
       return false;
     var n = el;
     for (var d = 0; d < 7 && n && n !== document.body; d++) {
@@ -2780,7 +2900,7 @@
   }
   function messageSnapshot() {
     var users = [], assistants = [];
-    /* qw443 发送验真快照收紧:嵌套命中(chat-content-item-user
+    /* qw443 发送验真快照收紧:嵌套命中(user-message
        内含 user-content)旧版同条计两次,计数增长可被渲染
        时机伪造;隐藏副本(display:none/opacity0)迟到渲染
        同样伪造增长。剪嵌套+只计可见,与刮取 visibleOnly
@@ -2894,7 +3014,7 @@
     /* hidden desktop copies (Doubao keeps one) would double every turn */
     if (CFG.visibleOnly)
       entries = entries.filter(function (e) { return visible(e.el); });
-    /* action-row chrome scraped as a message (Kimi 分享 bubble): a turn
+    /* action-row chrome scraped as a message (分享 bubble): a turn
        whose whole content is one action word is not a message */
     entries = entries.filter(function (e) {
       var c = (e.msg.content || '').trim();
@@ -2909,7 +3029,7 @@
       if (CFG.name && c === CFG.name) return false; /* avatar name row */
       return true;
     });
-    /* build435 Kimi真机:新会话跳/chat/...后组2(U1/A1)块2,
+    /* build435 新会话跳/chat/...后组2(U1/A1)块2,
        消息却0——visibleOnly/浮层/建议过滤把真轮次全灭,回复
        刮不回、pending永不确认。过滤后缺角色而过滤前有带正文
        真条时救援该角色(仍排除纯操作词/站名),组有U/A消息不为0。 */
@@ -3106,9 +3226,26 @@
       return e.msg;
     });
     var gen = qwGen443(messages); /* build443 定稿锁存/逃逸 */
+    messages = daMergeVirtual460(messages, location.pathname);
+    messages.forEach(function (m460, i460) {
+      m460.messageId = (m460.role === 'user' ? 'u_' : 'a_') + i460;
+    });
+    daNormAtts460(messages);
     var payload = { list: messages, conversationId: location.pathname, generating: gen,
                     cloud: checkCloud() };
-    var h = hash(JSON.stringify(payload));
+    var h = hash(payload.conversationId + '|' + (gen ? 1 : 0) + '|' +
+      messages.map(function (m460) {
+        return m460.role + ':' + hash(m460.content || '') + ':' +
+          hash(m460.thinking || '') + ':' +
+          (m460.attachments || []).map(function (a460) {
+            var u460 = a460.url || '';
+            return a460.kind + '/' + (a460.name || '') + '/' +
+              u460.length + '/' + hash(u460.slice(0, 64) +
+              u460.slice(-64)) + '/' + (a460.blob ? 1 : 0) + '/' +
+              (a460.oversized ? 1 : 0);
+          }).join(',') + ':' + (m460.liked ? 1 : 0) +
+          (m460.disliked ? 1 : 0);
+      }).join(';'));
     if (force || h !== lastMsgHash) { lastMsgHash = h; post('messages', payload); }
     var diag = CFG.name + ' 刮取 ' + diagParts.join(' · ') +
       ' · 消息' + messages.length + ' · 输入框' + (composer() ? '有' : '无') +
@@ -3142,12 +3279,11 @@
     }
     return true;
   }
-  /* build431 Kimi游客判定:游客页也有尽管问输入框,旧版有
-     composer即判已登录;Kimi登录是手机号+验证码无密码框,
+  /* build431 游客判定:游客页也有输入框,旧版有 composer 即判已登录;
      密码证据永远等不到。游客形态=可见精确「登录」钮
      (顶栏/侧栏底/弹窗,排除历史标题)且无头像/账号入口;
      手机号+获取验证码弹窗在场直接判未登录。 */
-  /* 千问游客判定收紧(未真机核对,保守口径):旧版克隆 Kimi——
+  /* 千问游客判定收紧(未真机核对,保守口径):旧版——
      登录钮只认顶栏/底栏/弹窗且排除 aside/nav(侧栏登录钮恰在
      aside 里被排除),任意 avatar 图(助手头像)又当已登录证据,
      两头漏判后 composer 在场即假报已登录。现:登录钮认整词
@@ -3253,7 +3389,7 @@
         if (!visible(els[i])) continue;
         if (els[i].closest &&
             els[i].closest('a[href*="/chat/"], ' +
-              '[class*="chat-content-item"], [class*="message-item"], ' +
+              '[class*="message-item"], [data-role], ' +
               '.markdown')) continue;
         var r = els[i].getBoundingClientRect();
         if (r.width <= 160 && r.height <= 96) return true;
@@ -3264,7 +3400,7 @@
         if (!visible(av)) continue;
         if (av.closest &&
             av.closest('a[href*="/chat/"], ' +
-              '[class*="chat-content-item"], [class*="message-item"], ' +
+              '[class*="message-item"], [data-role], ' +
               '.markdown')) continue;
         if (/登录|注册/.test(txt(av))) continue;
         var img = av.querySelector ? av.querySelector('img') : null;
@@ -3281,7 +3417,7 @@
         if ((t === '退出登录' || t === '个人中心') && visible(btns[j]) &&
             !(btns[j].closest &&
               btns[j].closest('a[href*="/chat/"], ' +
-                '[class*="chat-content-item"], .markdown')))
+                '[data-role], .markdown')))
           return true;
       }
     } catch (e) {}
@@ -3317,8 +3453,8 @@
         /* 只排除历史会话行与消息正文区;侧栏/顶栏/底栏的登录
            钮正是游客证据,不再整片排除 aside/nav */
         if (el.closest && el.closest(
-            'a[href*="/chat/"], [class*="history-chat-item"], ' +
-            '[class*="chat-content-item"], [class*="message-item"], ' +
+            'a[href*="/chat/"], ' +
+            '[class*="message-item"], [data-role], ' +
             '.markdown')) continue;
         var r = el.getBoundingClientRect();
         if (r.width >= 24 && r.width <= 240 &&
@@ -3407,6 +3543,7 @@
       if (!words.length) return;
       var el = findToggle(words);
       if (el) post('toggleState', { name: name, on: toggleOn(el), found: true });
+      else post('toggleState', { name: name, on: false, found: false });
     });
   }
 
@@ -3863,12 +4000,12 @@
   }
   /* 主聊天/无真实cid合成主行不可删(deleteAll与单删同口径) */
   function daIsMainConv346(id, title) {
-    if (String(title || '').trim() === '主聊天') return true;
+    /* 主聊天只认稳定 id/路径,不认标题:真对话叫主聊天可删可切 */
     var s = String(id || '');
     if (daIsVirtual347(s)) return true; /*347 local:虚拟键不可删 */
     var p = s.replace(/^[a-z]+:\/\/[^/]+/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
     return !s || s === 'muse-main' || s === '/' || s === 'main' ||
-      /^[^/]+-main$/.test(s) || /^idx_\d+_主聊天$/.test(s) ||
+      /^[^/]+-main$/.test(s) ||
       ['', '/home', '/index', '/new', '/chat', '/c', '/app', '/main',
        'home', 'index', 'new', 'chat', 'app'].indexOf(p) >= 0;
   }
@@ -4128,7 +4265,7 @@
       var sels = convSels340().concat(
         ['[data-testid*="conversation-item"]',
          '[class*="conversation-item"]', '[class*="conv-item"]',
-         '[class*="history-chat-item"]']);
+         '[class*="history"] a[href]']);
       var seenE347 = new Set(); /*347*/
       for (var s = 0; s < sels.length; s++) {
         var els = [];
@@ -4770,6 +4907,7 @@
     var queue = [], seen347 = new Set(), failed347 = new Set(); /*347 精确id Set去重*/
     var batchDeadline347 = Date.now() + 15 * 60 * 1000; /*347 总批上限15min*/
     var done = 0, failed = 0, total = 0, attempts = 0;
+    var exhausted460 = false, rediscovered460 = false;
     function keyOf(c) { return String(c && c.id); } /*347 只按精确id去重,同名不同id不合并*/
     function ingest(list) {
       (list || []).forEach(function (c) {
@@ -4794,7 +4932,11 @@
         progress('cancelled', '已取消清除，已删 ' + done + ' 个，仍剩 ' +
           list.length + ' 个', list.length);
       else if (batchTimeout347) progress('partial', '清除总时长已达上限，已删 ' + done + ' 个，仍剩 ' + list.length + ' 个，再点一次继续', list.length); /*347*/
-      else if (!list.length && !failed) progress('done', '全部对话已清除', 0);
+      else if (!list.length && !failed && exhausted460)
+        progress('done', '全部对话已清除', 0);
+      else if (!list.length && !failed)
+        progress('partial', '已删 ' + done +
+          ' 个，但历史未滚动加载穷尽，未确认全部清除，再点一次继续', -1);
       else progress('partial', '已删 ' + done + ' 个，仍剩 ' + list.length +
         ' 个（' + failed + ' 个网页删除失败，可展开网页版手动处理）', list.length);
     }
@@ -4808,7 +4950,19 @@
       ingest(curList346);
       var cur = null;
       while (queue.length) { var c = queue.shift(); if (!failed347.has(keyOf(c)) && !daIsVirtual347(c.id)) { cur = c; break; } } /*347*/
-      if (!cur) { finish(); return; }
+      if (!cur) {
+        if (!exhausted460 && !rediscovered460) {
+          rediscovered460 = true;
+          progress('running', '正在滚动加载历史确认是否删完…', -1);
+          daScrollExhaust460(function (ex460, acc460) {
+            exhausted460 = ex460;
+            ingest(acc460); ingest(daDelList334());
+            if (queue.length) step(); else finish();
+          });
+          return;
+        }
+        finish(); return;
+      }
       if (!daPendingAdd347(cur.id)) { /*347 已在单删中不重入*/
         progress('running', '跳过正在删除：' + cur.title, queue.length);
         setTimeout(step, 60) /*352 删除推进*/; return;
@@ -4859,104 +5013,55 @@
         setTimeout(step, 60) /*352 删除推进*/;
       });
     }
-    ingest(daDelList334());
-    if (!total) { clearAllRunning = false; progress('done', '暂无对话历史可清除', 0); return; }
-    progress('running', '开始清除 ' + total + ' 个对话…', total);
-    step();
+    progress('running', '正在滚动加载全部历史对话…', -1);
+    daScrollExhaust460(function (ex460, acc460) {
+      exhausted460 = ex460;
+      ingest(acc460); ingest(daDelList334());
+      if (!total) {
+        clearAllRunning = false;
+        if (exhausted460) progress('done', '暂无对话历史可清除', 0);
+        else progress('partial',
+          '当前已加载列表为空，但历史未滚动加载穷尽，未确认全部清除，再点一次继续', -1);
+        return;
+      }
+      progress('running', '开始清除 ' + total + ' 个对话…', total);
+      step();
+    });
   }
   /* Toggle pills (DeepSeek mobile 深度思考/智能搜索) are often plain divs,
      not <button>: find smallest visible element whose text is the label,
      click its clickable ancestor or itself. State readback: aria, active
      class, or blue-tinted pill (active state) vs plain. */
   function findToggle(words) {
-    /* Kimi 进阶/快速是输入框下分段开关的短标签,极易与历史会话
-       标题撞词:findByText 只查 button/a/[aria-label] 且子串档兜底,
-       开关本体是 div/span 时会先命中标题含「进阶/快速」的历史链接,
-       点开关变点开别对话,回读也读的是标题元素。Kimi 模式词先找
-       主区内文本全等的最小叶子(选中态样式在叶子上,点击冒泡到
-       开关处理层),历史/侧栏链接一律不认。 */
-    var qwMode = !!(words && (words.indexOf('进阶') >= 0 ||
-                                words.indexOf('快速') >= 0));
-    if (qwMode) {
-      var elsK = document.querySelectorAll('div, span, button, [role="button"]');
-      var bestK = null, bestAreaK = 1e18;
-      for (var iK = 0; iK < elsK.length && iK < 6000; iK++) {
-        var elK = elsK[iK];
-        if (!visible(elK) || words.indexOf(txt(elK)) < 0) continue;
-        if (elK.closest && elK.closest('a, aside, nav')) continue;
-        var rK = elK.getBoundingClientRect();
-        var areaK = rK.width * rK.height;
-        if (areaK > 0 && areaK < bestAreaK) { bestAreaK = areaK; bestK = elK; }
-      }
-      if (bestK) return bestK;
-    }
+    /* 千问开关只认整词精确(深度思考/联网搜索/任务模式),
+       历史标题含词不命中;先 composer/菜单浮层再全局精确 */
+    var exact460 = daExactEl460(words || []);
+    if (exact460) return exact460;
+    words = (words || []).filter(function (w) {
+      return String(w).length > 3;
+    });
+    if (!words.length) return null;
     var b = findByText(words);
-    if (b && qwMode && (b.tagName === 'A' ||
-        (b.closest && b.closest('a, aside, nav')))) b = null;
-    if (b) return b;
-    var els = document.querySelectorAll('div, span, button, [role="button"]');
-    var best = null, bestArea = 1e18;
-    for (var i = 0; i < els.length && i < 6000; i++) {
-      var el = els[i];
-      if (!visible(el)) continue;
-      if (qwMode && el.closest && el.closest('a, aside, nav')) continue;
-      var t = txt(el);
-      var hit = false;
-      for (var j = 0; j < words.length; j++)
-        if (t === words[j] || t.indexOf(words[j]) === 0 && t.length <= words[j].length + 4) hit = true;
-      if (!hit) continue;
-      var r = el.getBoundingClientRect();
-      var area = r.width * r.height;
-      if (area > 0 && area < bestArea) { bestArea = area; best = el; }
-    }
-    if (best && best.closest) {
-      var click = best.closest('button, [role="button"]');
-      /* 祖先钮文本已是「快速进阶」整段时不爬:点中心可能落到另一档,
-         toggleOn 也读不到单档选中态;叶子本体点击冒泡照样触发 */
-      if (click && (!qwMode || txt(click) === txt(best))) return click;
-    }
-    return best;
+    if (b && !(b.closest && b.closest('a, aside, nav'))) return b;
+    return null;
   }
   function toggleOn(el) {
     if (!el) return false;
-    var aria = (el.getAttribute && (el.getAttribute('aria-pressed') || el.getAttribute('aria-checked'))) || '';
+    var aria = (el.getAttribute && (el.getAttribute('aria-pressed') ||
+      el.getAttribute('aria-checked'))) || '';
     if (aria === 'true') return true;
     if (aria === 'false') return false;
-    /* Kimi 分段开关整钮文本=「快速进阶」时单档判定恒假,进阶永远
-       读成关:下钻到文本全等「进阶」的最小叶子读它自己的选中态 */
-    var ttBoth = txt(el);
-    if (ttBoth.indexOf('快速') >= 0 && ttBoth.indexOf('进阶') >= 0 &&
-        el.querySelectorAll) {
-      var subsK = el.querySelectorAll('div, span, button, [role="button"]');
-      var leafK = null, leafAreaK = 1e18;
-      for (var iK = 0; iK < subsK.length; iK++) {
-        if (txt(subsK[iK]) !== '进阶') continue;
-        var rK = subsK[iK].getBoundingClientRect
-          ? subsK[iK].getBoundingClientRect() : { width: 0, height: 0 };
-        var areaK = rK.width * rK.height;
-        if (areaK > 0 && areaK < leafAreaK) { leafAreaK = areaK; leafK = subsK[iK]; }
-      }
-      if (leafK) return toggleOn(leafK);
-    }
-    var cls = ' ' + ((el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className) || '') + ' ';
+    var cls = ' ' + ((el.className && el.className.baseVal !== undefined
+      ? el.className.baseVal : el.className) || '') + ' ';
     if (/[\s_-](active|selected|is-on|on)[\s_-]/i.test(cls)) return true;
     try {
       var st = daStyle346(el);
-      /* build229 Kimi快速/进阶选中态=黑粗体(非蓝):字重/深色判定,
-         否则进阶恒判关、点快速关不掉、回读误报未生效 */
-      var tt0 = txt(el);
-      if (tt0 === '进阶' || tt0 === '快速') {
-        var fw = parseInt(st.fontWeight, 10);
-        if (fw >= 600 || st.fontWeight === 'bold') return true;
-        var fc = (st.color || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-        if (fc && +fc[1] + +fc[2] + +fc[3] < 240) return true;
-        return false;
-      }
-      var bg = (st.backgroundColor || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-      if (bg && +bg[3] > +bg[1] + 18 && +bg[3] >= +bg[2]) return true; /* blue tint = on */
+      var bg = (st.backgroundColor || '')
+        .match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      if (bg && +bg[3] > +bg[1] + 18 && +bg[3] >= +bg[2]) return true;
       var fg = (st.color || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-      if (fg && +fg[3] > 120 && +fg[3] > +fg[1] + 40) return true; /* blue label = on */
-    } catch (e) {}
+      if (fg && +fg[3] > 120 && +fg[3] > +fg[1] + 40) return true;
+    } catch (e) { daDiag460('qw-toggleOn', e); }
     return false;
   }
   function clickEl(el) {
@@ -5059,7 +5164,6 @@
       .replace(/[?#].*$/, '').replace(/\/+$/, '');
     if (!id335 || id335 === 'muse-main' || id335 === '/' ||
         id335 === 'main' || /^[^/]+-main$/.test(id335) ||
-        /^idx_\d+_主聊天$/.test(id335) ||
         ['', '/home', '/index', '/new', '/chat', '/c', '/app',
          '/main', 'home', 'index', 'new', 'chat', 'app']
           .indexOf(path335) >= 0) {
@@ -5150,9 +5254,485 @@
     } else finish(false, 'unsupported', '此 AI 无删除入口');
   }
 
+
+  /* ===== build460 七AI自测修复 helper(逐家参数 DA460) ===== */
+  var DA460 = { pid: 'qianwen', name: '千问', home: 'https://www.qianwen.com/',
+    workLabel: '任务模式', video: 1, audio: 1,
+    convSel: 'a[href*="/chat"], [class*="history"] a[href], [class*="conversation"] a[href]',
+    isHome: function (p, q) { return p==='/'||p==='/chat'||p==='/chat/'; } };
+  var daDiagAt460 = {}, daMergeCache460 = { cid: '', list: [] },
+      daMergeAsstOffset460 = 0;
+  function daDiag460(stage, e) {
+    try {
+      var now = Date.now();
+      if (now - (daDiagAt460[stage] || 0) < 5000) return;
+      daDiagAt460[stage] = now;
+      post('diagnostic', 'build460 ' + DA460.pid + ' ' + stage + ' ' +
+        String((e && e.message) || e || '').slice(0, 180));
+    } catch (e460) {}
+  }
+  function daNorm460(s) {
+    return String(s == null ? '' : s)
+      .replace(/[\u200b\u200c\u200d\ufeff]/g, '')
+      .replace(/\s+/g, ' ').trim();
+  }
+  function daMeaningful460(s) { return daNorm460(s).length > 0; }
+  function daVisible460(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    try {
+      var r = el.getBoundingClientRect(), st = getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && st.display !== 'none' &&
+        st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0;
+    } catch (e) { daDiag460('visible', e); return false; }
+  }
+  function daBadScope460(el) {
+    return !!(el && el.closest && el.closest(
+      'aside, nav, [class*="sidebar"], [class*="side-bar"], ' +
+      '[class*="history"], [class*="conversation-item"], ' +
+      '[class*="conv-item"], [contenteditable="true"], textarea'));
+  }
+  /* 裸词/短词只认整词全等:历史标题含「工作/专家/Agent」不命中 */
+  function daExactEl460(words, root) {
+    if (!words || !words.length) return null;
+    var els = (root || document).querySelectorAll(
+      'button, [role="button"], [role="menuitem"], [role="option"], div, span');
+    var best = null, bestArea = 1e18;
+    for (var i = 0; i < els.length && i < 8000; i++) {
+      var el = els[i];
+      if (!daVisible460(el) || daBadScope460(el)) continue;
+      if (el.tagName === 'A') continue;
+      var fields = [daNorm460(el.innerText || el.textContent || ''),
+        daNorm460(el.getAttribute && el.getAttribute('aria-label')),
+        daNorm460(el.getAttribute && el.getAttribute('title'))];
+      var hit = false;
+      for (var j = 0; j < words.length && !hit; j++)
+        for (var k = 0; k < fields.length; k++)
+          if (fields[k] && fields[k] === daNorm460(words[j])) hit = true;
+      if (!hit) continue;
+      var r = el.getBoundingClientRect(), area = r.width * r.height;
+      if (area > 0 && area < bestArea) { bestArea = area; best = el; }
+    }
+    if (best && best.closest) {
+      var btn = best.closest('button, [role="button"], [role="menuitem"]');
+      if (btn && daNorm460(btn.innerText || btn.textContent || '') ===
+          daNorm460(best.innerText || best.textContent || '')) return btn;
+    }
+    return best;
+  }
+  function daClick460(el) {
+    if (!el) return false;
+    try { el.click(); return true; }
+    catch (e) { daDiag460('click', e); return false; }
+  }
+  function daMsgCount460() {
+    try {
+      if (typeof lastEntries !== 'undefined' && lastEntries)
+        return lastEntries.length;
+    } catch (e) {}
+    try {
+      if (typeof lastPostedCount431 !== 'undefined')
+        return lastPostedCount431;
+    } catch (e2) {}
+    return -1;
+  }
+  /* 新对话回读验证:路径归首页形态且消息归零才报 verified;
+     点了没生效明示后导航首页,不假报已开新对话 */
+  function daNewConv460(findBtn, homeUrl) {
+    var beforePath = location.pathname + location.search;
+    try { scrapeMessages(true); } catch (e) { daDiag460('new-scrape', e); }
+    setTimeout(function () {
+      var btn = null;
+      try { btn = findBtn ? findBtn() : null; }
+      catch (e2) { daDiag460('new-find', e2); }
+      var navigated = false;
+      if (btn && daClick460(btn)) {
+        post('diagnostic', 'build460 newConversation click ' + beforePath);
+      } else {
+        navigated = true;
+        post('error', '网页版没找到新对话入口，正在导航首页开新对话');
+        post('diagnostic', 'build460 newConversation navigate-home ' +
+          beforePath);
+        location.href = homeUrl || DA460.home;
+      }
+      var tries = 0;
+      (function poll460() {
+        setTimeout(function () {
+          try { scrapeMessages(true); }
+          catch (e3) { daDiag460('new-verify-scrape', e3); }
+          setTimeout(function () {
+            var cnt = daMsgCount460();
+            var home = DA460.isHome(location.pathname, location.search);
+            if (home && cnt === 0) {
+              post('diagnostic', 'newConversation-verified460 ' +
+                DA460.pid + ' path=' + location.pathname);
+              try { scrapeConversations(true); } catch (e4) {}
+              return;
+            }
+            if (++tries < 4) { poll460(); return; }
+            if (!navigated) {
+              navigated = true; tries = 0;
+              post('error', '新对话没验证通过（路径/消息未归零），正在导航首页');
+              location.href = homeUrl || DA460.home;
+              poll460(); return;
+            }
+            post('error', '新对话失败：已导航首页但消息未归零，请展开网页版确认');
+            try { scrapeConversations(true); } catch (e5) {}
+          }, 300);
+        }, 650);
+      })();
+    }, 250);
+  }
+  /* 清除全部滚动穷尽:滚历史容器到底+无新 id 两轮才算穷尽;
+     无可滚容器须两轮收集稳定;超时/步数满报未穷尽(partial) */
+  function daScrollEl460() {
+    var cands = document.querySelectorAll(
+      'aside, nav, [class*="sidebar"], [class*="side-bar"], ' +
+      '[class*="history"], [class*="conversation-list"], ' +
+      '[class*="chat-list"], [class*="scroll"]');
+    var best = null, bestScore = 0;
+    for (var i = 0; i < cands.length; i++) {
+      var el = cands[i];
+      if (!daVisible460(el)) continue;
+      var over = el.scrollHeight - el.clientHeight;
+      if (over < 40) continue;
+      var rows = 0;
+      try { rows = el.querySelectorAll(DA460.convSel).length; }
+      catch (e) { daDiag460('scroll-sel', e); }
+      var score = over + rows * 1000;
+      if (rows > 0 && score > bestScore) { bestScore = score; best = el; }
+    }
+    return best;
+  }
+  function daScrollExhaust460(done) {
+    var acc = {}, list = [];
+    function collect() {
+      try {
+        (daDelList334() || []).forEach(function (c) {
+          if (c && c.id && !acc[c.id]) { acc[c.id] = 1; list.push(c); }
+        });
+      } catch (e) { daDiag460('delete-collect', e); }
+    }
+    collect();
+    var sc = daScrollEl460();
+    if (!sc) {
+      setTimeout(function () {
+        var n = list.length; collect();
+        done(list.length === n, list);
+      }, 700);
+      return;
+    }
+    var steps = 0, stable = 0, lastCount = list.length;
+    (function tick() {
+      try {
+        sc.scrollTop = sc.scrollHeight;
+        sc.dispatchEvent(new Event('scroll', { bubbles: true }));
+      } catch (e) { daDiag460('delete-scroll', e); }
+      setTimeout(function () {
+        collect();
+        var atBottom = sc.scrollTop + sc.clientHeight >=
+          sc.scrollHeight - 4;
+        if (list.length === lastCount && atBottom) stable++;
+        else stable = 0;
+        lastCount = list.length;
+        if (stable >= 2) { done(true, list); return; }
+        if (++steps > 40) { done(false, list); return; }
+        tick();
+      }, 450);
+    })();
+  }
+  /* 附件逐家能力预检(桥侧第二道门):图/txt/文档/压缩/视频/
+     音频/个数/单件/总大小;明确不支持发送前明示 */
+  function daFileKind460(name, mime) {
+    var ext = String(name || '').split('.').pop().toLowerCase();
+    mime = String(mime || '').toLowerCase();
+    if (/^(png|jpe?g|gif|webp|heic|heif|bmp|svg|tiff?|avif)$/.test(ext) ||
+        mime.indexOf('image/') === 0) return 'image';
+    if (/^(txt|md|csv|json|log|xml|ya?ml|html?|tsv)$/.test(ext) ||
+        mime.indexOf('text/') === 0) return 'txt';
+    if (/^(pdf|docx?|xlsx?|pptx?|rtf|odt|ods|odp|epub)$/.test(ext))
+      return 'doc';
+    if (/^(zip|rar|7z|tar|gz|tgz)$/.test(ext)) return 'archive';
+    if (/^(mp4|mov|m4v|webm|mkv|avi)$/.test(ext) ||
+        mime.indexOf('video/') === 0) return 'video';
+    if (/^(mp3|m4a|wav|aac|ogg|opus|flac)$/.test(ext) ||
+        mime.indexOf('audio/') === 0) return 'audio';
+    if (/^(exe|msi|dmg|apk|ipa)$/.test(ext)) return 'exec';
+    return 'other';
+  }
+  function daCapErr460(files) {
+    files = files || [];
+    if (files.length > 10)
+      return DA460.name + '一次最多发10个附件，你选了' +
+        files.length + '个，没发送';
+    var total = 0;
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i] || {};
+      var name = f.name || '附件';
+      var size = f.size || (f.b64 ? f.b64.length * 0.75 : 0);
+      total += size;
+      if (size > 20 * 1024 * 1024)
+        return '「' + name + '」超过' + DA460.name +
+          '单件20MB上限，没发送';
+      var kind = daFileKind460(name, f.mime || f.type);
+      if (kind === 'video' && !DA460.video)
+        return DA460.name + '不支持发视频附件「' + name + '」，没发送';
+      if (kind === 'audio' && !DA460.audio)
+        return DA460.name + '不支持发音频附件「' + name + '」，没发送';
+      if (kind === 'exec')
+        return DA460.name + '不支持发安装包/可执行文件「' + name +
+          '」，没发送';
+    }
+    if (total > 24 * 1024 * 1024)
+      return '附件超过' + DA460.name + '总上限24MB，没发送';
+    return '';
+  }
+  function daAcceptOk460(input, f) {
+    var acc = String((input && input.getAttribute &&
+      input.getAttribute('accept')) || '').toLowerCase().trim();
+    if (!acc) return true;
+    var type = String((f && (f.mime || f.type)) || '').toLowerCase();
+    var ext = '.' + String((f && f.name) || '').split('.').pop()
+      .toLowerCase();
+    return acc.split(',').some(function (tok) {
+      tok = tok.trim();
+      return tok === '*/*' || (type && tok === type) ||
+        (type && tok.slice(-2) === '/*' &&
+         tok.slice(0, -1) === type.split('/')[0] + '/') ||
+        (tok.charAt(0) === '.' && tok === ext);
+    });
+  }
+  /* openAttachment 打分选入口:composer 近/accept 全兼容/
+     multiple 优先,头像/设置/历史/侧栏重罚,不点首个 input */
+  function daScoreInput460(input, files) {
+    if (!input || input.disabled) return -1e9;
+    var score = 0;
+    var sig = String(input.className || '') + ' ' +
+      ((input.getAttribute && (input.getAttribute('aria-label') || '')) || '') +
+      ' ' + ((input.getAttribute &&
+        (input.getAttribute('data-testid') || '')) || '');
+    if (/avatar|profile|头像|settings|设置/i.test(sig)) score -= 1000;
+    if (input.closest && input.closest(
+        'aside, nav, [class*="history"], [class*="sidebar"]'))
+      score -= 500;
+    var comp = document.querySelector(
+      'textarea, [contenteditable="true"]');
+    if (comp && input.closest && comp.closest) {
+      var form = comp.closest('form');
+      if (form && form.contains(input)) score += 500;
+      else {
+        try {
+          var a = comp.getBoundingClientRect(),
+              b = input.getBoundingClientRect();
+          var dist = Math.abs(a.top - b.top) + Math.abs(a.left - b.left);
+          score += Math.max(0, 300 - dist / 4);
+        } catch (e) {}
+      }
+    }
+    if (input.multiple) score += 50;
+    else if ((files || []).length > 1) score -= 400;
+    (files || []).forEach(function (f) {
+      score += daAcceptOk460(input, f) ? 300 : -400;
+    });
+    return score;
+  }
+  function daBestInput460(files) {
+    var inputs = document.querySelectorAll('input[type="file"]');
+    var best = null, bestScore = -1e9;
+    for (var i = 0; i < inputs.length; i++) {
+      var s = daScoreInput460(inputs[i], files);
+      if (s > bestScore) { bestScore = s; best = inputs[i]; }
+    }
+    return bestScore > -500 ? best : null;
+  }
+  function daOpenAttach460() {
+    var input = daBestInput460([]);
+    if (input) { daClick460(input); return; }
+    var attachSel = (typeof CFG !== 'undefined' && CFG.attachSelectors) || [];
+    var attachWords = (typeof CFG !== 'undefined' && CFG.attachWords) ||
+      ['上传文件', '添加文件', '附件', '上传', 'Attach', 'Upload'];
+    var ab = null;
+    try {
+      ab = (typeof qVisible === 'function' && attachSel.length)
+        ? qVisible(attachSel) : null;
+    } catch (e) { daDiag460('attach-sel', e); }
+    if (!ab) ab = daExactEl460(attachWords);
+    if (!ab) { post('error', '网页版没找到附件按钮'); return; }
+    daClick460(ab);
+    setTimeout(function () {
+      var f2 = daBestInput460([]);
+      if (f2) { daClick460(f2); return; }
+      var item = daExactEl460(['上传文件', '添加文件', '上传图片',
+        'Upload files', 'Add files', 'Upload', '文件', '图片']);
+      if (item) daClick460(item);
+      setTimeout(function () {
+        var f3 = daBestInput460([]);
+        if (f3) daClick460(f3);
+        else post('error', '网页版附件入口没打开文件选择（页面可能改版）');
+      }, 500);
+    }, 500);
+  }
+  /* 虚拟列表锚点合并:当前窗是缓存子集时补回窗外条目,
+     锚点=角色+正文前缀+附件名,顺序匹配防同文误并 */
+  function daAnchor460(m) {
+    return (m.role || '') + '|' +
+      daNorm460(m.content || '').slice(0, 120) + '|' +
+      (m.attachments || []).map(function (a) {
+        return (a.kind || '') + ':' + (a.name || '');
+      }).join(',');
+  }
+  function daMergeVirtual460(list, cid) {
+    if (!list || !list.length) {
+      daMergeCache460 = { cid: cid, list: [] };
+      daMergeAsstOffset460 = 0;
+      return list;
+    }
+    if (daMergeCache460.cid !== cid) {
+      daMergeCache460 = { cid: cid, list: list.slice() };
+      daMergeAsstOffset460 = 0;
+      return list;
+    }
+    var cache = daMergeCache460.list;
+    if (list.length >= cache.length) {
+      daMergeCache460.list = list.slice(0, 300);
+      daMergeAsstOffset460 = 0;
+      return list;
+    }
+    var pos = {}, i, j;
+    for (i = 0; i < cache.length; i++) {
+      var a = daAnchor460(cache[i]);
+      (pos[a] = pos[a] || []).push(i);
+    }
+    var first = -1, last = -1, matched = 0, cursor = -1;
+    for (j = 0; j < list.length; j++) {
+      var cands = pos[daAnchor460(list[j])] || [];
+      var hit = -1;
+      for (i = 0; i < cands.length; i++)
+        if (cands[i] > cursor) { hit = cands[i]; break; }
+      if (hit >= 0) {
+        if (first < 0) first = hit;
+        last = hit; cursor = hit; matched++;
+      }
+    }
+    if (matched < Math.min(3, list.length) || first < 0) {
+      daMergeCache460.list = list.slice(0, 300);
+      daMergeAsstOffset460 = 0;
+      return list;
+    }
+    var pre = cache.slice(0, first), post = cache.slice(last + 1);
+    var merged = pre.concat(list).concat(post).slice(0, 300);
+    daMergeAsstOffset460 = pre.filter(function (m) {
+      return m.role !== 'user';
+    }).length;
+    daMergeCache460.list = merged.slice();
+    if (pre.length || post.length)
+      daDiag460('virtual-merge', 'pre=' + pre.length +
+        ' post=' + post.length + ' cur=' + list.length);
+    return merged;
+  }
+  /* 生成增长推断:末条助手持续变长=生成中(停止钮漏认兜底),
+     稳定2.5s结束;新用户轮/切会话重置 */
+  function daGrowth460(messages, st) {
+    var cid = location.pathname, userN = 0, i;
+    for (i = 0; i < messages.length; i++)
+      if (messages[i].role === 'user') userN++;
+    var last = messages[messages.length - 1];
+    var len = last && last.role !== 'user'
+      ? (last.content || '').length + (last.thinking || '').length : 0;
+    var now = Date.now();
+    if (st.cid !== cid || st.userN !== userN) {
+      st.cid = cid; st.userN = userN; st.len = len;
+      st.until = 0; return false;
+    }
+    if (len > st.len && last && last.role !== 'user')
+      st.until = now + 2500;
+    st.len = len;
+    return now < (st.until || 0);
+  }
+  /* 原生选项卡解析:助手块内选项钮/芯片/卡片补进正文,
+     操作行与猜你想问建议不算选项 */
+  function daAppendOptions460(content, root) {
+    if (!root || !root.querySelectorAll) return content;
+    try {
+      var els = root.querySelectorAll(
+        'button, [role="button"], [class*="option"], ' +
+        '[class*="choice"], [class*="chip"], [data-testid*="option"]');
+      var lines = [], seen = {};
+      for (var i = 0; i < els.length && lines.length < 12; i++) {
+        var el = els[i];
+        if (!daVisible460(el)) continue;
+        if (el.closest && el.closest(
+            '[class*="suggest"], [class*="recommend"]')) continue;
+        var t = daNorm460(el.innerText || el.textContent || '');
+        if (!t || t.length > 300 || seen[t]) continue;
+        if (/猜你想问|^(复制|分享|朗读|重新生成|赞|踩|点赞|点踩|更多|展开|收起|发送|停止|Copy|Share|Like|Dislike|Regenerate|More actions|Try again)$/i
+              .test(t)) continue;
+        var cls = String(el.className || '') + ' ' +
+          ((el.getAttribute && (el.getAttribute('data-testid') || '')) || '');
+        var isOpt = /^(?:选项\s*)?[A-Ha-h]\s*[.、)）:：]\s*\S/.test(t) ||
+          (/option|choice/i.test(cls) && t.length <= 120);
+        if (!isOpt) continue;
+        seen[t] = 1;
+        if (daNorm460(content).indexOf(t) < 0) lines.push(t);
+      }
+      if (lines.length)
+        return (content ? content + '\n\n' : '') + lines.join('\n');
+    } catch (e) { daDiag460('options', e); }
+    return content;
+  }
+  /* 附件载荷统一:kind/name/url/cover/link/size/mime/blob/
+     oversized 字段齐全,原生不再猜缺省 */
+  function daMime460(name) {
+    var ext = String(name || '').split('.').pop().toLowerCase();
+    var map = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+      gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+      mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
+      mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav',
+      pdf: 'application/pdf', zip: 'application/zip',
+      txt: 'text/plain', md: 'text/markdown', csv: 'text/csv',
+      json: 'application/json', doc: 'application/msword',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xls: 'application/vnd.ms-excel',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      ppt: 'application/vnd.ms-powerpoint',
+      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+    return map[ext] || '';
+  }
+  function daNormAtts460(list) {
+    (list || []).forEach(function (m) {
+      (m.attachments || []).forEach(function (a) {
+        a.kind = a.kind || 'file';
+        a.name = a.name || (a.kind === 'image' ? '图片' :
+          a.kind === 'video' ? '视频' : '附件');
+        a.url = a.url || '';
+        a.cover = a.cover || '';
+        a.link = a.link || '';
+        a.size = a.size || '';
+        a.mime = a.mime || daMime460(a.name);
+        a.blob = !!a.blob;
+        a.oversized = !!a.oversized;
+      });
+    });
+    return list;
+  }
+
   var api = {
     cmd: function (name, args) {
       args = args || {};
+      var known460 = { refreshConversations:1, clickSide:1, playMsg:1,
+        fetchSources:1, scrapeMessages:1, diagnostic:1,
+        switchConversation:1, newConversation:1, send:1, sendWithFiles:1,
+        stop:1, regenerate:1, deleteAllConversations:1, cancelDeleteAll:1,
+        cancelDeleteAllConversations:1, deleteConversation:1,
+        renameConversation:1, search:1, setToggle:1, like:1,
+        dislikeFeedback:1, editResend:1, openAttachment:1 };
+      if (!known460[name]) {
+        post('cmdAck', { name: name, state: 'unknown', ok: false,
+          detail: '未知命令' });
+        return false;
+      }
+      if (name !== 'refreshConversations' && name !== 'scrapeMessages' &&
+          name !== 'diagnostic')
+        post('cmdAck', { name: name, state: 'accepted', ok: true });
       try {
         if (name === 'refreshConversations') {
           if (!checkLogin()) { scrapeConversations(true); scrapeSideItems(true); checkCloud(); }
@@ -5222,13 +5802,11 @@
           });
         }
         else if (name === 'newConversation') {
-          /* build313 清除/新对话逐家入口:点网页新对话钮,找不到
-             导航newURL/home;走哪条打diag证据不假报切新成功,
-             原生清除闩锁兜底旧表不复活。六桥统一。 */
-          var b = qVisible(CFG.newSelectors) || findByText(CFG.newWords);
-          post('diag', 'build313 newConversation ' + (b ? 'click' : 'navigate') + ' ' + location.pathname);
-          if (b) b.click(); else location.href = CFG.newURL || CFG.home;
-          setTimeout(function () { scrapeMessages(true); scrapeConversations(true); }, 1000);
+          daMergeCache460 = { cid: '', list: [] };
+          daNewConv460(function () {
+            return qVisible(CFG.newSelectors || []) ||
+              daExactEl460(CFG.newWords);
+          }, (CFG.newURL || CFG.home));
         }
         else if (name === 'send') { doSend(args.text || '', !!args.retry, '', false, args.turnId || ''); }
         else if (name === 'sendWithFiles') { sendWithFiles300(args); }
@@ -5245,7 +5823,7 @@
           var elR = entR ? blockAncestor(entR.el) : null;
           var doRegen = function () {
             var rb = elR ? findBtn(CFG.regenSelectors, CFG.regenWords, elR) : null;
-            if (!rb) rb = findBtn(CFG.regenSelectors, CFG.regenWords);
+            /* 操作行定位不退全局 */
             if (rb) { qwNewRound443(); clickEl(rb); post('diag', 'regen clicked'); }
             else post('error', '网页版没找到重新生成按钮（该条可能不支持）');
             setTimeout(function () { scrapeMessages(true); }, 800);
@@ -5287,12 +5865,7 @@
           }, 350);
         }
         else if (name === 'setToggle') {
-          var words = (!args.on && CFG.toggleOffWords && CFG.toggleOffWords[args.name]) || CFG.toggles[args.name] || [];
-          /* 关思考逻辑反修复:点的是「快速」(off钮),它被选中才=思考关,
-             期望态是!args.on;旧版拿toggleOn(快速)比args.on(false):
-             进阶选中时快速未选中=false==false不点,永远关不掉;
-             快速已选中时反而再点。invert时按off钮期望态判定,
-             回读优先读进阶钮真值,读不到才用off钮取反。 */
+          var words = CFG.toggles[args.name] || []; /* 千问开关整词,无快速/进阶分段 */
           var applyToggle = function (btn, invert) {
             var want = invert ? !args.on : !!args.on;
             if (toggleOn(btn) !== want) clickEl(btn);
@@ -5303,9 +5876,7 @@
               post('toggleState', { name: args.name, on: onNow, found: onNow === !!args.on });
             }, 400);
           };
-          var offBtn = (!args.on && args.name === 'thinking' && CFG.thinkingOffWords)
-            ? findToggle(CFG.thinkingOffWords) : null;
-          var btn = offBtn || findToggle(words);
+          var btn = findToggle(words);
           if (!btn) {
             var menu = findToggle(CFG.toggleMenuWords || []); /* build229 不拿上传钮当菜单 */
             if (menu) {
@@ -5319,12 +5890,11 @@
             }
             post('toggleState', { name: args.name, on: !!args.on, found: false }) /*build352 found=false报期望值,原生!on回滚旧态,报!args.on会假生效*/; return;
           }
-          applyToggle(btn, !!offBtn);
+          applyToggle(btn);
         }
         else if (name === 'like') {
           var ent = assistantEntry(args.index);
           var el = ent ? blockAncestor(ent.el) : null;
-          if (!el) { var ais = qAll(CFG.aiSelectors.concat(CFG.blockSelectors)); el = ais.els[args.index]; }
           var doLike = function () {
             var btn2 = el ? findBtn(args.dislike ? CFG.dislikeSelectors : CFG.likeSelectors,
                                     args.dislike ? CFG.dislikeWords : CFG.likeWords, el) : null;
@@ -5342,7 +5912,6 @@
              选类目->填字->提交;无弹窗的站只完成点踩,弹窗不透原生 */
           var ent2 = assistantEntry(args.index);
           var el2 = ent2 ? blockAncestor(ent2.el) : null;
-          if (!el2) { var ais2 = qAll(CFG.aiSelectors.concat(CFG.blockSelectors)); el2 = ais2.els[args.index]; }
           var db = el2 ? findBtn(CFG.dislikeSelectors, CFG.dislikeWords, el2) : null;
           if (!db) { post('error', '网页版没找到踩按钮'); return; }
           clickEl(db);
@@ -5404,59 +5973,13 @@
             }, 500);
           } else post('error', '网页版没找到编辑按钮（该消息可能不支持编辑）');
         }
-        else if (name === 'openAttachment') {
-          /* qw443 旧版点全局第一个 file input,可能是头像/
-             设置上传,选完文件传错地方。改用附件入口打分
-             (输入区内优先、头像/历史排除),低分入口不点;
-             附件钮只在输入区 scope 内找,不点消息区卡片 */
-          var bestOpen443 = qwBestFileInput443([]);
-          if (bestOpen443.input && bestOpen443.score > -500) {
-            bestOpen443.input.click(); return;
-          }
-          var scopeOpen443 = qwComposerScope431();
-          var ab = scopeOpen443
-            ? findBtn(CFG.attachSelectors, CFG.attachWords,
-                scopeOpen443)
-            : null;
-          if (ab && qwInHistory431(ab)) ab = null;
-          if (ab) {
-            ab.click();
-            setTimeout(function () {
-              var b2 = qwBestFileInput443([]);
-              if (!b2.input || b2.score <= -500) {
-                /* 菜单项只认浮层内的精确词,不点历史会话标题 */
-                var item = null;
-                var menuEls443 = document.querySelectorAll(
-                  'button, [role="button"], a, div, span');
-                var menuWords443 = ['上传文件', '添加文件',
-                  'Upload files', 'Add files', 'Upload', '文件'];
-                for (var mi443 = 0; mi443 < menuEls443.length;
-                     mi443++) {
-                  var me443 = menuEls443[mi443];
-                  if (!visible(me443) || qwInHistory431(me443))
-                    continue;
-                  if (menuWords443.indexOf(
-                        txt(me443).replace(/\s+/g, '')) < 0 &&
-                      menuWords443.indexOf(txt(me443)) < 0)
-                    continue;
-                  if (!inMenuOverlay(me443)) continue;
-                  item = me443; break;
-                }
-                if (item) item.click();
-                setTimeout(function () {
-                  var b3 = qwBestFileInput443([]);
-                  if (b3.input && b3.score > -500) b3.input.click();
-                  else post('error', '网页版附件入口没打开文件选择（页面可能改版）');
-                }, 500);
-                return;
-              }
-              b2.input.click();
-            }, 500);
-          } else post('error', '网页版没找到附件按钮');
-        }
+        else if (name === 'openAttachment') { daOpenAttach460(); }
       } catch (e) {
         post('error', '网页桥执行出错：' + (e && e.message ? e.message : e));
+        post('cmdAck', { name: name, state: 'failed', ok: false,
+          detail: String((e && e.message) || e).slice(0, 180) });
       }
+      return true;
     }
   };
   window.__daBridge = api;
