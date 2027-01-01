@@ -394,11 +394,11 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 #chatMusicBtn:active{transform:scale(.88)}
 #chatMusicBtn.playing{color:var(--acc)}
 /* 旋转常驻动画+暂停冻结角度(旧版摘类即跳回0度);transform 走合成层 */
-#chatMusicBtn svg{animation:discSpin 3.2s linear infinite paused}
+#chatMusicBtn svg{animation:discSpin 12s linear infinite paused} /* 30°/s 与胶囊/播放页统一,暂停冻结角度 */
 #chatMusicBtn.playing svg{animation-play-state:running;will-change:transform}
 #chatMusicBtn .chatCover{width:34px;height:34px;border-radius:50%;object-fit:cover;display:none;
   box-shadow:0 2px 8px rgba(0,0,0,.28),inset 0 0 0 1px rgba(255,255,255,.25);
-  animation:discSpin 8s linear infinite paused}
+  animation:discSpin 12s linear infinite paused}
 #chatMusicBtn.hasCover .chatCover{display:block}
 #chatMusicBtn.hasCover svg{display:none}
 #chatMusicBtn.playing .chatCover{animation-play-state:running;will-change:transform}
@@ -1164,7 +1164,8 @@ html[data-mode="dark"] .trayChip{color:var(--acc)}
 .deskDisc{width:23cqw;height:23cqw;margin:2.6cqw auto 0;border-radius:50%;position:relative;
   background:radial-gradient(circle,#26282c 0 58%,#101114 59% 100%);
   box-shadow:0 2cqw 5cqw rgba(0,0,0,.30),inset 0 0 0 .4cqw rgba(255,255,255,.10);
-  display:grid;place-items:center;animation:deskSpin 14s linear infinite}
+  display:grid;place-items:center;animation:deskSpin 12s linear infinite paused} /* 30°/s,暂停冻结 */
+.deskDisc.playing{animation-play-state:running}
 .deskDisc .icwrap{width:13.5cqw;height:13.5cqw;border-radius:50%;overflow:hidden}
 .deskDisc .discNote{width:13.5cqw;height:13.5cqw;border-radius:50%;display:grid;place-items:center;
   background:linear-gradient(145deg,#ffe9c9,#ffd3e0);font-size:6.5cqw;color:#8a5a2b}
@@ -3715,7 +3716,7 @@ function go(id,opts={}){
      pointerup 可能落到顶部胶囊或 Chat 唱片上;切屏后 550ms 内不
      进播放器,在途胶囊轻点作废,原生待呈现重试一并取消,免得在
      新界面突然弹播放器。手动点胶囊打开不受影响(550ms 后正常)。 */
-  _screenGen++;suppressPlayerOpen(550);
+  _screenGen++;suppressPlayerOpen(380);
   if(id!==prev)bridge({action:"codaOpenCancel"},{quiet:true});
   let restoreScroll=opts.restoreScroll;
   if(!opts.back&&id!==prev){
@@ -6935,7 +6936,7 @@ function renderDesktop(){
       <div>
         <div class="deskWLTime" id="deskWLTime">${deskClockText()}</div>
         <div class="deskWLDate">${now.getMonth()+1}月${now.getDate()}日<br>${wk}</div>
-        <div class="deskDisc">${coda&&coda.cover?
+        <div class="deskDisc${coda&&coda.playing?" playing":""}">${coda&&coda.cover?
           `<span class="icwrap" style="background:url(${esc(JSON.stringify(coda.cover))}) center/cover"></span>`
           :all[0]?packIconHTML(all[0]):`<span class="discNote">♪</span>`}</div>
         <div class="deskWLCtrl">
@@ -7991,7 +7992,7 @@ function renderChat(){
   msgsEl.addEventListener("touchcancel",touchDone,{passive:true});
   msgsEl.addEventListener("wheel",()=>{cancelAnimationFrame(followRaf);followRaf=0;
     const box=$("#msgs");if(box)syncFollowFromPos(box);},{passive:true});
-  $("#chatMusicBtn").onclick=()=>{if(WEBPLAY.playing&&!MUSIC.playing)
+  $("#chatMusicBtn").onclick=()=>{if(WEBPLAY.playing&&!MUSIC.playing&&!(typeof CODA!=="undefined"&&CODA))
       bridge({action:"musicWebRestore"},{preview:"需在 App 内打开"});else openPlayer("chatDisc");};
   syncChatMusic();
   /* 收起键盘:输入栏旁按钮 + 聊天区下滑;blur 后 kb-open 解除,Dock 随之恢复 */
@@ -8991,6 +8992,8 @@ function attHTML(atts){
       cells+=`<button class="attCell" data-att="${esc(url)}" data-video="1" data-kind="video" data-name="${name}" data-cover="${esc(cover)}" data-link="${esc(link)}"${dimAttr}>${cover?`<img loading="lazy" src="${esc(cover)}" alt="">`:(url?`<video muted playsinline preload="metadata" src="${esc(url)}#t=0.1"></video>`:"")}<span class="attPlay">${ic("play",30)}</span><span class="attName">${name}</span></button>`;
     else if(kind==="audio"&&url)
       rest+=`<audio class="attAudio" controls preload="metadata" title="${name}" src="${esc(url)}" data-lp-url="${esc(url)}" data-lp-kind="audio" data-lp-name="${name}"></audio>`;
+    else if(a.oversized)
+      cells+=`<div class="attCell"><span class="attWait">${name}<br>图片太大，没法内嵌预览${link?"，点下载原图":"，可在网页版打开"}</span></div>`;
     else if(a.blob||wasPh443||(typeof a.url==="string"&&a.url.startsWith("blob:")))
       cells+=`<div class="attCell"><span class="attWait">${name}<br>转换中，稍后再看</span></div>`;
     else if(url){
@@ -9562,7 +9565,7 @@ function syncSendBtn(){
     btn.innerHTML=ic("stop",16);btn.setAttribute("aria-label","停止生成");}
   else{btn.classList.remove("stop");btn.innerHTML=ic("up",18);
     btn.setAttribute("aria-label","发送");
-    btn.disabled=!((input&&input.value.trim())||TRAY.n>0);}
+    btn.disabled=!((input&&input.value.replace(/[\u200b\u200c\u200d\ufeff]/g,"").trim())||TRAY.n>0);}
 }
 function setThinking(v){
   state.thinking=v;syncAIChrome();syncChatHead();syncSendBtn();
@@ -9594,9 +9597,10 @@ function sendChat(){
   if(chatSession){toast(chatSession.stopPending
     ?"正在停止，请稍候":"正在回复，点停止按钮可中断");return;}
   const input=$("#chatInput");if(!input)return;
-  const rawText=input.value,text=rawText.trim();
+  const rawText=input.value,
+    text=rawText.replace(/[\u200b\u200c\u200d\ufeff]/g,"").trim();
   const useTray=TRAY.n>0;
-  if(!text&&!useTray)return;
+  if(!text&&!useTray){toast("消息是空的，没有发送");return;}
   /* build431 假成功修复:桥不存在时不清空输入/附件、不落
      已发送气泡,内容原样留着。桥发送失败走 rollback 同理。 */
   if(!hasBridge()){toast("需在 App 内使用 Chat，内容已保留");return;}
@@ -10097,9 +10101,12 @@ function renderQuick(){
     const on=(q[3]==="deepThink"&&tg.thinking)||(q[3]==="webSearch"&&tg.web)||(q[3]==="workMode"&&tg.work);
     const unsup=(q[3]==="deepThink"&&!sup[0])||(q[3]==="webSearch"&&!sup[1])||(q[3]==="workMode"&&!sup[2]);
     const badge=(q[3]==="deepThink"||q[3]==="webSearch"||q[3]==="workMode")
-      ?`<span class="qkState">${unsup?"不支持":on?"开":"关"}</span>`:"";
+      ?`<span class="qkState">${unsup?"没有此开关":on?"开":"关"}</span>`:"";
+    const qLabel=q[3]==="workMode"?(sup[2]?workLabel():"没有工作模式")
+      :q[3]==="deepThink"?(state.ai==="kimi"?"进阶模式":"深度思考")
+      :q[3]==="webSearch"?(state.ai==="deepseek"?"智能搜索":"联网搜索"):q[2];
     return `<button class="qk${on?" on":""}${unsup?" unsupported":""}" data-i="${i}" style="--i:${i}">
-      ${badge}<span class="qic" style="--c:${quickColor(q)}">${ic(q[0],20)}</span>${esc(q[2])}</button>`;}).join("");
+      ${badge}<span class="qic" style="--c:${quickColor(q)}">${ic(q[0],20)}</span>${esc(qLabel)}</button>`;}).join("");
   grid.querySelectorAll(".qk").forEach(btn=>{
     let timer=0,dragging=false,moved=false,sx=0,sy=0,overIdx=-1,lastP=0;
     const ghost=$("#dragGhost");
@@ -11365,16 +11372,25 @@ function preloadMiniCover(cover){
       mc.style.backgroundSize="cover";
       mc.style.backgroundPosition="center";}};
   im.onload=done;
-  im.onerror=()=>{if(_miniCoverPending===cover)_miniCoverPending="";};
+  im.onerror=()=>{if(_miniCoverPending!==cover)return;
+    if(!im.dataset.retried){im.dataset.retried="1";
+      setTimeout(()=>{if(_miniCoverPending===cover)
+        im.src=cover+(cover.includes("?")?"&":"?")+"_r=1";},800);}
+    else _miniCoverPending="";};
   im.src=cover;
 }
 window.__onNativeCoda=d=>{
   const prev=CODA;CODA=d||null;
   if(!CODA){_miniCoverShown="";_miniCoverPending="";
     if(prev)renderMini();return;}
+  if(!CODA.cover&&_miniCoverShown){_miniCoverShown="";_miniCoverPending="";
+    const mc=$("#miniCover");if(mc)mc.style.backgroundImage="";}
   preloadMiniCover(CODA.cover||"");
-  if(!prev||prev.title!==CODA.title||prev.playing!==CODA.playing
-     ||prev.cover!==CODA.cover){renderMini();return;}
+  if(!prev||prev.title!==CODA.title||prev.artist!==CODA.artist
+     ||prev.playing!==CODA.playing||prev.cover!==CODA.cover
+     ||prev.dur!==CODA.dur||prev.favorite!==CODA.favorite
+     ||prev.ended!==CODA.ended||prev.songKey!==CODA.songKey){
+    renderMini();return;}
   const sub=$("#miniSub"),mp=$("#miniProg i");
   if(sub)sub.textContent=(CODA.artist||"Coda")+" · "+fmtT(CODA.pos)+" / "+fmtT(CODA.dur);
   if(mp)mp.style.width=(CODA.dur?Math.min(100,CODA.pos/CODA.dur*100):0)+"%";
@@ -11609,14 +11625,17 @@ function vinylFrame(now){
   if(!spinning&&Math.abs(vinylW)<.01){vinylLast=now;return;}
   const dt=Math.min(.05,(now-(vinylLast||now))/1000);vinylLast=now;
   if(!vinylGrab){
-    const target=spinning?.55*Math.PI*2:0;
-    const k=spinning?1.6:(Math.abs(vinylW)>target?2.2:1.6);
+    /* 转速统一 30°/s(一圈12秒),与 Chat 唱片/桌面唱片/播放页同速 */
+    const target=spinning?Math.PI/6:0;
+    const k=spinning?1.6:2.2;
     vinylW+=(target-vinylW)*(1-Math.exp(-dt*k));
+    if(!spinning&&Math.abs(vinylW)<.005)vinylW=0; /* 刹停冻结角度 */
     vinylAng+=vinylW*dt;
   }
   const deg=(vinylAng*180/Math.PI).toFixed(2);
-  if(spinning){if(!_mcEl||!_mcEl.isConnected)_mcEl=$("#miniCover");
-    if(_mcEl)_mcEl.style.transform=`rotate(${deg}deg)`;}
+  /* 刹车期也写 transform:暂停冻结在当前角度,续播不跳角 */
+  if(!_mcEl||!_mcEl.isConnected)_mcEl=$("#miniCover");
+  if(_mcEl)_mcEl.style.transform=`rotate(${deg}deg)`;
 }
 requestAnimationFrame(vinylFrame);
 let _playerOpenAt=0;
@@ -11624,7 +11643,7 @@ let _playerOpenAt=0;
    胶囊 DOM 重建后合成 click/pointerup 可能落到歌名区被当成
    点胶囊,造成切歌自动进播放界面。切歌后 900ms 内不进。 */
 let _playerSuppressUntil=0;
-function suppressPlayerOpen(ms=900){
+function suppressPlayerOpen(ms=380){
   _playerSuppressUntil=Math.max(_playerSuppressUntil,Date.now()+ms);}
 function openPlayer(src){
   if(Date.now()<_playerSuppressUntil){
@@ -11637,10 +11656,17 @@ function openPlayer(src){
   /* 有弹窗/抽屉/搜歌开着时点胶囊:先收弹窗再进播放器,
      旧版静默丢弃,用户点了没反应以为坏了 */
   if(overlayOpen())closeOverlays();
+  /* 键盘开着进播放器:主动收键盘并清 kb-open,回来不残留
+     (原生 h=0 帧随后校准几何;explicitHide 防自动恢复焦点) */
+  window.__kbExplicitHide=true;
   if(document.activeElement&&document.activeElement.blur)
-    document.activeElement.blur(); /* 键盘开着进播放器,回来不残留 */
+    document.activeElement.blur();
+  if(typeof kbOpen!=="undefined"&&kbOpen){kbOpen=false;
+    document.body.classList.remove("kb-open");}
+  setTimeout(()=>{window.__kbExplicitHide=false;},900);
   const now=Date.now();if(now-_playerOpenAt<500)return;_playerOpenAt=now;
-  const entryEl=src==="chatDisc"?$("#chatMusicBtn"):$("#searchPill");
+  const entryEl=src==="chatDisc"?$("#chatMusicBtn")
+    :src==="bell"?$("#msgBtn"):$("#searchPill");
   const r=entryEl?entryEl.getBoundingClientRect():null;
   bridge({action:"codaOpen",x:r?r.x:0,y:r?r.y:0,w:r?r.width:0,h:r?r.height:0},
     {preview:"需在 App 内打开 Coda 播放器"});
