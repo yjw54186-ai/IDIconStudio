@@ -284,11 +284,13 @@ enum IDMCodec {
 
     static func deflate(_ bytes: [UInt8]) -> [UInt8] {
         var dst = [UInt8](repeating: 0, count: bytes.count + 64)
+        let dstCount = dst.count
+        let srcCount = bytes.count
         let written = bytes.withUnsafeBufferPointer { src in
             dst.withUnsafeMutableBufferPointer { d in
                 compression_encode_buffer(
-                    d.baseAddress!, dst.count,
-                    src.baseAddress!, bytes.count,
+                    d.baseAddress!, dstCount,
+                    src.baseAddress!, srcCount,
                     nil, COMPRESSION_ZLIB)
             }
         }
