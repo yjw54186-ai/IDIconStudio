@@ -68,7 +68,12 @@ replace_once(
         #endif
     }
 
-    private func publish() {
+    // forceSuppress447:willResignActive 通知时 applicationState 仍是
+    // .active(状态在通知后才变 inactive),只看状态会误判前台抑制、
+    // 直接 return,控制中心/锁屏转场永远拿不到信息=未在播放+无封面。
+    // 观察者按通知名强制:resign/background 强制发布,enterForeground/
+    // becomeActive 强制抑制;其余调用(nil)才看 applicationState。
+    private func publish(forceSuppress: Bool? = nil) {
         let center = MPNowPlayingInfoCenter.default()
         if info.isEmpty {
             // 无曲目:与上游 clear() 一致,信息与状态一起清。
@@ -77,7 +82,7 @@ replace_once(
             center.playbackState = .stopped
             return
         }
-        if suppressForForeground {
+        if forceSuppress ?? suppressForForeground {
             // 前台只撤信息、只撤一次;不写 .stopped(歌还在播,写了
             // 系统可能收回 Now Playing 归属,退后台点岛目标不稳),
             // 也不每秒 tick 反复写 nil 搅动灵动岛状态。缓存 info
@@ -118,8 +123,14 @@ replace_once(
                      UIApplication.willResignActiveNotification,
                      UIApplication.didEnterBackgroundNotification] {
             NotificationCenter.default.addObserver(
-                forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.publish() }
+                forName: name, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    // resign 时状态仍 .active,必须按通知名强制发布,
+                    // 暂停也保留标题+封面,控制中心不显示未在播放。
+                    let suppress = note.name == UIApplication.willEnterForegroundNotification
+                        || note.name == UIApplication.didBecomeActiveNotification
+                    self?.publish(forceSuppress: suppress)
+                }
             }
         }
         #endif

@@ -380,6 +380,9 @@ public enum IDDawnPlayerBridge {
             // 直接铺渲染背景,不再先灰一帧等异步加载。
             DawnCoverArtCache.prewarm(key: pic)
         }
+        let lyricLines = p.lyrics?.lines ?? []
+        let lyricIdx = p.lyrics?.activeIndex(at: p.progress) ?? -1
+        let lyricLine = lyricLines.indices.contains(lyricIdx) ? lyricLines[lyricIdx].text : ""
         let obj: [String: Any] = [
             "title": t.name,
             "artist": t.artistNames,
@@ -389,10 +392,25 @@ public enum IDDawnPlayerBridge {
             "dur": p.duration > 0 ? p.duration : t.duration,
             "cover": pic.resizedImageURL(128)?.absoluteString ?? pic,
             "provider": AccountStore.shared.provider.rawValue,
+            "lyric": lyricLine,
+            "favorite": favoriteKeys.contains("\(t.name)|\(t.artistNames)"),
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: obj),
               let s = String(data: data, encoding: .utf8) else { return "" }
         return s
+    }
+    // 锁屏星标收藏:本地收藏集持久化(平台收藏接口无单曲 toggle,
+    // 不假装同步平台);stateJSON 回读 favorite 显示实心星。
+    private static var favoriteKeys: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "id.player.favorites") ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "id.player.favorites") }
+    }
+    public static func toggleFavoriteCurrent() {
+        guard let t = PlayerService.shared.currentTrack else { return }
+        var keys = favoriteKeys
+        let k = "\(t.name)|\(t.artistNames)"
+        if keys.contains(k) { keys.remove(k) } else { keys.insert(k) }
+        favoriteKeys = keys
     }
     public static func toggle() {
         PlayerService.shared.togglePlayPause()

@@ -83,6 +83,23 @@ public final class IDCodaBridge: NSObject {
         // 只保留进后台两件事:作废待呈现重试(防回前台补弹)、同步
         // Live Activity 状态。回前台/激活不再布防、不再自动开播放器,
         // 播放器只由精确入口(Link/widgetURL/NSUserActivity/手动点开)呈现。
+        // 锁屏/灵动岛按钮(LiveActivityIntent 在主 App 执行发通知)
+        NotificationCenter.default.addObserver(
+            forName: IDPlayerIntentAction.notification,
+            object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                switch note.userInfo?["action"] as? String {
+                case "toggle": IDDawnPlayerBridge.toggle()
+                case "next": IDDawnPlayerBridge.next()
+                case "prev": IDDawnPlayerBridge.prev()
+                case "favorite": IDDawnPlayerBridge.toggleFavoriteCurrent()
+                case "airplay": presentFromURL()
+                default: break
+                }
+                IDLiveActivityManager.sync(
+                    stateJSON: IDDawnPlayerBridge.stateJSON())
+            }
+        }
         NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil, queue: .main) { _ in
@@ -196,6 +213,12 @@ public final class IDCodaBridge: NSObject {
             // 岛上是带 widgetURL 的活动而非系统 Now Playing。
             IDLiveActivityManager.sync(stateJSON: json)
             return json
+        }
+    }
+    @objc public static func toggleFavorite() {
+        Task { @MainActor in
+            IDDawnPlayerBridge.toggleFavoriteCurrent()
+            IDLiveActivityManager.sync(stateJSON: IDDawnPlayerBridge.stateJSON())
         }
     }
     @objc public static func toggle() {
