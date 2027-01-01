@@ -355,7 +355,7 @@ static int storeExportIdSnapshot(void) {
     storeDynStr(dp,
         CE_UTF8_BOM
         "=== App 名称 -> Bundle ID 清单（累计） ===\n"
-        "数据来源：IDIconStudio 2.6 数据库导出快照（SQLite 为唯一真源）\n"
+        "数据来源：IDIconStudio 1.0 数据库导出快照（SQLite 为唯一真源）\n"
         "说明：本文件由数据库自动生成，手改不会回读；增删请在 App 内操作\n"
         "#\t输入名称\tBundle ID\t商店 App 名\t开发者\t版本\t匹配度\t区服\n"
         "------------------------------------------------------------\n");
@@ -381,7 +381,7 @@ static int storeExportBindingSnapshot(void) {
     storeDynStr(&d,
         CE_UTF8_BOM
         "# 图标绑定映射（只记录 Bundle ID → 原图标文件；图标包里的文件不会被改名或删除）\n"
-        "# 本文件由 IDIconStudio 2.6 数据库自动生成，手改不会回读\n"
+        "# 本文件由 IDIconStudio 1.0 数据库自动生成，手改不会回读\n"
         "# Bundle ID\t源图标路径\n");
     int listRc = ids_binding_list(g_store, "", storeSnapBindCb, &d);
     char path[MAX_PATH];

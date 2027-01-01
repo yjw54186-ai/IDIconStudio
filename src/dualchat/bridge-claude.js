@@ -531,6 +531,7 @@
     var nameHits = 0;
     (files || []).forEach(function (f) {
       var name = flat(String(f.name || '').replace(/\.[^.]+$/, ''));
+      if (name.length > 10) name = name.slice(0, 10); /* chip文件名截断 */
       if (name && now.text.indexOf(name) >= 0 &&
           before.text.indexOf(name) < 0) nameHits++;
       else if (name && now.text.indexOf(name) >= 0 &&
@@ -541,9 +542,11 @@
     var scope = now.scope;
     var uploading = false;
     if (scope && scope.querySelector) {
-      uploading = !!scope.querySelector(
-        '[role="progressbar"], [aria-busy="true"], ' +
-        '[class*="uploading"], [class*="progress"], [class*="spinner"]') ||
+      uploading = all('[role="progressbar"], [aria-busy="true"], ' +
+        '[class*="uploading"], [class*="progress"], [class*="spinner"]',
+        scope).some(function (el) { var r = rect(el), cs = style(el);
+          return r.width > 0 && r.height > 0 &&
+            cs.display !== 'none' && cs.visibility !== 'hidden'; }) ||
         /上传中|uploading/i.test(scope.textContent || '');
     }
     return { found: nameHits >= (files || []).length ||
@@ -751,6 +754,9 @@
     /* build431 等附件chip确认+上传完成再发:chip未现/上传未完
        超时明示失败,不发文本冒充带附件成功。 */
     var waitStarted431 = Date.now();
+    var stable431 = 0, diagAt431 = 0;
+    diag('build440 sendWithFiles files=' + files.length +
+      ' names=' + files.map(function (f) { return f.name; }).join(','));
     (function waitReady() {
       var ev431 = chipEvidence431(files, chipBefore431);
       var exactBtn = null;
@@ -759,7 +765,21 @@
         if (/^(发送|发送消息|send( message)?)$/i.test(lb)) exactBtn = b;
       });
       var btnWait431 = exactBtn && btnDisabled(exactBtn);
-      if (ev431.found && !ev431.uploading && !btnWait431) {
+      if (Date.now() - diagAt431 > 2000) { diagAt431 = Date.now();
+        diag('build440 chipWait found=' + (ev431.found ? 1 : 0) +
+          ' nameHits=' + ev431.nameHits + ' generic=' + ev431.generic +
+          ' uploading=' + (ev431.uploading ? 1 : 0) +
+          ' btnWait=' + (btnWait431 ? 1 : 0)); }
+      /* 部分确认稳定放行:Muse可能合并chip/截断文件名,2件只
+         显1件证据时旧版等满15s整条不发=没回复。证据>=1且不
+         上传、发送钮可用、稳定3拍即发,真未收下由发送验证兜底。 */
+      var partial431 = (ev431.nameHits >= 1 || ev431.generic >= 1) &&
+        !ev431.uploading && !btnWait431;
+      stable431 = partial431 ? stable431 + 1 : 0;
+      if ((ev431.found || stable431 >= 3) &&
+          !ev431.uploading && !btnWait431) {
+        diag('build440 chipReady found=' + (ev431.found ? 1 : 0) +
+          ' stable=' + stable431);
         if (args.text) { doSend(args.text, false, sig347, true); return; }
         var beforeList431 = scrapeCore().list;
         var beforeUsers431 = beforeList431.filter(function (m) {
@@ -801,6 +821,9 @@
         return;
       }
       if (Date.now() - waitStarted431 > 15000) {
+        diag('build440 chipTimeout nameHits=' + ev431.nameHits +
+          ' generic=' + ev431.generic +
+          ' uploading=' + (ev431.uploading ? 1 : 0));
         daSendRelease347(sendKey347);
         post('sendResult', { ok: false, method: 'attachment-unconfirmed',
           detail: ev431.found

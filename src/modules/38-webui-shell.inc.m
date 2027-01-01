@@ -530,17 +530,38 @@ static void wuiInjectStats(void) {
         wuiJsonEscape(ecur, sizeof(ecur), g_packName[g_curPack]);
         snprintf(curJson, sizeof(curJson), "\"%s\"", ecur);
     } else snprintf(curJson, sizeof(curJson), "null");
-    char js[1536];
+    /* 当前版本只认已安装包的 Bundle 信息,网页禁止再写死 build:
+       旧版 UPD_BUILD 随源码提前涨到 439,装机 435 也误报当前 439
+       且把 439 当已最新版不提示更新。 */
+    char eVer[128], eBuild[128];
+    const char *appVer = "", *appBuild = "";
+    { id_t bun = m0(K("NSBundle"), "mainBundle");
+      id_t info = bun ? m0(bun, "infoDictionary") : NULL;
+      if (info) {
+          id_t v = m1(info, "objectForKey:",
+                      ns("CFBundleShortVersionString"));
+          id_t b = m1(info, "objectForKey:", ns("CFBundleVersion"));
+          appVer = utf8(v);
+          if (!appVer[0] && v && respondsTo(v, "description"))
+              appVer = utf8(m0(v, "description"));
+          appBuild = utf8(b);
+          if (!appBuild[0] && b && respondsTo(b, "description"))
+              appBuild = utf8(m0(b, "description"));
+      } }
+    wuiJsonEscape(eVer, sizeof(eVer), appVer);
+    wuiJsonEscape(eBuild, sizeof(eBuild), appBuild);
+    char js[1792];
     snprintf(js, sizeof(js),
              "window.__STATS__={dbN:%d,pendN:%d,iconN:%d,missN:%d,vpnN:%d,"
              "themeColor:\"%s\",themeMode:\"%s\",tab:%d,seedLoaded:%d,"
              "packCount:%d,curPack:%s,themeCustom:\"%s\","
-             "themeColorIdx:%d};\n",
+             "themeColorIdx:%d,appVersion:\"%s\",appBuild:\"%s\"};\n",
              g_dbN < 0 ? 0 : g_dbN, g_pendN < 0 ? 0 : g_pendN,
              g_iconN < 0 ? 0 : g_iconN, g_missN < 0 ? 0 : g_missN,
              vpnNodeCount(),
              hex, wuiThemeModeStr(), g_newTab, g_wuiSeedLoaded,
-             g_packN < 0 ? 0 : g_packN, curJson, customHex, webIdx);
+             g_packN < 0 ? 0 : g_packN, curJson, customHex, webIdx,
+             eVer, eBuild);
     wuiEval(js);
 }
 /* 包+统计一起刷新(packsScan 先行,__STATS__.packCount/curPack 才准);
@@ -4099,25 +4120,30 @@ static const char *kDyScript =
 "   按批准预览图独立成屏,液态玻璃+主题色跟随;玻璃样式参数借鉴 Dou Lite(yc2334756386-tech/Dou-Lite,MIT):面板悬浮视频上透背景、半透明+边缘高光;数据全部从抖音\n"
 "   网页 DOM 抓取/驱动,抓不到诚实提示并保留网页原页面入口。 ===== */\n"
 "var CSS=[\n"
-"\"html.dyPure header,html.dyPure nav,html.dyPure aside,\",\n"
+"\"html.dyPure header,html.dyPure nav{opacity:0!important;pointer-events:none!important}\",\n"
+"\"html.dyPure aside,\",\n"
 "\"html.dyPure [class*='right-container'],html.dyPure [class*='video-info'],\",\n"
 "\"html.dyPure [class*='author-card'],html.dyPure [class*='bottom-bar'],\",\n"
 "\"html.dyPure [class*='tab-bar'],html.dyPure [data-e2e='feed-active-video'] [class*='action'],\",\n"
 "\"html.dyPure [class*='sidebar'],html.dyPure [class*='side-bar'],\",\n"
 "\"html.dyPure [class*='left-nav'],html.dyPure [class*='xgplayer-controls'],\",\n"
 "\"html.dyPure [class*='player-controls'],html.dyPure [class*='control-bar']\",\n"
-"\"{opacity:0!important;pointer-events:none!important}\",\n"
+"\"html.dyPure [class*='search'],html.dyPure [class*='Search']\",\n"
+"\"{display:none!important}\",\n"
 "\"html.dyPure{overflow:hidden!important;background:#000!important}\",\n"
 /* build438:www.douyin.com 不认手机 UA,仍下发桌面侧栏+横屏
    letterbox;纯视频时把当前 video 钉满屏 cover,上下黑边和
    侧栏/底栏全盖掉(自绘子屏 z 更高,不受影响) */
-"\"html.dyPure video.dyStage{position:fixed!important;inset:0!important;\",\n"
+"\"html.dyPure video.dyStage{position:fixed!important;inset:0!important;left:0!important;top:0!important;\",\n"
 "\"width:100vw!important;height:100vh!important;height:100dvh!important;\",\n"
+"\"min-width:100vw!important;min-height:100dvh!important;\",\n"
 "\"object-fit:cover!important;z-index:2147482998!important;background:#000!important;\",\n"
+"\"border-radius:0!important;clip-path:none!important;transform:none!important;\",\n"
 "\"margin:0!important;padding:0!important;max-width:none!important;max-height:none!important}\",\n"
 /* 祖先 transform/filter 会让 fixed 相对祖先定位,清掉才真满屏 */
 "\"html.dyPure .dyChain{transform:none!important;filter:none!important;\",\n"
-"\"will-change:auto!important;contain:none!important}\",\n"
+"\"will-change:auto!important;contain:none!important;overflow:visible!important;\",\n"
+"\"clip-path:none!important;border-radius:0!important;perspective:none!important}\",\n"
 "\"#dyHeart{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.4);\",\n"
 "\"font-size:96px;color:#FE2C55;z-index:2147483001;pointer-events:none;opacity:0;\",\n"
 "\"text-shadow:0 8px 32px rgba(0,0,0,.35);transition:all .45s cubic-bezier(.2,1.4,.4,1)}\",\n"
@@ -4126,7 +4152,6 @@ static const char *kDyScript =
 "\"#dyLoginBtn{position:fixed;right:14px;top:calc(env(safe-area-inset-top,0px) + 14px);\",\n"
 "\"z-index:2147483001;height:38px;padding:0 18px;border-radius:999px;border:.5px solid rgba(255,255,255,.55);\",\n"
 "\"background:linear-gradient(160deg,rgba(255,255,255,.42),rgba(255,255,255,.18) 55%,rgba(255,255,255,.30));\",\n"
-"\"-webkit-backdrop-filter:blur(22px) saturate(1.9) brightness(1.08);backdrop-filter:blur(22px) saturate(1.9) brightness(1.08);\",\n"
 "\"box-shadow:0 10px 28px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(255,255,255,.3);\",\n"
 "\"color:#fff;font:700 15px -apple-system,'PingFang SC',sans-serif;text-shadow:0 1px 6px rgba(0,0,0,.45);\",\n"
 "\"display:none;cursor:pointer;transition:transform .18s cubic-bezier(.2,1.4,.4,1)}\",\n"
@@ -4136,7 +4161,6 @@ static const char *kDyScript =
 "\"#dyBackBtn{position:fixed;left:14px;top:calc(env(safe-area-inset-top,0px) + 14px);\",\n"
 "\"z-index:2147483001;height:38px;padding:0 14px 0 10px;border-radius:999px;border:.5px solid rgba(255,255,255,.55);\",\n"
 "\"background:linear-gradient(160deg,rgba(255,255,255,.42),rgba(255,255,255,.18) 55%,rgba(255,255,255,.30));\",\n"
-"\"-webkit-backdrop-filter:blur(22px) saturate(1.9) brightness(1.08);backdrop-filter:blur(22px) saturate(1.9) brightness(1.08);\",\n"
 "\"box-shadow:0 10px 28px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(255,255,255,.3);\",\n"
 "\"color:#fff;font:700 15px -apple-system,'PingFang SC',sans-serif;text-shadow:0 1px 6px rgba(0,0,0,.45);\",\n"
 "\"display:none;align-items:center;gap:2px;cursor:pointer;transition:transform .18s cubic-bezier(.2,1.4,.4,1)}\",\n"
@@ -4267,6 +4291,11 @@ static const char *kDyScript =
 "].join(\"\");\n"
 "var st=document.createElement(\"style\");st.textContent=CSS;\n"
 "(document.head||document.documentElement).appendChild(st);\n"
+"try{var vm=document.querySelector('meta[name=viewport]');\n"
+"  if(!vm){vm=document.createElement('meta');vm.name='viewport';\n"
+"    (document.head||document.documentElement).appendChild(vm);}\n"
+"  vm.content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover';}catch(e){}\n"
+"document.documentElement.classList.add(\"dyPure\");\n"
 "function post(a,extra){try{var m={action:a};if(extra)for(var k in extra)m[k]=extra[k];\n"
 "  window.webkit.messageHandlers.native.postMessage(m);}catch(e){}}\n"
 "function esc(s){return String(s==null?\"\":s).replace(/[&<>\"']/g,function(c){\n"
@@ -4287,23 +4316,33 @@ static const char *kDyScript =
 "      (mode===\"system\"&&matchMedia(\"(prefers-color-scheme: dark)\").matches));}};\n"
 "function pure(on){document.documentElement.classList.toggle(\"dyPure\",!!on);\n"
 "  if(on)stage();else unstage();dyBackBtn();}\n"
-"function hasVideo(){var v=document.querySelector(\"video\");return !!(v&&v.readyState>1);}\n"
+"function hasVideo(){return !!document.querySelector(\"video\");}\n"
 /* 当前视频满屏 cover:选正在播/面积最大的 video 钉住,换视频时
    interval 反复校准;子屏/原页面 pure(false) 时还原 */
+"var dyStaged=null;\n"
 "function stage(){\n"
+"  if(dyStaged&&dyStaged.isConnected&&!dyStaged.paused&&!dyStaged.ended){\n"
+"    dyStaged.classList.add(\"dyStage\");return;}\n"
 "  var vs=document.querySelectorAll(\"video\"),best=null,bs=-1;\n"
-"  vs.forEach(function(v){if(v.closest(\"#dyUI\"))return;\n"
-"    var r=v.getBoundingClientRect();\n"
-"    var s=r.width*r.height+(!v.paused&&!v.ended?1e12:0);\n"
-"    if(s>bs){bs=s;best=v;}});\n"
+"  for(var i=0;i<vs.length;i++){var v=vs[i];\n"
+"    if(v.closest(\"#dyUI\"))continue;\n"
+"    if(!v.paused&&!v.ended){best=v;break;}}\n"
+"  if(!best)vs.forEach(function(v){if(v.closest(\"#dyUI\"))return;\n"
+"    var r=v.getBoundingClientRect();var sc=r.width*r.height;\n"
+"    if(sc>bs){bs=sc;best=v;}});\n"
 "  if(!best)return;\n"
-"  vs.forEach(function(v){if(v!==best)v.classList.remove(\"dyStage\");});\n"
-"  document.querySelectorAll(\".dyChain\").forEach(function(e){\n"
-"    e.classList.remove(\"dyChain\");});\n"
-"  best.classList.add(\"dyStage\");\n"
-"  for(var p=best.parentElement;p&&p!==document.body;p=p.parentElement)\n"
-"    p.classList.add(\"dyChain\");}\n"
-"function unstage(){\n"
+"  var changed=best!==dyStaged;dyStaged=best;\n"
+"  vs.forEach(function(v){if(v===best)return;\n"
+"    v.classList.remove(\"dyStage\");\n"
+"    if(!v.paused){try{v.pause();}catch(e){}}});\n"
+"  if(changed){document.querySelectorAll(\".dyChain\").forEach(function(e){\n"
+"      e.classList.remove(\"dyChain\");});\n"
+"    for(var p=best.parentElement;p&&p!==document.body;p=p.parentElement)\n"
+"      p.classList.add(\"dyChain\");\n"
+"    try{best.muted=false;best.playsInline=true;\n"
+"      var pr=best.play();if(pr&&pr.catch)pr.catch(function(){});}catch(e){}}\n"
+"  best.classList.add(\"dyStage\");}\n"
+"function unstage(){dyStaged=null;\n"
 "  document.querySelectorAll(\"video.dyStage,.dyChain\").forEach(function(e){\n"
 "    e.classList.remove(\"dyStage\");e.classList.remove(\"dyChain\");});}\n"
 "function loginShown(){return !!document.querySelector(\n"
@@ -4344,6 +4383,7 @@ static const char *kDyScript =
 "  var show=!window.__dySub&&!dyLoginWait&&\n"
 "    document.documentElement.classList.contains(\"dyPure\");\n"
 "  b.classList.toggle(\"on\",!!show);}\n"
+"var dyLoginScanAt=0,dyLoginShow=false;\n"
 "function dyLoginBtn(){var b=document.getElementById(\"dyLoginBtn\");\n"
 "  if(!b){b=document.createElement(\"button\");b.id=\"dyLoginBtn\";\n"
 "    b.textContent=\"登录\";b.setAttribute(\"aria-label\",\"登录抖音\");\n"
@@ -4353,26 +4393,32 @@ static const char *kDyScript =
 "      setTimeout(function(){var e=dyLoginEl();\n"
 "        if(e)e.click();else toast(\"已打开抖音原页面,点右上角登录\");},350);};\n"
 "    document.body.appendChild(b);}\n"
-"  var show=!window.__dySub&&!dyLoginWait&&\n"
-"    document.documentElement.classList.contains(\"dyPure\")&&!!dyLoginEl();\n"
+"  var now=Date.now();\n"
+"  if(now-dyLoginScanAt>2500){dyLoginScanAt=now;dyLoginShow=!!dyLoginEl();}\n"
+"  var show=!window.__dySub&&!dyLoginWait&&dyLoginShow&&\n"
+"    document.documentElement.classList.contains(\"dyPure\");\n"
 "  b.classList.toggle(\"on\",!!show);dyBackBtn();}\n"
-"var dyFeedTries=0;\n"
+"var dyFeedTries=0;\n""var dyModalAt=0,dyModalVal=false;\n"
+"function dyModalCached(){var n=Date.now();\n"
+"  if(n-dyModalAt>1200){dyModalAt=n;dyModalVal=dyLoginModal();}\n"
+"  return dyModalVal;}\n"
 "setInterval(function(){if(window.__dySub){dyLoginBtn();return;}\n"
 "  if(dyLoginWait){if(dyLoginModal()){dyLoginSeen=1;pure(false);return;}\n"
 "    if(Date.now()-dyLoginAt>2500&&(dyLoggedIn()||dyLoginSeen)){\n"
 "      var ok=dyLoggedIn();dyLoginWait=0;pure(true);dyLoginBtn();\n"
 "      if(ok)toast(\"登录成功\");return;}\n"
 "    pure(false);return;}\n"
-"  if(loginShown()){pure(false);dyLoginBtn();return;}\n"
-"  if(hasVideo()){pure(true);dyLoginBtn();return;}\n"
+"  if(dyModalCached()){pure(false);dyLoginBtn();return;}\n"
+"  pure(true);dyLoginBtn();\n"
+"  if(hasVideo())return;\n"
 "  /* 精选/发现双列网格:自动进推荐流,别停在桌面布局 */\n"
 "  if(dyFeedTries<8&&/^\\/(jingxuan|discover)?$/.test(location.pathname)){\n"
 "    dyFeedTries++;\n"
 "    var nav=document.querySelectorAll(\"a,button,[role=button]\");\n"
 "    for(var i=0;i<nav.length;i++){var t=txt(nav[i]);\n"
-"      if(t===\"推荐\"&&vis(nav[i])){nav[i].click();return;}}\n"
+"      if(t===\"推荐\"){nav[i].click();return;}}\n"
 "    if(dyFeedTries>=4){var a=document.querySelector(\"a[href*='/video/']\");\n"
-"      if(a){a.click();dyFeedTries=8;}}}},900);\n"
+"      if(a){a.click();dyFeedTries=8;}}}},400);\n"
 "function findBtn(words,sels){for(var i=0;i<sels.length;i++){\n"
 "    var e=document.querySelector(sels[i]);if(e&&vis(e))return e;}\n"
 "  var all=document.querySelectorAll(\"button,a,[role=button]\");\n"

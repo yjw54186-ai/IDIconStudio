@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--
-  IDIconStudio 1.0（build435）
+  IDIconStudio 1.0
   底栏蠕虫胶囊与下划线标签改造自 DawnUI 真组件 gooey-tab-bar / underline-tabs；
   迷你播放钮改造自 DawnUI 真组件 squash-play(挤压播放钮);全屏播放器
   已迁原生 Coda(cloud/IDDawnPlayer.swift,DawnMotion 弹簧令牌同语言);
@@ -230,7 +230,7 @@ html[data-mode="dark"] .sw{background:color-mix(in srgb,var(--acc) 18%,#3a3a3f)}
 /* build414 左栏衔接协调(DawnUI merge-drops):选中 pill 左内缩圆角、
    右缘与内容面板同色融合,上下 12px 凹角平滑过渡;内容面板左上
    不再单独大圆角(旧版与 pill 方角相撞成白色楔形缺口),整块一体 */
-#idRail{width:80px;flex:none;overflow-y:auto;overflow-x:hidden;position:relative;z-index:0;padding:6px 0 12px 0}
+#idRail{width:80px;flex:none;height:100%;min-height:0;overflow-y:auto;overflow-x:hidden;position:relative;z-index:0;padding:6px 0 280px 0;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:none}
 #railPill{position:absolute;left:6px;right:6px;top:0;height:0;background:var(--card);
   border-radius:16px;z-index:0;pointer-events:none;will-change:transform;
   transition:transform .38s var(--dawn-spring)} /* build408 只滑动不拉伸,不再压住相邻分类 */
@@ -2582,6 +2582,19 @@ function statVal(keys){if(STATS)for(const k of keys)
 const statText=key=>{const v=statVal([key]);return v==null?"—":String(v);};
 const statPhrase=(label,key,unit="个")=>{const v=statVal([key]);
   return v==null?label+"暂无数据":`${label} ${v} ${unit}`;};
+/* 当前版本只认原生注入的已安装 Bundle 版本(__STATS__.appVersion/
+   appBuild=CFBundleShortVersionString/CFBundleVersion),禁止网页写死:
+   源码提前涨 build 时旧装机包会误报当前新版、在线更新也不提示。 */
+function appVersionInfo(){
+  const s=(STATS&&typeof STATS==="object")?STATS
+    :((window.__STATS__&&typeof window.__STATS__==="object")?window.__STATS__:null);
+  const version=s&&s.appVersion!=null?String(s.appVersion).trim():"";
+  const build=s&&s.appBuild!=null?parseInt(String(s.appBuild),10):0;
+  return {version,build:Number.isFinite(build)&&build>0?build:0};}
+const curBuild=()=>appVersionInfo().build;
+function curVersionLabel(){
+  const v=appVersionInfo();
+  return v.version?`版本 ${v.version}（build${v.build||"—"}）`:"版本 —";}
 
 /* ================= state ================= */
 /* build402 九色与原生色板 g_cePaletteSolid 逐值对齐(名+色值),
@@ -3763,6 +3776,8 @@ function syncIdFoot(){
   /* 底部栏多行换行时按实际高度给列表留底距,末行不被遮挡 */
   const lst=$("#idList");
   if(lst)lst.style.paddingBottom=(f.offsetHeight+104)+"px";
+  const rail=$("#idRail");
+  if(rail)rail.style.paddingBottom=(f.offsetHeight+110)+"px";
   $("#idFootAll").onclick=()=>{pageIds().forEach(id=>state.selected.add(id));renderIdLib({keepRail:true,keepScroll:true});};
   $("#idFootInv").onclick=()=>{pageIds().forEach(id=>
     state.selected.has(id)?state.selected.delete(id):state.selected.add(id));renderIdLib({keepRail:true,keepScroll:true});};
@@ -3999,12 +4014,30 @@ function renderPending(){
             <span style="opacity:${pendingSel.has(key)?1:0};display:grid">${ic("check",13)}</span></span>
         </button>`;}).join("")}
       </div>
-      <div style="display:flex;gap:10px;margin-top:14px">
-        <button class="btn" id="pendCommit" style="flex:1" ${n?"":"disabled"}>确认入库${n?`（${n}）`:""}</button>
-        <button class="btn ghost" id="pendDelete" style="flex:1;color:var(--danger)" ${n?"":"disabled"}>删除所选</button>
-      </div>
-      <button class="btn ghost" id="pendClear" style="width:100%;margin-top:10px;color:var(--danger)">清空全部未确认</button>`}`;
+      <div style="position:sticky;bottom:96px;z-index:5;margin-top:14px;padding:10px;border-radius:22px;background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 10px 30px rgba(0,0,0,.12)">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+          <b style="font-size:14px;color:var(--ink);margin-right:auto">已选 ${n} 个</b>
+          <button class="miniBtn" id="pendAll">${n===list.length?"取消全选":"全选"}</button>
+          <button class="miniBtn" id="pendInvert">反选</button>
+          <button class="miniBtn" id="pendNone" ${n?"":"disabled"}>清空选择</button>
+        </div>
+        <div style="display:flex;gap:10px">
+          <button class="btn" id="pendCommit" style="flex:1.2" ${n?"":"disabled"}>确认入库${n?`（${n}）`:""}</button>
+          <button class="btn ghost" id="pendDelete" style="flex:1;color:var(--danger)" ${n?"":"disabled"}>删除所选</button>
+          <button class="btn ghost" id="pendClear" style="flex:1;color:var(--danger)">清空全部</button>
+        </div>
+      </div>`}`;
   $("#pendRefresh").onclick=openPending;
+  const pa=$("#pendAll");
+  if(pa)pa.onclick=()=>{const all=(PENDING_LIST||[]).map(it=>it.bid+"|"+(it.region||""));
+    if(pendingSel.size===all.length)pendingSel.clear();
+    else all.forEach(k=>pendingSel.add(k));
+    renderPending();};
+  const pi=$("#pendInvert");
+  if(pi)pi.onclick=()=>{(PENDING_LIST||[]).forEach(it=>{const k=it.bid+"|"+(it.region||"");
+    pendingSel.has(k)?pendingSel.delete(k):pendingSel.add(k);});renderPending();};
+  const pn=$("#pendNone");
+  if(pn)pn.onclick=()=>{pendingSel.clear();renderPending();};
   el.querySelectorAll("[data-pend]").forEach(b=>b.onclick=()=>{
     const k=b.dataset.pend;
     pendingSel.has(k)?pendingSel.delete(k):pendingSel.add(k);renderPending();});
@@ -4456,7 +4489,7 @@ function openSignSheet(app,keep){
    检查 GitHub Release 最新版 -> 下载后用自己的证书签名安装
    (openSignSheet 原生 signInstall 流程)。
    仓库私密时未授权请求会 404,如实提示,不假装无更新。 */
-const UPD_REPO="yjw54186-ai/IDIconStudio",UPD_BUILD=439;
+const UPD_REPO="yjw54186-ai/IDIconStudio"; /* 当前 build 见 appVersionInfo(),读真实 Bundle 版本 */
 let _updChecking=false,_updInfo=null;
 function updParseBuild(rel){
   /* 旧 workflow 标签/标题写死 build415-日期 前缀,不是真版本号
@@ -4498,18 +4531,21 @@ async function checkOnlineUpdate(tries){
     if((tries||0)<10)setTimeout(()=>checkOnlineUpdate((tries||0)+1),1000);
     return;}
   _updChecking=true;
+  bridge({action:"getStats"},{quiet:true,force:true}); /* 先向原生要真实 Bundle 版本 */
   const sheet=showSheet(`<h3>在线更新</h3>
     <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0">
-    当前版本 1.0（build${UPD_BUILD}），正在检查 GitHub 最新版…</p>`,"onlineupdate");
+    当前${curVersionLabel()}，正在检查 GitHub 最新版…</p>`,"onlineupdate");
   try{
     const {build}=await updFetchLatest();
-    const has=build>UPD_BUILD&&_updInfo.url;
+    const cur=curBuild(); /* 网络返回后再读,等原生统计注入落地 */
+    const has=cur>0&&build>cur&&_updInfo.url;
     sheet.innerHTML=`<h3>在线更新</h3>
       <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0 0 12px">
-      当前 build${UPD_BUILD} · 最新 ${build?("build"+build):esc(_updInfo.tag||"未知")}
+      当前 build${cur||"—"} · 最新 ${build?("build"+build):esc(_updInfo.tag||"未知")}
       ${_updInfo.size?" · "+srcFmtSize(_updInfo.size):""}<br>
       ${has?"发现新版：点「下载后签名安装」，用你自己的证书签名并安装。"
-        :build&&build<=UPD_BUILD?"已是最新版。":"最新发布里没找到 IPA 安装包。"}</p>
+        :!cur?"当前版本还没读到，请稍后重新检查。"
+        :build&&build<=cur?"已是最新版。":"最新发布里没找到 IPA 安装包。"}</p>
       ${_updInfo.notes?`<div class="card" style="white-space:pre-wrap;font-size:13px;line-height:1.65;color:var(--sub);margin-bottom:12px">${esc(_updInfo.notes)}</div>`:""}
       <div class="confirmBtns" style="flex-wrap:wrap">
         ${has?`<button class="btn" id="updSign">下载后签名安装</button>
@@ -4542,14 +4578,15 @@ function updSnoozed(build){
   try{const v=JSON.parse(localStorage.getItem("ids27updSnooze")||"null");
     return !!(v&&v.build===build&&Date.now()<v.until);}catch(e){return false;}}
 function showUpdatePrompt(tries){
-  if(!_updInfo||_updInfo.build<=UPD_BUILD||!_updInfo.url)return;
+  const cur=curBuild();
+  if(!cur||!_updInfo||_updInfo.build<=cur||!_updInfo.url)return;
   if(updSnoozed(_updInfo.build))return;
   if(overlayOpen()){ /* 用户正操作别的弹层,稍等再弹,不打断 */
     if((tries||0)<5)setTimeout(()=>showUpdatePrompt((tries||0)+1),4000);
     return;}
   const sheet=showSheet(`<h3>发现新版本</h3>
     <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0 0 12px">
-    当前 build${UPD_BUILD} · 最新 build${_updInfo.build}${_updInfo.size?" · "+srcFmtSize(_updInfo.size):""}<br>
+    当前 build${cur} · 最新 build${_updInfo.build}${_updInfo.size?" · "+srcFmtSize(_updInfo.size):""}<br>
     点「下载后签名安装」用你自己的证书签名并安装；也可以仅下载 IPA，
     在「我的 · 下载管理」里查看进度和安装。</p>
     ${_updInfo.notes?`<div class="card" style="white-space:pre-wrap;font-size:13px;line-height:1.65;color:var(--sub);margin-bottom:12px">${esc(_updInfo.notes)}</div>`:""}
@@ -4573,6 +4610,7 @@ function autoCheckUpdateOnLaunch(){
   if(_updAutoDone||_updChecking)return;_updAutoDone=true;
   setTimeout(async()=>{ /* 开屏后后台查,不挡启动 */
     if(_updChecking)return;_updChecking=true;
+    bridge({action:"getStats"},{quiet:true,force:true});
     try{await updFetchLatest();showUpdatePrompt(0);}
     catch(e){/* 启动检测失败静默,我的页可手动查 */}
     _updChecking=false;
@@ -4780,7 +4818,7 @@ function renderNotify(){
   if(miss!=null&&Number(miss)>0)
     rows+=rowHTML("layers","color-mix(in srgb,var(--acc) 66%,#000)",`当前包缺失 ${miss} 个图标`,
       "可用 AI 设计补齐，或补齐官方图标缓存",'data-notify="packs"');
-  rows+=rowHTML("info","var(--acc-l)","IDIconStudio 版本 1.0（build435）",
+  rows+=rowHTML("info","var(--acc-l)","IDIconStudio "+curVersionLabel(),
     "点按查看关于",'data-notify="about"');
   rows+=rowHTML("shield","var(--acc)","维护提醒",
     "定期做图标包体检与失效 ID 扫描，保持 ID 库准确",'data-notify="maintain"');
@@ -6065,7 +6103,7 @@ function renderMine(){
     <button class="userAvaBtn" id="userAvaBtn" aria-label="更换头像">
       <img data-user-ava loading="lazy" decoding="async" src="${userAvaSrc()}" alt="我的头像"></button>
     <span class="pm"><b>IDIconStudio</b>
-    <span>版本 1.0（build435）</span></span>
+    <span>${curVersionLabel()}</span></span>
     <button class="btn" data-mine="login" style="padding:9px 16px">账号</button>
   </div>
   <div class="sec-t" data-sec="外观">主题色</div>
@@ -6120,13 +6158,13 @@ function renderMine(){
       statVal(["vpnN"])==null?"订阅、节点与分流规则":statPhrase("节点","vpnN"),'data-mine="tunnel"')}
     ${rowHTML("upload","var(--acc)","导出日志","一键导出脱敏日志，分享发给 Muse 分析",'data-mine="uploadlog"')}
     ${rowHTML("download","var(--acc)","在线更新",
-      (_updInfo&&_updInfo.build>UPD_BUILD&&_updInfo.url)
+      (_updInfo&&curBuild()>0&&_updInfo.build>curBuild()&&_updInfo.url)
         ?"发现新版 build"+_updInfo.build+" · 点按下载安装"
         :"检查 GitHub 新版 · 下载后用自己的证书签名安装",'data-mine="onlineupdate"')}
     ${rowHTML("download","var(--acc-d)","下载管理","下载列表 / 进度 / 已下载文件 · 删除与签名安装",'data-mine="dlmgr"')}
-    ${rowHTML("info","color-mix(in srgb,var(--acc) 66%,#000)","关于 IDIconStudio","版本 1.0（build435）",'data-mine="about"')}
+    ${rowHTML("info","color-mix(in srgb,var(--acc) 66%,#000)","关于 IDIconStudio",curVersionLabel(),'data-mine="about"')}
   </div>
-  <p class="footNote">版本 1.0（build435）</p>`;
+  <p class="footNote">${curVersionLabel()}</p>`;
   el.querySelectorAll("[data-theme]").forEach(b=>b.onclick=()=>{
     state.theme=+b.dataset.theme;state.customColor=null;save();
     applyTheme();syncThemeUI();

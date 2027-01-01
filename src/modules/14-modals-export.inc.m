@@ -232,7 +232,7 @@ static void showAboutPanel(void) {
       id_t bun = m0(K("NSBundle"), "mainBundle");
       id_t info = bun ? m0(bun, "infoDictionary") : NULL;
       if (info) vs = utf8(m1(info, "objectForKey:", ns("CFBundleShortVersionString")));
-      snprintf(vb, sizeof(vb), "v%s", (vs && vs[0]) ? vs : "2.6.6");
+      snprintf(vb, sizeof(vb), "v%s", (vs && vs[0]) ? vs : "1.0");
       v1(vt, "setText:", ns(vb)); }
     v1(vt, "setFont:", mDD(K("UIFont"), "systemFontOfSize:weight:", 11.0, 0.4));
     v1(vt, "setTextColor:", ceAccent());
@@ -240,7 +240,7 @@ static void showAboutPanel(void) {
     v1(vpill, "addSubview:", vt);
 
     id_t sub = initFrame(C("UILabel"), RECT(20, 50, cw2 - 40, 18));
-    v1(sub, "setText:", ns("2.6 · 五页 · 查询新排版 · AI 聊天"));
+    v1(sub, "setText:", ns("1.0 · 工作台 · ID库 · 图标包 · AI 聊天"));
     v1(sub, "setFont:", mDD(K("UIFont"), "systemFontOfSize:weight:", 12.5, 0.06));
     v1(sub, "setTextColor:", ceMuted());
     v1(card, "addSubview:", sub);
@@ -256,23 +256,23 @@ static void showAboutPanel(void) {
 
     static const char *blocks[] = {
         "#这个 App 能做什么",
-        "查 Bundle ID、整理 ID 清单，交给 AI 按 ID 生成图标，再导入匹配绑定，导出能直接重签的图标包。中间页直接聊 Muse 等六个 AI，Network Hub 线路里管理隧道。数据只存在本机。",
+        "查 Bundle ID、整理 ID 清单，交给 AI 按 ID 生成图标，再导入匹配绑定，导出能直接重签的图标包。中间页直接聊 Muse 等七个 AI，Network Hub 线路里管理隧道。数据只存在本机。",
         "- 查询走 Apple 公开接口，只查得到仍在架的应用；已下架的会列进「未查到」。",
-        "#2.6 更新",
+        "#1.0 更新",
         "- 查询页新排版：推荐/搜索/我的库三段、区服菜单、公司系与推荐类目圆环、图标整卡，全页与底部 dock 同宽对齐。",
         "- 按钮无底色液态玻璃：跟随系统玻璃，按住拖动有折射形变，松手吸附选中；点按有确认反馈。",
         "- 深色适配：界面跟随深色模式，系统图标有深色变体时优先显示，没有则用原图不反色。",
-        "- 登录态导入导出：「我的」里导出/导入六个 AI 的登录态，换版本免重新输密码；导出文件含登录凭证，不要外传。",
+        "- 登录态导入导出：「我的」里导出/导入七个 AI 的登录态，换版本免重新输密码；导出文件含登录凭证，不要外传。",
         "- 键盘只手动点输入框/搜索框才弹出，切换助手、弹窗、发送后都不自动弹键盘。",
         "#五页分工",
         "- 查ID：五区服商店、推荐分类、批量搜索，勾选入库，按 Bundle ID 去重计数；底部全选/反选/加入未确认/保存当前所选。",
         "- 图标包：多包共存、独立分组，导入 zip 按包名成组，自动匹配、手动绑定、导出 zip。",
-        "- Chat：中间页，六个 AI 原生气泡聊天，未读角标、附件下载导入、发送 ID 库整库一条不落。",
+        "- Chat：中间页，七个 AI 原生气泡聊天，未读角标、附件下载导入、发送 ID 库整库一条不落。",
         "- 维护：失效扫描查在架/改名/换 ID，备份还原、数据清理、图标包体检。",
         "- 我的：数据概览、登录态导入导出、收藏投稿、更换背景、液态玻璃、联系作者。下载管理在 Chat 左滑通用功能。", /* ai.db77 */
         "#AI 聊天与分流",
-        "- 聊天：Muse 优先、豆包第二，DeepSeek/Kimi/Gemini/ChatGPT 同页切换；生成中可继续发，进容器整合不串话。",
-        "- 线路：Network Hub 线路Muse/ChatGPT/Gemini 走线路，豆包/DeepSeek/Kimi 直连；企业/p12 证书签名。",
+        "- 聊天：Muse 优先、豆包第二，DeepSeek/Kimi/Gemini/ChatGPT/千问同页切换；生成中可继续发，进容器整合不串话。",
+        "- 线路：Network Hub 线路Muse/ChatGPT/Gemini 走线路，豆包/DeepSeek/Kimi/千问直连；企业/p12 证书签名。",
         "- 隧道上游支持 VMess/VLESS/Trojan/SS/SOCKS5/HTTP 节点（TCP/TLS/WS）；REALITY/Vision/gRPC/Hysteria2 等明确提示不支持，不假装已连。",
         "#怎么用",
         "1  查ID 页查到应用，勾选点「添加到 ID 库」",

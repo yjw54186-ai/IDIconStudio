@@ -2028,6 +2028,9 @@ _loginVisible = YES;
 - (void)forwardSendResult332:(BOOL)ok method:(NSString *)method detail:(NSString *)detail {
     DABootLog([NSString stringWithFormat:@"send %@ result332 ok=%d method=%@ %@",
         _provider.providerId, ok, method, detail]);
+    daHostCrumb([[NSString stringWithFormat:
+        @"build440 sendResult %@ ok=%d method=%@ %@",
+        _provider.providerId, ok, method, detail] UTF8String]);
     if (ok) [self noteLoginEvidence332:@"send-verified332"];
     if ([_delegate respondsToSelector:@selector(bridge:sendResultOk:method:detail:)])
         [_delegate bridge:self sendResultOk:ok method:method detail:detail];
