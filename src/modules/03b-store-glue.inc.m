@@ -12,7 +12,8 @@ static IDSStore *g_storePublished;
 static __thread IDSStore *g_storeLocal;
 #define g_store (g_storeLocal ? g_storeLocal : g_storePublished)
 static int g_storeTried;
-static int g_storeImportSkipped;   /* 最近一次导入解析失败行数(明示,不静默) */
+static int g_storeImportSkipped;
+static char (*g_importSkipRow)[460]; static int g_importSkipN, g_importSkipCap;   /* 最近一次导入解析失败行数(明示,不静默) */
 static int g_storeImportNoDot;     /* 其中保留的无点号 ID 行数 */
 static char g_storeErr[300] = "";
 static int bidColLooks(const char *v);          /* 07 定义 */
@@ -209,9 +210,8 @@ static int storeParseIdLine(const char *lineIn, StoreRow *r) {
         if (fc >= 3 && storeNumCol(f[0]) && bidValidLoose(f[2])) bc = 2;
         else if (fc == 1 && bidValidLoose(f[0])) bc = 0;
         /* 通用查询行 名/无点号ID/商店/开发者/分数或区服:结构可信才认 */
-        else if (fc >= 5 && bidValidLoose(f[1]) &&
-                 (storeNumCol(f[4]) || storeCleanRegion(f[fc - 1],
-                      r->region, sizeof(r->region)))) bc = 1;
+        else if (fc >= 2 && !storeNumCol(f[0]) && bidValidLoose(f[1]))
+            bc = 1;   /* 未确认行 名/无点号ID/... 结构可信(445剩7条) */
     }
     if (bc < 0 || strlen(f[bc]) >= sizeof(r->bid)) { free(line); return 0; }
     ceCopyUtf8(r->bid, sizeof(r->bid), f[bc]);
@@ -258,7 +258,7 @@ static int storeUpsertRow(const StoreRow *r, const char *sourceTag) {
 static int storeImportIdTextTx(const char *text, const char *sourceTag,
                                int *distinctOut, int commitIt) {
     if (distinctOut) *distinctOut = 0;
-    g_storeImportSkipped = 0; g_storeImportNoDot = 0;
+    g_storeImportSkipped = 0; g_storeImportNoDot = 0; g_importSkipN = 0;
     if (!g_store || !text) return -1;
     typedef struct { char bid[160]; char region[8]; } Key;
     int cap = 1024, kn = 0, rows = 0;
@@ -278,8 +278,18 @@ static int storeImportIdTextTx(const char *text, const char *sourceTag,
         if (!parsed) {
             const char *q = line;
             while (*q == ' ' || *q == '\t' || *q == '\r') q++;
-            if (*q && *q != '#' && *q != '=' && *q != '-')
-                g_storeImportSkipped++;   /* 解析失败明示计数 */
+            if (*q && *q != '#' && *q != '=' && *q != '-') {
+                g_storeImportSkipped++;   /* 解析失败明示计数+逐行留档 */
+                if (g_importSkipN >= g_importSkipCap) {
+                    int nc = g_importSkipCap ? g_importSkipCap * 2 : 256;
+                    char (*nr)[460] = (char (*)[460])realloc(
+                        g_importSkipRow, (size_t)nc * sizeof(*nr));
+                    if (nr) { g_importSkipRow = nr; g_importSkipCap = nc; }
+                }
+                if (g_importSkipN < g_importSkipCap)
+                    ceCopyUtf8(g_importSkipRow[g_importSkipN++],
+                               sizeof(g_importSkipRow[0]), line);
+            }
         }
         free(line);
         if (parsed) {

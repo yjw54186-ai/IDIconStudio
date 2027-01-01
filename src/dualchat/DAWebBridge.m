@@ -2580,7 +2580,9 @@ _loginVisible = YES;
         @"var c2=0;for(var j=0;j<imgs.length;j++){var ir=imgs[j].getBoundingClientRect();"
         @"if(ir.width>=16&&ir.height>=16)c2++;}"
         @"if(c2>attach)attach=c2;}"
-        @"var msg=document.querySelectorAll('[data-message-author-role],article').length;"
+        /* 445 消息计数只认GPT结构,DS/Kimi/豆包/Gemini/千问恒0,
+           桥已验真ok仍被原生第二层降级假失败。按各家结构补。 */
+        @"var msg=document.querySelectorAll('[data-message-author-role],article,.ds-message,[class*=\"chat-content-item\"],user-query,model-response,.message-item').length;"
         @"return o+'|'+has+'|'+empty+'|'+attach+'|'+(comp?1:0)+'|'+msg;"
         @"}catch(e){return '-1|0|0|0|0';}})()", arr];
 }
@@ -3312,6 +3314,16 @@ _loginVisible = YES;
             _provider.providerId,
             [step isKindOfClass:[NSString class]] ? step : @"?",
             [detail isKindOfClass:[NSString class]] ? detail : @""]);
+        /* 445 sendLog只进boot日志不进导出日志,附件断点无从查。
+           附件/发送关键步同步面包屑(量小:每轮数条)。 */
+        if ([step isKindOfClass:[NSString class]] &&
+            ([step hasPrefix:@"files"] || [step hasPrefix:@"send-"] ||
+             [step isEqualToString:@"start"] ||
+             [step isEqualToString:@"filled"]))
+            daHostCrumb([[NSString stringWithFormat:@"sendLog %@ %@ %@",
+                _provider.providerId, step,
+                [detail isKindOfClass:[NSString class]] ? detail : @""]
+                UTF8String]);
     } else if ([action isEqualToString:@"sendResult"]) {
         BOOL ok = NO; NSString *method = @""; NSString *detail = @"";
         NSString *turn443 = @"";

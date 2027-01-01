@@ -1232,9 +1232,27 @@
           sendLog('files300-sent', 'send-button');
           verify431('send-button');
         } else {
-          gemSendSettle(sendKey347, false);
-          post('sendResult', { turnId: turnId443, ok: false, method: 'files300',
-            detail: 'build431 附件已确认但发送钮不可用，未发送' });
+          /* 445 chip已确认但发送钮未渲染/未命中旧版立即失败。
+             rich-textarea Enter可发送,走Enter再验真,不假失败。 */
+          var c445 = composer();
+          var ed445 = c445 && typeof editableIn === 'function'
+            ? (editableIn(c445) || c445) : c445;
+          if (ed445) {
+            try { ed445.focus({ preventScroll: true }); }
+            catch (e445) { try { ed445.focus(); } catch (e445b) {} }
+            ['keydown', 'keypress', 'keyup'].forEach(function (t445) {
+              try { ed445.dispatchEvent(new KeyboardEvent(t445,
+                { key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+                  bubbles: true, cancelable: true })); } catch (e445c) {}
+            });
+            sendLog('files300-sent', 'enter445（发送钮未命中）');
+            verify431('enter445');
+          } else {
+            gemSendSettle(sendKey347, false);
+            sendLog('files300-no-button445', 'no-composer');
+            post('sendResult', { turnId: turnId443, ok: false, method: 'files300',
+              detail: '附件已确认但发送钮和输入框都不可用，未发送' });
+          }
         }
         return;
       }

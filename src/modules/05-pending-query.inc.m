@@ -198,6 +198,7 @@ static int eqNoCaseN(const char *a, const char *b, size_t n) {
 }
 
 static int bidColLooks(const char *v);   /* 后定义：哪一列像 Bundle ID */
+static int bidValidLoose(const char *v); /* 07 定义:无点号合法 ID */
 
 /* 从一行里自动识别 Bundle ID 列（按 \t 拆字段，找像 Bundle ID 的那一列），
    行格式不固定时也不会取错列（旧逻辑写死取第 3 列，会把商店名误当 BID 去重） */
@@ -220,6 +221,11 @@ static void bidFromRow(const char *p, size_t len, char *out, size_t cap) {
         if (bidColLooks(f[k])) {
             ceCopyUtf8(out, cap, f[k]); free(line); return;
         }
+    }
+    /* 无点号 BID(CtClient 类):未确认行结构 名\tBID\t商店... 第2列
+       宽松合法即认,旧版认不出整行判入库失败(445 剩7条即此类) */
+    if (fc >= 2 && bidValidLoose(f[1])) {
+        ceCopyUtf8(out, cap, f[1]); free(line); return;
     }
     free(line);
 }
@@ -338,7 +344,7 @@ static int filterDupPending(char *out, size_t cap, size_t *outLen, int *outDup,
             memcpy(rowClean, p, rl);
             if (rl > 0 && rowClean[rl - 1] == '\n') rl--;
             rowClean[rl] = 0;
-            failAdd(rowClean, 2);   /* 无 BID 行不静默丢 */
+            failAdd(rowClean, 3);   /* 无 BID/无效 BID 行不静默丢 */
         } else if (*outLen + ll < cap) {
             memcpy(out + *outLen, p, ll);
             *outLen += ll;
@@ -350,7 +356,7 @@ static int filterDupPending(char *out, size_t cap, size_t *outLen, int *outDup,
             memcpy(rowClean, p, rl);
             if (rl > 0 && rowClean[rl - 1] == '\n') rl--;
             rowClean[rl] = 0;
-            failAdd(rowClean, 2);
+            failAdd(rowClean, 4);   /* 缓冲溢出 */
         }
         if (!eol) break;
         p = eol + 1;

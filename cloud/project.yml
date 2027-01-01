@@ -151,7 +151,7 @@ targets:
         # 同名声明+包根 loose png 双保险(本地 build.sh 无 actool 也可用)
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "IDStudioIconPurple IDStudioIconTeal IDStudioIconOrange IDStudioIconRose IDStudioIconGraphite IDStudioIconBlack IDStudioIconBlue IDStudioIconLime IDStudioIconWhite"
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
-        CURRENT_PROJECT_VERSION: "445"
+        CURRENT_PROJECT_VERSION: "446"
         TARGETED_DEVICE_FAMILY: "1"
         # 主 App 是 MRC(dualchat 有显式 retain/release),与本地 build.sh -fno-objc-arc 一致
         CLANG_ENABLE_OBJC_ARC: NO
@@ -180,7 +180,7 @@ targets:
         INFOPLIST_FILE: LiveActivity/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "445"
+        CURRENT_PROJECT_VERSION: "446"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         APPLICATION_EXTENSION_API_ONLY: YES

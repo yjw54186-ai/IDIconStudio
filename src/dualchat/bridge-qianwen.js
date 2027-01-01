@@ -1090,6 +1090,19 @@
       return;
     }
     var files = decodeFiles300(args.files || []);
+    if (files.length !== (args.files || []).length) {
+      /* 445 部分解码失败旧版只发剩余并按剩余验真报成功,丢的
+         附件静默无声。整轮不发明示 x/y(同豆包口径)。 */
+      qwSendEnd443(inKey443);
+      daSendRelease347(sendKey347);
+      sendLog('files300-decode-partial445',
+        files.length + '/' + (args.files || []).length);
+      post('sendResult', { turnId: turnId443, ok: false, method: 'files300',
+        detail: '附件数据不完整（' + files.length + '/' +
+          (args.files || []).length + '），没发送，请重试' });
+      post('error', '附件数据不完整，没发送，请重试');
+      return;
+    }
     if (!files.length) {
       if (text) { doSend(text, false, sig347, true, turnId443, inKey443); return; } /*347 qw443 在途键随转交 doSend 定案释放*/
       qwSendEnd443(inKey443);

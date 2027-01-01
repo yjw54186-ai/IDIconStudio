@@ -189,7 +189,7 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
                 char rowClean[460];
                 size_t rl = ll < sizeof(rowClean) - 1 ? ll : sizeof(rowClean) - 1;
                 memcpy(rowClean, k, rl); rowClean[rl] = 0;
-                failAdd(rowClean, 2);
+                failAdd(rowClean, 6);   /* 写入失败 */
                 if (!eol) break;
                 k = eol + 1;
             }
@@ -197,6 +197,8 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
         } else {
             added = distinct;
             importRows = rows;
+            for (int si = 0; si < g_importSkipN; si++)
+                failAdd(g_importSkipRow[si], 5);   /* 解析失败逐行 */
             mergedDup = rows > distinct ? rows - distinct : 0;
             storeExportIdSnapshot();
         }
@@ -282,14 +284,32 @@ static void onCommitDb(id_t self, SEL_T cmd, id_t sender) {
         v1(g_statusLabel, "setText:", ns(t));
     }
     /* 入库结果弹窗：有新增走成功绿勾，全部未新增/失败走失败提示 */
-    if (added > 0) {
-        char sub[160];
-        snprintf(sub, sizeof(sub), "已入库 %d 个 · 失败 %d 个 · 共 %d 条", added, failN, total);
-        showNotice("添加成功", sub, 1);
-    } else {
-        char sub[160];
-        snprintf(sub, sizeof(sub), "没有新条目写入（可能已存在），失败 %d 个", failN);
-        showNotice("添加失败", sub, 0);
+    {
+        int dupKind2 = 0, failKind2 = 0;
+        for (int i = 0; i < g_failN; i++)
+            if (g_failKind[i] == 1) dupKind2++; else failKind2++;
+        char sub[220];
+        if (added > 0) {
+            snprintf(sub, sizeof(sub),
+                     "成功 %d 个 · 已存在 %d 个 · 失败 %d 个 · 共 %d 条",
+                     added, dupKind2, failKind2, total);
+            showNotice("添加成功", sub, 1);
+        } else if (failKind2 == 0 && dupKind2 > 0) {
+            snprintf(sub, sizeof(sub),
+                     "%d 个已在 ID 库里，已从未确认移除", dupKind2);
+            showNotice("已存在", sub, 3);
+        } else {
+            const char *why = "写入失败";
+            for (int i = 0; i < g_failN; i++) if (g_failKind[i] != 1) {
+                why = g_failKind[i] == 3 ? "Bundle ID 无效"
+                    : g_failKind[i] == 4 ? "缓冲溢出"
+                    : g_failKind[i] == 5 ? "条目解析失败" : "写入失败";
+                break;
+            }
+            snprintf(sub, sizeof(sub), "成功 0 个 · 已存在 %d 个 · 失败 %d 个（%s）",
+                     dupKind2, failKind2, why);
+            showNotice("添加失败", sub, 0);
+        }
     }
 }
 

@@ -1322,6 +1322,7 @@ static int dbQuickHas(int idx) {
     for (int i = 0; i < g_dbQuickN; i++) if (g_dbQuickOrder[i] == idx) return 1;
     return 0;
 }
+static void dbQuickToolsSave(void);
 static void dbQuickToolsLoad(void) {
     if (g_dbQuickLoaded) return;
     g_dbQuickLoaded = 1;
@@ -1340,8 +1341,18 @@ static void dbQuickToolsLoad(void) {
         }
         while (*q && (*q < '0' || *q > '9') && *q != '-') q++;
     }
+    int hadTxt = txt[0] != 0;
     free(txt);
-    /* 待删除确定后删光(23:53):存过就认账,删光存空串重启也不复活默认四件 */
+    /* 存过非空但全被去重过滤(旧版四项8/9/16/18等)剩0:恢复默认
+       三件并落盘,不然快捷栏永远空着打不开(445日志n=0反复);
+       真删光存的是空串,认账不复活 */
+    if (n == 0 && hadTxt) {
+        order[0] = 5; order[1] = 4; order[2] = 6; n = 3;
+        memcpy(g_dbQuickOrder, order, sizeof(int) * n); g_dbQuickN = n;
+        dbQuickToolsSave();
+        crumbLog("快捷栏存档全被过滤,恢复默认 n=%d", n);
+        return;
+    }
     memcpy(g_dbQuickOrder, order, sizeof(int) * n); g_dbQuickN = n;
 }
 static void dbQuickToolsSave(void) {
