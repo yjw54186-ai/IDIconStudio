@@ -833,9 +833,9 @@ public struct IDDawnPlayerView: View {
     // 本地音乐/视频会话共用 ce.musicMix,一处开关全 App 生效。
     @AppStorage("ce.musicMix")
     private var musicMix = true
-    // 主题跟随应用:默认关=文字固定黑色、背景跟随主题;
-    // 开=文字与背景全部跟随应用主题色/深浅色。持久化,
-    // 切换立即生效(ink/sub/accentInk 按开关取色)。
+    // 主题跟随应用:默认关=文字与控件固定中性黑、背景跟随主题;
+    // 开=文字、背景与控件全部跟随应用主题色/深浅色。持久化,
+    // 切换立即生效(green/ink/sub/accentInk 按开关取色)。
     @AppStorage("id.player.themeFollowApp.v1")
     private var themeFollowApp = false
     @State private var bgLayers: [DawnCoverArt] = []
@@ -848,16 +848,19 @@ public struct IDDawnPlayerView: View {
     // 且视图没消失不会再走 onAppear——靠 scenePhase 补重启
     @Environment(\.scenePhase) private var scenePhase
 
-    // 背景/图标/开关始终跟随主题;文字看「主题跟随应用」开关:
-    // 关=固定黑色(次级黑 55%),开=跟随应用主题 ink/sub,
-    // 主题底按钮上的字开时白色、关时黑色。
-    private var green: Color { theme.accent }
+    // 背景始终跟随主题;文字与控件看「主题跟随应用」开关:
+    // 关=文字固定黑色(次级黑 55%),控件中性黑(green 派生色
+    // 全变黑/黑透明度:主按钮与选中态黑底白图标、其余图标黑、
+    // 进度/音量已播段黑、未播段灰),不出现主题色;
+    // 开=文字与控件全部跟随应用主题。accent 底上的字恒白色
+    // (开时主题色底、关时黑底)。
+    private var green: Color { themeFollowApp ? theme.accent : .black }
     private var bg: Color { theme.bg }
     private var ink: Color { themeFollowApp ? theme.ink : .black }
     private var sub: Color {
         themeFollowApp ? theme.sub : .black.opacity(0.55)
     }
-    private var accentInk: Color { themeFollowApp ? .white : .black }
+    private var accentInk: Color { .white }
     private var card: Color { theme.card }
 
     private static let platforms: [(raw: String, name: String)] = [
@@ -1876,7 +1879,7 @@ public struct IDDawnPlayerView: View {
                             }
                             optionToggleRow(icon: "paintpalette",
                                             title: "主题跟随应用",
-                                            sub: "开:文字背景跟随应用 · 关:文字固定黑",
+                                            sub: "开:全部跟随应用 · 关:文字控件固定黑",
                                             on: themeFollowApp, m) {
                                 themeFollowApp.toggle()
                             }

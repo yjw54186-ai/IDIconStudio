@@ -633,8 +633,8 @@ static void onScanRefresh(id_t self, SEL_T cmd, id_t obj) {
 static void onScanTick(id_t self, SEL_T cmd, id_t obj) {   /* 扫描流式回填 */
     (void)self; (void)cmd; (void)obj;
     {   /* 本tick完成的一批512路一次落批,不逐条重读库 pend512 */
-        ScanItem *done[PEND_MAX]; int dn = 0;
-        for (int i = 0; i < g_companyTotal && dn < PEND_MAX; i++) {
+        ScanItem *done[PEND_BATCH_MAX]; int dn = 0;
+        for (int i = 0; i < g_companyTotal && dn < PEND_BATCH_MAX; i++) {
             if (g_scanState[i] == 1) {
                 __sync_synchronize();
                 done[dn++] = &g_scanFound[i];
@@ -875,8 +875,8 @@ static void scanAddSelected(void) {
     if (g_scanTab == 3) rebuildHomeList();   /* 不在我的库不整表建行,切过去再建 */
 }
 static void scanAddFoundSelected(void) {
-    ScanItem *sel[PEND_MAX]; int selN = 0;
-    for (int i = 0; i < g_companyTotal && selN < PEND_MAX; i++)
+    ScanItem *sel[PEND_BATCH_MAX]; int selN = 0;
+    for (int i = 0; i < g_companyTotal && selN < PEND_BATCH_MAX; i++)
         if ((g_scanState[i] == 1 || g_scanState[i] == 3) && g_scanFound[i].sel) sel[selN++] = &g_scanFound[i];
     if (selN == 0) { showNotice("还没勾选", "点行勾选要加入未确认的 App，或点全选。", 2); return; }
     int added = 0, dupLib = 0, dupPend = 0, full = 0;

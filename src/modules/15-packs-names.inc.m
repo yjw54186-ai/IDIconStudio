@@ -1224,11 +1224,11 @@ static char *impDecodeNames(char *buf, int nb) {
     }
     return r;
 }
-/* ---- 名单续查队列:查询引擎单批上限 512(splitAndQuery QNAME_MAX),
+/* ---- 名单续查队列:查询引擎单批上限 5000(splitAndQuery QNAME_MAX),
    且每批结果覆盖未确认区(g_batch/g_pending),不能无脑自动连查冲掉
    上一批未确认结果。游标保留:一批查完弹窗让用户选继续下一批 /
    先处理本批;选后者后重新导入同一文件按游标续查,不从头重查。 ---- */
-#define IMP_BATCH 512
+#define IMP_BATCH 5000
 static char (*g_impQueue)[120];
 static int g_impQueueN;
 static int g_impCursor;      /* 下一批起始下标 */

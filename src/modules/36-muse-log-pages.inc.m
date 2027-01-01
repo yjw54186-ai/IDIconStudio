@@ -829,7 +829,7 @@ static id_t refThumbCache(void) {
         if (g_refThumbCache && respondsTo(g_refThumbCache, "setCountLimit:"))
             v1Long(g_refThumbCache, "setCountLimit:", 320);
         if (g_refThumbCache && respondsTo(g_refThumbCache, "setTotalCostLimit:"))
-            v1Long(g_refThumbCache, "setTotalCostLimit:", 32L*1024*1024);   /* bg.trim:参考图缓存封顶防后台驻留 */
+            v1Long(g_refThumbCache, "setTotalCostLimit:", 16L*1024*1024);   /* perf444:32->16MB 参考图缓存封顶 */
     }
     return g_refThumbCache;
 }

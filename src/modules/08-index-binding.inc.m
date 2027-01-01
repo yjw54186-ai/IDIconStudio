@@ -318,8 +318,8 @@ static int nameCompareNoCase(const char *a, const char *b) {
 /* 已入库按名称 A-Z 排序，结果写进 g_dbOrder（存原始下标） */
 static int dbOrderCmp(const void *a, const void *b) {
     int ia = *(const int *)a, ib = *(const int *)b;
-    if (ia < 0 || ia >= MAX_DB) ia = 0;
-    if (ib < 0 || ib >= MAX_DB) ib = 0;
+    if (ia < 0 || ia >= g_dbCap) ia = 0;
+    if (ib < 0 || ib >= g_dbCap) ib = 0;
     int ga = keyFirstLetter(g_dbKey[ia]), gb = keyFirstLetter(g_dbKey[ib]);
     if (ga != gb) return ga > gb ? 1 : -1;
     return nameCompareNoCase(g_dbKey[ia], g_dbKey[ib]);
@@ -327,7 +327,7 @@ static int dbOrderCmp(const void *a, const void *b) {
 extern void qsort(void *, unsigned long, unsigned long, int (*)(const void *, const void *));
 static void buildDbOrder(void) {
     if (g_dbN < 0) g_dbN = 0;
-    if (g_dbN > MAX_DB) g_dbN = MAX_DB;
+    if (!dbEnsureCap(g_dbN)) return;
     for (int i = 0; i < g_dbN; i++) { g_dbOrder[i] = i; makePinyinKey(g_dbName[i], g_dbKey[i], sizeof(g_dbKey[0])); }
     if (g_dbN > 1) qsort(g_dbOrder, (unsigned long)g_dbN, sizeof(int), dbOrderCmp);
 }

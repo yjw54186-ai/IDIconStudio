@@ -22,27 +22,47 @@ static size_t apf(size_t *pos, const char *fmt, ...) {
 }
 
 /* 累积文件的批次缓冲 */
-static char g_batch[1048576];   /* 多系累积未确认（最多1024条）批次缓冲 */
+static char *g_batch;           /* 未确认批次缓冲:动态扩容,多批累积无总上限 */
+static size_t g_batchCap;
+static int batchEnsure(size_t need) {   /* 保证容量>=need(含结尾0),失败0 */
+    if (need <= g_batchCap) return 1;
+    size_t cap = g_batchCap ? g_batchCap : 1048576;
+    while (cap < need) { if (cap > (size_t)-1 / 2) return 0; cap *= 2; }
+    char *nb = (char *)realloc(g_batch, cap);
+    if (!nb) return 0;
+    if (!g_batch) nb[0] = 0;
+    g_batch = nb; g_batchCap = cap;
+    return 1;
+}
 /* 未确认入库的结果（查询只暂存，用户点按钮才落盘） */
 static size_t g_pendingLen;
 static int g_pendingCount;
 static int g_pendingIsNew;
-#define PEND_MAX 1024   /* 未确认容量：单系最多200、多系累积 */
+#define PEND_BATCH_MAX 5000   /* 单批加入上限;多批累积无总上限,数组动态扩容 */
 static int g_pendN;                    /* 未确认条数（列表展示用） */
-static int g_pendDup[PEND_MAX];        /* 该未确认条目是否已在库里 */
+static int g_pendCap;                  /* 未确认数组容量(动态) */
+static int *g_pendDup;                 /* 该未确认条目是否已在库里 */
 /* 模糊查询的多候选 + 勾选状态：定义放前部，onCommitDb 只写勾选的条目 */
-static char g_pendRow[PEND_MAX][460];  /* 每条候选的原始结果行 */
-static int  g_pendSel[PEND_MAX];       /* 1 = 已勾选 */
-static char g_pendBid[PEND_MAX][160];  /* 未确认候选 Bundle ID */
+static char (*g_pendRow)[460];         /* 每条候选的原始结果行 */
+static int  *g_pendSel;                /* 1 = 已勾选 */
+static char (*g_pendBid)[160];         /* 未确认候选 Bundle ID */
+static int pendEnsureCap(int need);    /* 定义在10(等Nm/Shop/Region/Order声明齐) */
 /* 入库后未写入的条目：重复已存在(kind=1) / 写盘失败(kind=2)，供失败清单与手动追加 */
-static char g_failRow[PEND_MAX][460];
-static char g_failKind[PEND_MAX];
+static char (*g_failRow)[460];
+static char *g_failKind;
+static int g_failCap;
 static int  g_failN;
 static int  g_failDropped;
 static int  g_filterSkipped;
 static void failClear(void) { g_failN = 0; g_failDropped = 0; }
 static void failAdd(const char *row, char kind) {
-    if (g_failN >= PEND_MAX) { g_failDropped++; return; }
+    if (g_failN >= g_failCap) {
+        int cap = g_failCap ? g_failCap * 2 : 1024;
+        char (*nr)[460] = (char (*)[460])realloc(g_failRow, (size_t)cap * sizeof(*nr));
+        char *nk = (char *)realloc(g_failKind, (size_t)cap);
+        if (!nr || !nk) { g_failDropped++; return; }
+        g_failRow = nr; g_failKind = nk; g_failCap = cap;
+    }
     ceCopyUtf8(g_failRow[g_failN], sizeof(g_failRow[0]), row);
     g_failKind[g_failN] = kind;
     g_failN++;
@@ -56,9 +76,10 @@ static char g_missNm[12][90];
 static void missAdd(const char *nm);
 static char g_pendingHuman[80];
 static size_t bapf(size_t *pos, const char *fmt, ...) {
+    if (!batchEnsure(*pos + 4096)) return 0;
     va_list_t ap;
     __builtin_va_start(ap, fmt);
-    size_t r = vappendTo(g_batch, sizeof(g_batch), pos, fmt, ap);
+    size_t r = vappendTo(g_batch, g_batchCap, pos, fmt, ap);
     __builtin_va_end(ap);
     return r;
 }
@@ -81,7 +102,7 @@ static int pendPersist(void) {
         return 0;
     }
     size_t blen = 0;
-    while (blen < sizeof(g_batch) && g_batch[blen]) blen++;
+    while (blen < g_batchCap && g_batch[blen]) blen++;
     if (blen == 0 || g_pendingCount <= 0) {
         int rc = ids_kv_delete(g_store, "pending", "batch_v1");
         crumbLog("未确认落盘清空 rc=%d pend.persist", rc);
@@ -105,7 +126,7 @@ static int pendPersist(void) {
 }
 static void pendRestoreOnce(void) {
     if (g_pendRestored) return;
-    if (g_batch[0] || g_pendingCount > 0) {   /* 已有内存数据(软重启等)不覆盖 */
+    if ((g_batch && g_batch[0]) || g_pendingCount > 0) {   /* 已有内存数据(软重启等)不覆盖 */
         g_pendRestored = 1;
         return;
     }
@@ -139,11 +160,7 @@ static void pendRestoreOnce(void) {
         }
     }
     if (bodyLen <= 0) { free(v); return; }
-    if (bodyLen >= (long)sizeof(g_batch)) {
-        bodyLen = (long)sizeof(g_batch) - 1;
-        while (bodyLen > 0 && body[bodyLen - 1] != '\n') bodyLen--;
-        crumbLog("未确认恢复超上限截断到 %ld 字节 pend.restore", bodyLen);
-    }
+    if (!batchEnsure((size_t)bodyLen + 1)) { free(v); return; }   /* 无总上限:按恢复字节扩容,不截断 */
     memcpy(g_batch, body, (size_t)bodyLen);
     g_batch[bodyLen] = 0;
     if (count < 0) {   /* 无头/头坏:按行数重数 */
@@ -278,10 +295,10 @@ static int filterDupPending(char *out, size_t cap, size_t *outLen, int *outDup,
     sameOne[0] = 0;
     char path[MAX_PATH];
     dbPath(path, sizeof(path));
-    static char db[2097152];
+    char *db = (char *)malloc(67108864); if (!db) return 0;
     db[0] = 0;
     if (!storeReady()) {   /* 降级才读旧 txt;P2 正常走 DB 索引查询 */
-        int dn = readFileBytes(path, db, sizeof(db));
+        int dn = readFileBytes(path, db, 67108864);
         if (dn < 0) db[0] = 0;
     }
     out[0] = 0;
@@ -339,6 +356,7 @@ static int filterDupPending(char *out, size_t cap, size_t *outLen, int *outDup,
         p = eol + 1;
     }
     out[*outLen] = 0;
+    free(db);
     return rows;
 }
 
@@ -359,6 +377,12 @@ static void *queryWorker(void *arg) {
         int wideQ = (isBundleIdQuery(j->names[i]) || familyMatch(j->names[i]) >= 0);
         j->gotArr[i] = queryCandidates(j->names[i], buf, (size_t)j->resCap,
                                        wideQ ? CAND_MAX : 60);
+        if (j->gotArr[i] == 0) {   /* 512路下限流/超时单名重试一次,不整批失败 */
+            usleep(300000);
+            buf[0] = 0;
+            j->gotArr[i] = queryCandidates(j->names[i], buf, (size_t)j->resCap,
+                                           wideQ ? CAND_MAX : 60);
+        }
         j->resBuf[i] = buf;
     }
     if (pool) v0(pool, "drain");
@@ -380,14 +404,15 @@ static void splitAndQuery(const char *csv) {
     snprintf(path, sizeof(path), "%s/bundleid清单.txt", g_exportsDir);
 
     /* 读已有内容用于去重（只读前 96KB，足够判断） */
-    static char existing[2097152];
-    int en = readFileBytes(path, existing, sizeof(existing));
+    char *existing = (char *)malloc(67108864);
+    if (!existing) return;
+    int en = readFileBytes(path, existing, 67108864);
     if (en < 0) en = 0;
     existing[en] = 0;
     int isNewFile = (en == 0);
 
     size_t plen = 0, blen = 0;
-    g_batch[0] = 0;
+    if (!batchEnsure(1)) return; g_batch[0] = 0;
     g_missN = 0;
     apf(&plen, "=== App 名称 -> Bundle ID 查询 ===\n");
     apf(&plen, "本批时间：%s\n", human);
@@ -397,7 +422,7 @@ static void splitAndQuery(const char *csv) {
 
     /* 先拆名字，再多路并行查询（26 工人 × 五区服并行，全局请求封顶 128 路），
        结果按原输入顺序汇总，去重/未确认逻辑与串行版一致 */
-    enum { QNAME_MAX = 512, QRES_CAP = 16000 };
+    enum { QNAME_MAX = 5000, QRES_CAP = 16000 };   /* 单批5000名,512路并发查 */
     char (*names)[200] = (char (*)[200])malloc(sizeof(char[200]) * QNAME_MAX);
     char *resBuf[QNAME_MAX];
     int gotArr[QNAME_MAX];
@@ -436,13 +461,14 @@ static void splitAndQuery(const char *csv) {
     {
         QueryJob qj; qj.names = names; qj.resBuf = resBuf; qj.gotArr = gotArr;
         qj.n = nNames; qj.next = 0; qj.resCap = QRES_CAP;
-        int nw = nNames < 12 ? nNames : 12; /* ai.audit26 五区已并行,降排队线程 */
-        unsigned long ths[25];
-        for (int w = 0; w < 25; w++) ths[w] = 0;
+        int nw = nNames < 512 ? nNames : 512;   /* 512路并发,全局网络闸门512封顶排队 */
+        unsigned long *ths = (unsigned long *)calloc(512, sizeof(unsigned long));
+        if (!ths) nw = 1;
         for (int w = 1; w < nw; w++)
             if (pthread_create(&ths[w - 1], NULL, queryWorker, &qj) != 0) ths[w - 1] = 0;
         if (nw > 0) queryWorker(&qj);
-        for (int w = 1; w < nw; w++) if (ths[w - 1]) pthread_join(ths[w - 1], NULL);
+        for (int w = 1; w < nw; w++) if (ths && ths[w - 1]) pthread_join(ths[w - 1], NULL);
+        free(ths);
     }
     int idx = 0, ok = 0, dup = 0, okNames = 0;
     for (int qi = 0; qi < nNames; qi++) {
@@ -514,6 +540,7 @@ static void splitAndQuery(const char *csv) {
     g_pendingCount = cnt;
     g_pendingIsNew = isNewFile;
     snprintf(g_pendingHuman, sizeof(g_pendingHuman), "%s", human);
+    free(existing);
     pendPersist();   /* 查询结果落盘,杀进程不丢未确认 */
 
     if (cnt > 0) {
@@ -524,7 +551,7 @@ static void splitAndQuery(const char *csv) {
     }
     apf(&plen, "数据库：本机 SQLite（exports/bundleid清单.txt 为导出快照）\n");
     if (skipped > 0) apf(&plen, "（有 %d 个名字因结果太长未显示，结果仍已入未确认/没查到清单，可减少一次查询数量）\n", skipped);
-    if (cnt > PEND_MAX) apf(&plen, "（本批 %d 条超过未确认上限 %d 条，超出 %d 条不会显示/勾选，请分批查询）\n", cnt, PEND_MAX, cnt - PEND_MAX);
+    if (cnt > PEND_BATCH_MAX) apf(&plen, "（本批 %d 条超过单批上限 %d 条，超出 %d 条不会显示/勾选，请分批查询）\n", cnt, PEND_BATCH_MAX, cnt - PEND_BATCH_MAX);
 }
 
 static volatile int g_queryState;   /* 0=空闲 1=运行中 2=完成 */
@@ -541,7 +568,18 @@ static void *queryThread(void *arg) {
 
 /* 保留给将来用；当前走主线程 spin 刷新，不再依赖跨线程派发 */
 static char g_lastQuery[256];
-static char g_remainBuf[1048576];
+static char *g_remainBuf;
+static size_t g_remainCap;
+static int remainEnsure(size_t need) {
+    if (need <= g_remainCap) return 1;
+    size_t cap = g_remainCap ? g_remainCap : 1048576;
+    while (cap < need) cap *= 2;
+    char *nb = (char *)realloc(g_remainBuf, cap);
+    if (!nb) return 0;
+    if (!g_remainBuf) nb[0] = 0;
+    g_remainBuf = nb; g_remainCap = cap;
+    return 1;
+}
 static size_t g_remainLen;
 static int g_remainN;
 static void locateNearestGroup(const char *typed);
