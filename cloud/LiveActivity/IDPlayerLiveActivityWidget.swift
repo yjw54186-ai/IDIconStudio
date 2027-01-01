@@ -37,6 +37,7 @@ struct IDPlayerLiveActivity: Widget {
             }
         }
         .frame(width: size, height: size)
+        .clipped()
         .clipShape(RoundedRectangle(cornerRadius: radius))
     }
     private func placeholder(size: CGFloat) -> some View {
@@ -129,15 +130,19 @@ struct IDPlayerLiveActivity: Widget {
     private func header(_ state: IDPlayerActivityAttributes.ContentState,
                         subtitle: String, waveformColor: Color) -> some View {
         HStack(spacing: 14) {
-            cover(state, size: 64, radius: 12)
+            cover(state, size: 64, radius: 12).fixedSize()
             VStack(alignment: .leading, spacing: 3) {
                 Text(state.title)
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.white).lineLimit(1)
+                    .truncationMode(.tail)
                 Text(subtitle)
                     .font(.system(size: 17))
                     .foregroundStyle(Color.white.opacity(0.55)).lineLimit(1)
+                    .truncationMode(.tail)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
             Spacer(minLength: 8)
             Image(systemName: "waveform")
                 .font(.system(size: 20, weight: .semibold))

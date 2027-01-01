@@ -68,20 +68,23 @@ public final class IDCodaBridge: NSObject {
     @objc public static func handleLiveActivityTap() {
         presentFromURL()
     }
-    /// 冷启动 scene 连上后只装生命周期观察者(进后台同步岛状态)。
+    /// 冷启动 scene 连上后装生命周期观察者,并立即结束旧版本
+    /// 遗留的实时活动(已决定隐藏,只留系统播放卡)。
     /// 不再因已有 Live Activity 自动开播放器:冷启动点桌面图标与
-    /// 点岛无 URL 时无法区分,宁可只靠精确入口。已有活动不被空
-    /// 状态误杀的保护在 IDLiveActivityManager(启动 30s)保留。
+    /// 点岛无 URL 时无法区分,宁可只靠精确入口。
     @objc public static func prepareLiveActivityJump() {
-        Task { @MainActor in installLifecycleObservers() }
+        Task { @MainActor in
+            installLifecycleObservers()
+            IDLiveActivityManager.endExistingActivities()
+        }
     }
 
     @MainActor
     private static func installLifecycleObservers() {
         guard !lifecycleObserversInstalled else { return }
         lifecycleObserversInstalled = true
-        // 只保留进后台两件事:作废待呈现重试(防回前台补弹)、同步
-        // Live Activity 状态。回前台/激活不再布防、不再自动开播放器,
+        // 只保留进后台两件事:作废待呈现重试(防回前台补弹)、清理
+        // 遗留实时活动。回前台/激活不再布防、不再自动开播放器,
         // 播放器只由精确入口(Link/widgetURL/NSUserActivity/手动点开)呈现。
         // 锁屏/灵动岛按钮(LiveActivityIntent 在主 App 执行发通知)
         NotificationCenter.default.addObserver(
@@ -209,8 +212,8 @@ public final class IDCodaBridge: NSObject {
         return MainActor.assumeIsolated {
             installLifecycleObservers()
             let json = IDDawnPlayerBridge.stateJSON()
-            // build431:播放中持续同步 Live Activity(管理器内节流),
-            // 岛上是带 widgetURL 的活动而非系统 Now Playing。
+            // 实时活动已隐藏:这里只清理旧活动,锁屏/岛走系统
+            // Now Playing(发布链在 NowPlayingManager/播放器侧)。
             IDLiveActivityManager.sync(stateJSON: json)
             return json
         }

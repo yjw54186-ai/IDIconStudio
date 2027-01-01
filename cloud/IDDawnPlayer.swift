@@ -290,6 +290,13 @@ public enum IDDawnPlayerBridge {
     // 同时按曲目预热内页 512 图进 Coda ImageCache,点开播放器
     // 时大封面直接命中缓存,不再现下。
     private static var warmedCover = ""
+    // 锁屏/灵动岛封面小图 base64 缓存(pic -> b64)。
+    // 管理器在 App target 里裸 URLSession 下封面会被部分平台
+    // CDN 拒(无 UA/Referer 头),448 锁屏卡一直音符占位;
+    // 这里走已验证的 Coda ImageCache 拿到图,压小随 stateJSON
+    // 直传管理器,不再让它自己下载。
+    private static var coverDataCache: [String: String] = [:]
+    private static var coverDataFetching: Set<String> = []
 
     // MARK: 不被其他应用打断(混音开关 ce.musicMix,默认开)
     // 开:.playback + .mixWithOthers,与其他应用同时出声,不被
@@ -373,9 +380,36 @@ public enum IDDawnPlayerBridge {
             if hasMix != musicMixEnabled { applyMusicMix() }
         }
         let pic = t.album.picUrl ?? ""
-        if !pic.isEmpty, pic != warmedCover {
+        if !pic.isEmpty, pic != warmedCover
+            || (coverDataCache[pic] == nil
+                && !coverDataFetching.contains(pic)) {
             warmedCover = pic
-            Task { _ = await dawnCoverImage(pic: pic) }
+            coverDataFetching.insert(pic)
+            Task {
+                defer { coverDataFetching.remove(pic) }
+                if let image = await dawnCoverImage(pic: pic) {
+                    // 压 72px JPEG,base64 ≤约 2.4KB(活动状态 4KB 限)
+                    for side in [72.0, 48.0] {
+                        let small = UIGraphicsImageRenderer(
+                            size: CGSize(width: side, height: side)
+                        ).image { _ in
+                            image.draw(in: CGRect(x: 0, y: 0,
+                                                  width: side, height: side))
+                        }
+                        var done = false
+                        for quality in [0.55, 0.4, 0.28] {
+                            guard let jpeg = small.jpegData(
+                                compressionQuality: quality) else { continue }
+                            let b64 = jpeg.base64EncodedString()
+                            guard b64.count <= 2400 else { continue }
+                            coverDataCache[pic] = b64
+                            done = true
+                            break
+                        }
+                        if done { break }
+                    }
+                }
+            }
             // build431:封面背景色场提前算好缓存,点开播放器首帧
             // 直接铺渲染背景,不再先灰一帧等异步加载。
             DawnCoverArtCache.prewarm(key: pic)
@@ -383,7 +417,7 @@ public enum IDDawnPlayerBridge {
         let lyricLines = p.lyrics?.lines ?? []
         let lyricIdx = p.lyrics?.activeIndex(at: p.progress) ?? -1
         let lyricLine = lyricLines.indices.contains(lyricIdx) ? lyricLines[lyricIdx].text : ""
-        let obj: [String: Any] = [
+        var obj: [String: Any] = [
             "title": t.name,
             "artist": t.artistNames,
             "album": t.album.name,
@@ -395,6 +429,7 @@ public enum IDDawnPlayerBridge {
             "lyric": lyricLine,
             "favorite": favoriteKeys.contains("\(t.name)|\(t.artistNames)"),
         ]
+        if let b64 = coverDataCache[pic] { obj["coverData"] = b64 }
         guard let data = try? JSONSerialization.data(withJSONObject: obj),
               let s = String(data: data, encoding: .utf8) else { return "" }
         return s
