@@ -421,6 +421,49 @@ static void sceneOpenURLs(id_t self, SEL_T cmd, id_t scene, id_t contexts) {
     (void)self; (void)cmd; (void)scene;
     ceHandleURLContexts(contexts);
 }
+/* Live Activity 无 URL 时系统投 NSUserActivityTypeLiveActivity。
+   此前 scene/app delegate 均未实现 continue,点岛只回原页。
+   不写死常量字符串值:按 activityType 含 LiveActivity/widget 判定,
+   并记录原值供真机日志核对。 */
+static void ceHandleUserActivity(id_t activity) {
+    if (!activity) return;
+    const char *type = NULL;
+    if (respondsTo(activity, "activityType")) {
+        id_t t = m0(activity, "activityType");
+        if (t && respondsTo(t, "UTF8String"))
+            type = (const char *)((void *(*)(id_t, SEL_T))objc_msgSend)(t, S("UTF8String"));
+    }
+    crumbLog("userActivity recv %s", type ? type : "(null)");
+    if (type && !strstr(type, "LiveActivity") && !strstr(type, "live-activity") &&
+        !strstr(type, "widget")) return;
+    id_t cls = C("IDCodaBridge");
+    if (cls && respondsTo(cls, "handleLiveActivityTap")) v0(cls, "handleLiveActivityTap");
+    else if (cls && respondsTo(cls, "presentFromURL")) v0(cls, "presentFromURL");
+}
+static void ceHandleUserActivities(id_t activities) {
+    if (!activities || !respondsTo(activities, "allObjects")) return;
+    id_t arr = m0(activities, "allObjects");
+    long n = arr && respondsTo(arr, "count") ?
+        (long)((long (*)(id_t, SEL_T))objc_msgSend)(arr, S("count")) : 0;
+    for (long i = 0; i < n; i++)
+        ceHandleUserActivity(((id_t (*)(id_t, SEL_T, long))objc_msgSend)(
+            arr, S("objectAtIndex:"), i));
+}
+static void sceneWillContinueActivity(id_t self, SEL_T cmd, id_t scene, id_t type) {
+    (void)self; (void)cmd; (void)scene;
+    const char *t = type && respondsTo(type, "UTF8String") ?
+        (const char *)((void *(*)(id_t, SEL_T))objc_msgSend)(type, S("UTF8String")) : NULL;
+    crumbLog("scene willContinueUserActivity %s", t ? t : "(null)");
+}
+static void sceneContinueActivity(id_t self, SEL_T cmd, id_t scene, id_t activity) {
+    (void)self; (void)cmd; (void)scene;
+    ceHandleUserActivity(activity);
+}
+static signed char appContinueActivity(id_t self, SEL_T cmd, id_t app, id_t activity, id_t handler) {
+    (void)self; (void)cmd; (void)app; (void)handler;
+    ceHandleUserActivity(activity);
+    return 1;
+}
 /* build431 兜底:无 scene 转发时(冷启动/系统直投)AppDelegate 也收 URL */
 static signed char appOpenURL(id_t self, SEL_T cmd, id_t app, id_t url, id_t opts) {
     (void)self; (void)cmd; (void)app; (void)opts;
@@ -448,6 +491,12 @@ static void sceneConnect(id_t self, SEL_T cmd, id_t scene, id_t session, id_t op
     /* 冷启动经 idstudio://player(灵动岛/锁屏)进来:UI 建好后展开播放器 */
     if (options && respondsTo(options, "URLContexts"))
         ceHandleURLContexts(m0(options, "URLContexts"));
+    if (options && respondsTo(options, "userActivities"))
+        ceHandleUserActivities(m0(options, "userActivities"));
+    /* 冷启动无 URL/活动投递时,已有 Live Activity 也布防跳转 */
+    { id_t cls = C("IDCodaBridge");
+      if (cls && respondsTo(cls, "prepareLiveActivityJump"))
+          v0(cls, "prepareLiveActivityJump"); }
 }
 /* UIWindowSceneDelegate 的 window 属性：系统会读写，裸 NSObject 没有会抛异常。
    单 scene，存全局即可。 */
@@ -549,7 +598,7 @@ static void onSoftRestart333(id_t self, SEL_T cmd, id_t obj) {
        只置空不release(leak-safe,无计数证据不提前释放成UAF)。 */
     dbQuickDragAbort("soft-restart"); g_dbQuickDragActive = 0;
     mxClose(&g_aiPanel); mxClose(&g_dpPanel); mxClose(&g_dlPanel);
-    qpClosePanel(); vpnClosePanel(); cutClosePanel(); clrClosePanel();
+    qpClosePanel(); cutClosePanel(); clrClosePanel();
     stCloseAllPanels(); phCtlClose(); refBubbleClose(); fileClose(); camClose();
     daRunPreviewClose(); daLinkClose(); daSourcesClose();
     daLeftFuncPopupClose340(); dbIdMenuClose();
@@ -646,7 +695,6 @@ static void onSoftRestart333(id_t self, SEL_T cmd, id_t obj) {
     memset(&g_dlPanel, 0, sizeof(g_dlPanel));
     memset(&g_qpPanel, 0, sizeof(g_qpPanel));
     memset(&g_qpCtl, 0, sizeof(g_qpCtl));
-    memset(&g_vpnCtl, 0, sizeof(g_vpnCtl));
     memset(&g_cutCtl, 0, sizeof(g_cutCtl));
     memset(&g_clrCtl, 0, sizeof(g_clrCtl));
     memset(&g_stCtl, 0, sizeof(g_stCtl));
@@ -664,9 +712,6 @@ static void onSoftRestart333(id_t self, SEL_T cmd, id_t obj) {
     g_qpEditView = NULL;
     g_qpMultiBtn = g_qpFootBar = NULL;
     g_qpFootFill = g_qpFootSend = g_qpFootDel = NULL;
-    g_vpnPanel = g_vpnCard = NULL;
-    g_vpnField = g_vpnList = g_vpnStatus = NULL;
-    memset(g_vpnModeBtn, 0, sizeof(g_vpnModeBtn));
     g_cutPanel = g_cutCard = g_cutPreview = g_cutStatus = NULL;
     g_clrPanel = g_clrCard = g_clrStatus = g_clrBtn = NULL;
     g_phPickerVC = NULL;
@@ -747,6 +792,7 @@ int main(int argc, char *argv[]) {
       if (pr) class_addProtocol(delCls, pr); }
     class_addMethod(delCls, S("application:didFinishLaunchingWithOptions:"), (void *)appLaunched, "c32@0:8@16@24");
     class_addMethod(delCls, S("application:openURL:options:"), (void *)appOpenURL, "c40@0:8@16@24@32");
+    class_addMethod(delCls, S("application:continueUserActivity:restorationHandler:"), (void *)appContinueActivity, "c40@0:8@16@24@32");
     class_addMethod(delCls, S("application:configurationForConnectingSceneSession:options:"), (void *)appSceneConfig, "@40@0:8@16@24@32");
     objc_registerClassPair(delCls);
 
@@ -759,6 +805,8 @@ int main(int argc, char *argv[]) {
       if (pr2) class_addProtocol(sceneCls, pr2); }
     class_addMethod(sceneCls, S("scene:willConnectToSession:options:"), (void *)sceneConnect, "v40@0:8@16@24@32");
     class_addMethod(sceneCls, S("scene:openURLContexts:"), (void *)sceneOpenURLs, "v32@0:8@16@24");
+    class_addMethod(sceneCls, S("scene:willContinueUserActivityWithType:"), (void *)sceneWillContinueActivity, "v32@0:8@16@24");
+    class_addMethod(sceneCls, S("scene:continueUserActivity:"), (void *)sceneContinueActivity, "v32@0:8@16@24");
     class_addMethod(sceneCls, S("window"), (void *)sceneWindowGet, "@16@0:8");
     class_addMethod(sceneCls, S("setWindow:"), (void *)sceneWindowSet, "v24@0:8@16");
     objc_registerClassPair(sceneCls);
@@ -871,13 +919,6 @@ int main(int argc, char *argv[]) {
     class_addMethod(tgtCls, S("doMaintRow:"), (void *)onMaintRow, "v24@0:8@16");
     class_addMethod(tgtCls, S("doPackRefresh"), (void *)onPackRefresh, "v24@0:8@16");
     class_addMethod(tgtCls, S("doPackFill:"), (void *)onPackFill, "v24@0:8@16");   /* pack.lag */
-        class_addMethod(tgtCls, S("doVpnFetchDone"), (void *)onVpnFetchDone, "v24@0:8@16");
-        class_addMethod(tgtCls, S("doVpnPingDone"), (void *)onVpnPingDone, "v24@0:8@16");
-        class_addMethod(tgtCls, S("doTunnelWatchdog:"), (void *)onTunnelWatchdog, "v24@0:8@16"); /* ai.db82 隧道回调看门狗 */
-        class_addMethod(tgtCls, S("doTunnelStatusChanged:"), (void *)onTunnelStatusChanged, "v24@0:8@16"); /* ai.db83 VPN状态变化断开原因回显 */
-        class_addMethod(tgtCls, S("doTunnelRetry:"), (void *)onTunnelRetry, "v24@0:8@16"); /* ai.db83 意图驱动自动重试一次 */
-        class_addMethod(tgtCls, S("doTunnelExitVerify:"), (void *)onTunnelExitVerify, "v24@0:8@16"); /* ai.db83 连接后校验出口 */
-        class_addMethod(tgtCls, S("doTunnelConnPoll:"), (void *)onTunnelConnPoll, "v24@0:8@16"); /* ai.db87 连接中轮询看门狗 */
     class_addMethod(tgtCls, S("doDiscSaved:didFinishSavingWithError:contextInfo:"), (void *)onDiscSaved, "v40@0:8@16@24^v32");
     class_addMethod(tgtCls, S("doDbSaved:didFinishSavingWithError:contextInfo:"), (void *)onDbSavedToAlbum, "v40@0:8@16@24^v32");
     class_addMethod(tgtCls, S("doDockChanged:"), (void *)onDockChanged, "v24@0:8@16");

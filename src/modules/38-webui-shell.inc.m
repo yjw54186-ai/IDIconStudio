@@ -2,12 +2,12 @@
    打开就是网页界面且恒可见:全屏 WKWebView 恒盖原生五页+dock,
    无「新版界面」悬浮钮、无切回原生页路径(build396 双界面来回跳
    已删)。原生五页保留在网页之下作后台服务:Chat 六家 VC 在原生
-   Chat 页内保活抓取、图标包/ID 库/主题/隧道面板经桥供网页调用。
+   Chat 页内保活抓取、图标包/ID 库/主题经桥供网页调用。
    本模块只新增,不改 01~37 任何模块:靠 constructor 派发主队列
    轮询等 g_rootView+g_dockBar 就绪后安装(buildUI 同步执行完
    才轮到 tick,故开屏已挂好),软重启换新 root 后 tick 自动把
    同一 WKWebView 重挂新 root,页面状态不丢。系统文件选择器与
-   Network Hub 面板呈现/挂载在网页之上,属无感调用,不跳旧页。
+   原生面板呈现/挂载在网页之上,属无感调用,不跳旧页。
 
    数据/SQLite 迁移说明(无迁移):
    - 原生 SQLite 仓储(ids_store,Documents 下)与旧文件口径完全
@@ -43,7 +43,7 @@
                       daCoreMountChat+daVCActivate)后 hostSendText:,
                       tick 轮询 generating/latestAssistantText,
                       变化回 __onNativeChat({ai,state,text}),
-                      state=thinking/streaming/done/error(180s超时)
+                      state=thinking/streaming/done/error(无进展60s/附件120s/绝对30分钟)
      chatStop{ai}     hostStop,回 __onNativeChat done(现有文本)
      chatRetry{ai,text} 幂等重试:先查后台证据/重刮,已发送只续等
                       不重发;确认没发出去才回 state=retryResend
@@ -56,8 +56,6 @@
      chatNew{ai}      hostNewConversation
      importPack       直接弹系统文件选择器(onIconPick,g_pickMode=1
                       批量导入图标包),盖在网页上;选完自动刷新包
-     tunnel           直接弹 Network Hub 面板(vpnShowPanelAnchor)
-                      盖在网页上,不切维护页
      tool{name,...}   按 name 分发真实原生功能(失效扫描/体检/清
                       缓存/备份/还原/清未确认/重置ID库/补图标/抠图/
                       每日推荐/设当前包/包预览/手动绑定/chat附件);
@@ -84,8 +82,6 @@
                       download 下载文件;复用 dbDownloadUrl(35)真后台
                       下载链,落下载目录+下载管理记录,完成/失败由
                       原生链如实提示,不假成功
-     subInfo/subAdd{url}/subUpdate 订阅链接本地保存+拉取校验
-                      (本地无真隧道核心,nodes 如实为 0)
      appLog           appLogExport() 导出诊断日志并分享
      iconArt{bids}    官方图标批量:缓存(appicons/sysicons随包)
                       命中即回,缺图8路并发后台下载(fetchIconForBid
@@ -99,12 +95,6 @@
                       上面 tool/mine 等真分发承接)
      reloadWeb        加载失败错误页的重试按钮(重置重试计数重载)
      log{msg}         页面日志进 crumbLog
-     sourceFetch{url,reqId} 原生抓软件源(无CORS),回 __onNativeSource
-     certImport{kind}/certInfo/certDelete{kind?} 证书导入/状态/删除
-                      (kind 缺省/both/all=全删),回 __onNativeCert
-                      (密码只存Keychain,删后回最新状态刷新)
-     signInstall{url,name,bundleId,version} 下载+签名+安装,
-                      阶段回 __onNativeSign
      avatarPick/avatarGet/avatarClear 自定义头像,回 __onNativeAvatar
      theme 扩展:color=9 白色 / color=-1+custom:"#rrggbb" 自定义色
      审计补缺(契约详见文件尾「审计补缺」块注释):
@@ -120,7 +110,7 @@
                       exportPack 只导已匹配保留),回
                       __onNativePackExport(stage started/done/error)
      downloadList/downloadCancel{id} 进行中下载(附件/每日推荐/
-                      网盘/软件源/签名安装)列表+取消,回
+                      网盘)列表+取消,回
                       __onNativeDownloads/__onNativeDownloadCancel
      music/localMusic{op:list|localList|playFile{file}|playIndex
                       {index}|...} 本地音乐列表/播放,回 __onNativeMusic
@@ -157,15 +147,19 @@ static int  g_wuiErrPage;       /* 当前显的是加载失败错误页(非 inde
 static int  g_wuiPrevPickMode;
 static double g_wuiPacksAt;      /* 上次真扫包时刻,1.5s 内合并重复注入 */
 static int  g_wuiPacksDone;      /* 至少真注入过一次 __PACKS__ */  /* 监视导入选择器关闭(1->0)后刷新图标包 */
+static unsigned long long g_wuiPacksSig; /* 上次真注入的包数据签名,未变跳过全量注入 */
+static int  g_wuiPacksSkipN;     /* 签名未变跳过次数,攒够/下次真注入时汇总记一条 */
+static int  g_wuiPacksDirtyBg;   /* 后台期收到刷新:不注入,回前台 tick 补刷 */
 /* Chat 后台轮询态(每 AI 一槽,生成期 tick 0.15s 驱动,见 wuiChatPollTick。
    build422 标准:思考/正文/附件/搜索任一增量下个 tick 即推(≤150ms
    合并,首字不等 done);8s 无增量自动重刮,20s 发 stalled 给网页层
-   出停止/重试/登录层入口,60s 无增量定稿保留已生成(生图生成中
-   放宽到 180s 总 cap);error 后 park 基线供 chatRetry 幂等续等。) */
+   出停止/重试/登录层入口,60s 无增量定稿保留已生成(附件期待 120s,桥心跳在不杀,
+   绝对上限 30 分钟防卡死);error 后 park 基线供 chatRetry 幂等续等。) */
 static int    g_wuiChatOn[7];        /* 1=正在等该 AI 回复 */
 static int    g_wuiChatSawGen[7];    /* 见过 generating=YES */
-static int    g_wuiChatStopped[7];   /* chatStop 已发,下一 tick 收尾 done */
-static double g_wuiChatStart[7];     /* 发送时刻 caNow,180s 超时 */
+static int    g_wuiChatStopped[7];   /* chatStop 已发,等桥确认生成态真停 */
+static double g_wuiChatStopAt[7];    /* chatStop 下发时刻(确认超时判定) */
+static double g_wuiChatStart[7];     /* 发送时刻 caNow,绝对上限30分钟 */
 static double g_wuiChatGenOffAt[7];  /* generating 转 NO 时刻(同文宽限) */
 static char  *g_wuiChatBase[7];      /* 发送前最新助手文本(防旧回复冒充) */
 static char  *g_wuiChatBaseAtts[7];  /* 发送前最新助手附件JSON(防旧图串话) */
@@ -206,6 +200,7 @@ static double g_wuiChatSrcsAt433[7];
    当前轮;发送清托盘前按 AI+turnId 留一份托盘副本,重试
    retryResend/useTray 时原样恢复重挂,不降级纯文字。 */
 static char  *g_wuiChatTurnId[7];
+static const char *g_wuiEmitTurn443; /* 非空时 emit 回带此 turnId(失败队列排放) */
 static DbTrayItem g_wuiTrayRetain[7][DB_TRAY_MAX];
 static int    g_wuiTrayRetainN[7];
 static char  *g_wuiTrayRetainTurn[7];
@@ -217,6 +212,7 @@ static int  g_wuiSeedLoaded;    /* 种子文件真读到才 1 */
 static char g_wuiTraySig[1200]; /* 托盘签名(n+names),tick 变化才注入 */
 static int  g_wuiTraySigInit;
 static int  g_wuiPendWatch;     /* pendingDelete 已弹确认,tick 监视关闭 */
+static int g_wuiPendDelBefore, g_wuiPendDelMatched;
 static int  g_wuiPendMaskSeen;  /* 确认弹窗出现过(关掉才刷新,不误触发) */
 static id_t g_wuiLoginBox;
 static id_t g_wuiMusicWebBox, g_wuiMusicWeb; /* build407 官方音乐网页版内嵌 */
@@ -225,15 +221,15 @@ static char g_wuiMusicWebKey[32];
 static int g_wuiMusicWebPlaying, g_wuiMusicWebMinimized, g_wuiMusicWebPollN;      /* chatLogin 容器(root 最上层,盖 webui) */
 static int  g_wuiLoginAI = -1;  /* 容器里当前 AI,-1=未展开 */
 static id_t wuiBridgeEnsure(void);
-static id_t g_wuiDyBox, g_wuiDyWeb; /* 网页抖音全屏层 */
+static id_t g_wuiDyBox, g_wuiDyWeb; /* 抖音单 WebView 全屏层 */
 static int g_wuiDyVisible; /* 抖音层在场:压原生 Dock/Muse 头像,防透出 */
 static int g_wuiDyGen;     /* 收起/重开代次,防迟到动画藏掉新层 */
+static void wuiDouyinLayout(void);
+static void wuiDyLayoutIfChanged443(void);
 static void wuiSaveMedia(id_t body); /* 定义在后,saveMedia 分发用 */
 static id_t g_wuiScanBox;       /* scanQR 覆盖层 */
 static id_t g_wuiScanSession;   /* AVCaptureSession(retain,关层释放) */
 static int  g_wuiScanDone;      /* 本轮已扫到/已关,防重复回调 */
-static char g_wuiSubLog[6][220];/* 订阅本地日志环(最近 6 条,新在前) */
-static int  g_wuiSubBusy;       /* 订阅拉取校验进行中 */
 
 /* ---------- 小工具 ---------- */
 static void wuiEval(const char *js) {
@@ -352,6 +348,7 @@ static void wuiBuildSeedJS(void) {
     o += (size_t)snprintf(g_wuiSeedJS + o, cap - o, ";\n");
     g_wuiSeedLoaded = 1;
     crumbLog("webui 种子已注入 __SEED__ bytes=%ld webui.seed", rawLen);
+    ceMemDiag("seed注入", (double)rawLen / 1048576.0);
     free(raw);
 }
 static void wuiBuildCompanyJS(void) {
@@ -411,22 +408,100 @@ static void wuiBuildCompanyJS(void) {
     o += (size_t)snprintf(g_wuiCompanyJS + o, cap - o, ";\n");
     
     crumbLog("webui 公司分组已注入 __COMPANY__ bytes=%ld webui.company", rawLen);
+    ceMemDiag("company注入", (double)rawLen / 1048576.0);
     free(raw);
+}
+/* 包数据便宜签名(FNV-1a64):包数/当前包/溢出/匹配范围/绑定数
+   (g_mapN)+每包名/路径/停用/图标数+前4张封面候选名/大小/mtime。
+   增删包、切当前包、绑定变化、封面增删换图都会变签名;未变则
+   页面里 __PACKS__ 仍是真值,跳过 1.2MB 级 base64 组装+eval
+   (旧版切页/getPacks 每次全量注入,日志 17 次约 20MB)。只列
+   目录+stat,不读图内容。packsScan 后调用。 */
+static unsigned long long wuiPacksSignature(void) {
+    unsigned long long h = 1469598103934665603ULL;
+    #define WUI_SIG_MIX(v) do { unsigned long long _v = (unsigned long long)(v); \
+        for (int _i = 0; _i < 8; _i++) { h ^= (_v >> (_i * 8)) & 0xFF; \
+            h *= 1099511628211ULL; } } while (0)
+    #define WUI_SIG_STR(t) do { const char *_t = (t) ? (t) : ""; \
+        for (; *_t; _t++) { h ^= (unsigned char)*_t; h *= 1099511628211ULL; } \
+        h ^= 0xFF; h *= 1099511628211ULL; } while (0)
+    int packN = g_packN < 0 ? 0 : (g_packN > MAX_PACK ? MAX_PACK : g_packN);
+    WUI_SIG_MIX(packN); WUI_SIG_MIX(g_curPack + 2);
+    WUI_SIG_MIX(g_packOverflowN); WUI_SIG_MIX(g_scopeAll);
+    WUI_SIG_MIX(g_mapN);
+    for (int i = 0; i < packN; i++) {
+        WUI_SIG_STR(g_packName[i]); WUI_SIG_STR(g_packPath[i]);
+        WUI_SIG_MIX(g_packDisabled[i]); WUI_SIG_MIX(g_packIconN[i]);
+        if (g_packDisabled[i] || !g_packPath[i][0]) continue;
+        id_t fm = filesDefaultManager();
+        id_t list = fm ? m2(fm, "contentsOfDirectoryAtPath:error:",
+                            ns(g_packPath[i]), NULL) : NULL;
+        unsigned long sn = list ? countOf(list) : 0;
+        int covers = 0;
+        for (unsigned long k = 0; k < sn && covers < 4; k++) {
+            const char *nm = utf8(atIndex(list, k));
+            if (!nm || !nm[0] || nm[0] == '.' || !isImgName(nm)) continue;
+            char fp[MAX_PATH + 160];
+            snprintf(fp, sizeof(fp), "%s/%s", g_packPath[i], nm);
+            id_t at = fm ? m2(fm, "attributesOfItemAtPath:error:",
+                              ns(fp), NULL) : NULL;
+            long long fsz = at ? mLL(m1(at, "objectForKey:",
+                                        ns("NSFileSize")), "longLongValue") : 0;
+            if (fsz <= 0 || fsz > 200 * 1024) continue;   /* 同注入封面口径 */
+            double mt = at ? mDouble(m1(at, "objectForKey:",
+                                        ns("NSFileModificationDate")),
+                                     "timeIntervalSince1970") : 0;
+            WUI_SIG_STR(nm); WUI_SIG_MIX(fsz);
+            WUI_SIG_MIX((long long)(mt * 1000.0));
+            covers++;
+        }
+    }
+    #undef WUI_SIG_MIX
+    #undef WUI_SIG_STR
+    return h;
 }
 /* 真实图标包注入:packsScan(07)后按 g_pack* 全局组 __PACKS__。
    covers=包目录(g_packPath[i])前 4 张图片 base64 data URI,
    单张 >200KB 跳过(继续找后面的图凑满 4 张);无包注入 []。
    注入后调 __onNativePacks(__PACKS__);__onNativeData 由调用方调。 */
+/* force:0=常规(ready/getStats) 1=显式刷新(getPacks/包变更后,
+   仍认签名:数据真变才全量注入) 2=页面探针报 __PACKS__ 缺失
+   (新 JS 上下文)无条件注入 */
 static void wuiInjectPacks(int force) {
+    /* 真后台不做注入/扫包:页面 JS 已挂起,eval 只会排队;记脏,
+       回前台 tick 补刷一次,不在后台做可见行式无谓重配 */
+    if (g_ceInBackground && force != 2) {
+        if (!g_wuiPacksDirtyBg)
+            crumbLog("webui 图标包刷新后台延后,回前台补刷 webui.packs");
+        g_wuiPacksDirtyBg = 1;
+        return;
+    }
     /* didFinish/ready/1s补注入常在 1.5s 内连发:合并成一次真扫,
-       后到者只重发回调(__PACKS__ 已在页面里);getPacks/导入后强制真扫 */
+       后到者只重发回调(__PACKS__ 已在页面里) */
     if (!force && g_wuiPacksDone && caNow() - g_wuiPacksAt < 1.5) {
         wuiEval("window.__onNativePacks&&window.__onNativePacks(window.__PACKS__);");
         return;
     }
     g_wuiPacksAt = caNow();
-    g_wuiPacksDone = 1;
     packsScan();
+    unsigned long long sig = wuiPacksSignature();
+    if (force != 2 && g_wuiPacksDone && sig == g_wuiPacksSig) {
+        /* 数据未变:只探针+回调。页面若是新上下文(__PACKS__ 缺失)
+           探针回 post getPacksForce 走 force=2 真注入,不假跳过。
+           跳过不逐条记日志(防冲环),攒 20 次汇总一条。 */
+        g_wuiPacksSkipN++;
+        if (g_wuiPacksSkipN >= 20) {
+            crumbLog("webui 图标包未变跳过全量注入 x%d packs=%d cur=%d webui.packs",
+                     g_wuiPacksSkipN, g_packN, g_curPack);
+            g_wuiPacksSkipN = 0;
+        }
+        wuiEval("if(window.__PACKS__){window.__onNativePacks&&"
+                "window.__onNativePacks(window.__PACKS__);}"
+                "else{window.webkit.messageHandlers.native.postMessage("
+                "{action:'getPacksForce'});}");
+        return;
+    }
+    g_wuiPacksDone = 1;
     char *js = NULL; size_t len = 0, cap = 0;
     int ok = wuiBufAdd(&js, &len, &cap, "window.__PACKS__=[");
     int packN = g_packN;
@@ -437,11 +512,14 @@ static void wuiInjectPacks(int force) {
         wuiJsonEscape(en, sizeof(en), g_packName[i]);
         snprintf(head, sizeof(head),
                  "%s{\"name\":\"%s\",\"count\":%d,\"cur\":%s,"
-                 "\"disabled\":%s,\"covers\":[",
+                 "\"disabled\":%s,\"truncated\":%s,\"iconLimit\":%d,"
+                 "\"covers\":[",
                  i ? "," : "", en,
                  g_packIconN[i] < 0 ? 0 : g_packIconN[i],
                  i == g_curPack ? "true" : "false",
-                 g_packDisabled[i] ? "true" : "false");
+                 g_packDisabled[i] ? "true" : "false",
+                 g_packIconN[i] > MAX_ICONS ? "true" : "false",
+                 MAX_ICONS);
         ok = wuiBufAdd(&js, &len, &cap, head);
         int covers = 0;
         if (ok && !g_packDisabled[i] && g_packPath[i][0]) {
@@ -481,13 +559,27 @@ static void wuiInjectPacks(int force) {
         }
         if (ok) ok = wuiBufAdd(&js, &len, &cap, "]}");
     }
-    if (ok) ok = wuiBufAdd(&js, &len, &cap,
-                           "];window.__onNativePacks&&"
-                           "window.__onNativePacks(window.__PACKS__);");
+    if (ok) {
+        /* 上限截断明示:超 32 包未登记数/单包超 2000 图匹配截断,
+           网页据 __PACKS_META__.truncated 提示,不静默少包少图 */
+        char meta[320];
+        snprintf(meta, sizeof(meta),
+                 "];window.__PACKS_META__={shown:%d,overflow:%d,"
+                 "packLimit:%d,iconLimit:%d,truncated:%s};"
+                 "window.__onNativePacks&&"
+                 "window.__onNativePacks(window.__PACKS__);",
+                 packN, g_packOverflowN < 0 ? 0 : g_packOverflowN,
+                 MAX_PACK, MAX_ICONS,
+                 g_packOverflowN > 0 ? "true" : "false");
+        ok = wuiBufAdd(&js, &len, &cap, meta);
+    }
     if (ok && js) {
         wuiEval(js);
-        crumbLog("webui 图标包注入 packs=%d cur=%d bytes=%lu webui.packs",
-                 packN, g_curPack, (unsigned long)len);
+        g_wuiPacksSig = sig;   /* 真注入成功才落签名,失败下次重试 */
+        crumbLog("webui 图标包注入 packs=%d cur=%d bytes=%lu skipped=%d webui.packs",
+                 packN, g_curPack, (unsigned long)len, g_wuiPacksSkipN);
+        g_wuiPacksSkipN = 0;
+        ceMemDiag("packs注入", (double)len / 1048576.0);
     } else {
         crumbLog("webui 图标包注入失败(内存) packs=%d webui.packs", packN);
         wuiEval("window.__PACKS__=[];window.__onNativePacks&&"
@@ -579,15 +671,16 @@ static void wuiInjectStats(void) {
     wuiJsonEscape(eBuild, sizeof(eBuild), appBuild);
     char js[1792];
     snprintf(js, sizeof(js),
-             "window.__STATS__={dbN:%d,pendN:%d,iconN:%d,missN:%d,vpnN:%d,"
+             "window.__STATS__={dbN:%d,pendN:%d,iconN:%d,missN:%d,"
              "themeColor:\"%s\",themeMode:\"%s\",tab:%d,seedLoaded:%d,"
-             "packCount:%d,curPack:%s,themeCustom:\"%s\","
+             "packCount:%d,packOverflow:%d,curPack:%s,themeCustom:\"%s\","
              "themeColorIdx:%d,appVersion:\"%s\",appBuild:\"%s\"};\n",
              g_dbN < 0 ? 0 : g_dbN, g_pendN < 0 ? 0 : g_pendN,
              g_iconN < 0 ? 0 : g_iconN, g_missN < 0 ? 0 : g_missN,
-             vpnNodeCount(),
              hex, wuiThemeModeStr(), g_newTab, g_wuiSeedLoaded,
-             g_packN < 0 ? 0 : g_packN, curJson, customHex, webIdx,
+             g_packN < 0 ? 0 : g_packN,
+             g_packOverflowN < 0 ? 0 : g_packOverflowN,
+             curJson, customHex, webIdx,
              eVer, eBuild);
     wuiEval(js);
 }
@@ -598,9 +691,23 @@ static void wuiRefreshPacksStats(int force) {
     wuiInjectStats();
     wuiEval("window.__onNativeData&&window.__onNativeData();");
 }
+static void wuiInjectSeedForce(void) {
+    wuiBuildSeedJS(); if (g_wuiSeedJS) wuiEval(g_wuiSeedJS);
+    wuiBuildCompanyJS(); if (g_wuiCompanyJS) wuiEval(g_wuiCompanyJS);
+}
 static void wuiInjectData(int withSeed) {
-    if (withSeed) { wuiBuildSeedJS(); if (g_wuiSeedJS) wuiEval(g_wuiSeedJS);
-        wuiBuildCompanyJS(); if (g_wuiCompanyJS) wuiEval(g_wuiCompanyJS); }
+    if (withSeed) {
+        /* 种子/公司分组是随包静态数据:已在页面里就不重复整段
+           eval(ready/1s补注入连发);新 JS 上下文缺失时探针回
+           post seedForce 真注入(__SEED__=null 也算已注入,只认
+           undefined 为缺失) */
+        static int seedDone;
+        if (!seedDone) { wuiInjectSeedForce(); seedDone = 1; }
+        else wuiEval("if(window.__SEED__===undefined||"
+                     "window.__COMPANY__===undefined){"
+                     "window.webkit.messageHandlers.native.postMessage("
+                     "{action:'seedForce'});}");
+    }
     wuiRefreshPacksStats(0);
 }
 /* ---------- 层级(网页恒可见,无切页) ---------- */
@@ -645,6 +752,7 @@ static void wuiZOrder(void) {
         m0(g_wuiDyBox, "superview") == g_rootView) {
         if (g_dockBar) vBool(g_dockBar, "setHidden:", 1);
         if (g_dbTitleAvatar) mD(g_dbTitleAvatar, "setAlpha:", 0.01);
+        wuiDyLayoutIfChanged443(); /* tick 不再 0.4s 全量 layout */
         v1(g_rootView, "bringSubviewToFront:", g_wuiDyBox);
     }
     /* 开屏恒在最前:webview 不盖开屏动画与圆洞退场 */
@@ -768,10 +876,11 @@ static void wuiEmitChatEx2(int idx, const char *state, const char *text,
         ok = wuiBufAdd(&js, &len, &cap, ",srcs:") &&
              wuiBufAdd(&js, &len, &cap, srcs);
     /* build431 回带 turnId:网页验轮次,迟到回调不落新轮气泡 */
-    if (ok && idx >= 0 && idx < 7 && g_wuiChatTurnId[idx] &&
-        g_wuiChatTurnId[idx][0]) {
+    const char *emitTurn443 = g_wuiEmitTurn443 ? g_wuiEmitTurn443
+        : (idx >= 0 && idx < 7 ? g_wuiChatTurnId[idx] : NULL);
+    if (ok && emitTurn443 && emitTurn443[0]) {
         char et[512];
-        wuiJsonEscape(et, sizeof(et), g_wuiChatTurnId[idx]);
+        wuiJsonEscape(et, sizeof(et), emitTurn443);
         ok = wuiBufAdd(&js, &len, &cap, ",turnId:\"") &&
              wuiBufAdd(&js, &len, &cap, et) &&
              wuiBufAdd(&js, &len, &cap, "\"");
@@ -897,6 +1006,7 @@ static void wuiEmitChatAtts(int idx, const char *state, const char *text, id_t v
 static void wuiChatClearPoll(int idx) {
     g_wuiChatOn[idx] = 0;
     g_wuiChatStopped[idx] = 0;
+    g_wuiChatStopAt[idx] = 0;
     g_wuiChatSawGen[idx] = 0;
     g_wuiChatGenOffAt[idx] = 0;
     g_wuiChatStableAt[idx] = 0;
@@ -935,6 +1045,7 @@ static void wuiChatClearPoll(int idx) {
 static void wuiChatParkPoll(int idx) {
     g_wuiChatOn[idx] = 0;
     g_wuiChatStopped[idx] = 0;
+    g_wuiChatStopAt[idx] = 0;
     g_wuiChatProbeUntil[idx] = 0;
     g_wuiChatParked[idx] = 1;
 }
@@ -1026,7 +1137,8 @@ static void wuiOnIdMediaStart(id_t self, SEL_T cmd, id_t web, id_t task) {
         ? m0(req, "allHTTPHeaderFields") : NULL;
     const char *range = headers
         ? utf8(m1(headers, "objectForKey:", ns("Range"))) : NULL;
-    if (range && !strncmp(range, "bytes=", 6)) {
+    if (range && !strncmp(range, "bytes=", 6) &&
+        !strchr(range, ',')) {   /* 多段 range 不拼,按整文件回 */
         long long a = -1, b = -1;
         if (sscanf(range + 6, "%lld-%lld", &a, &b) >= 1 && a >= 0) {
             start = a; ranged = 1;
@@ -1035,18 +1147,8 @@ static void wuiOnIdMediaStart(id_t self, SEL_T cmd, id_t web, id_t task) {
             start = fsz > b ? fsz - b : 0; ranged = 1;
         }
     }
-    if (start >= fsz) { start = 0; end = fsz - 1; ranged = 0; }
-    long long want = end - start + 1;
     id_t fh = m1(K("NSFileHandle"), "fileHandleForReadingAtPath:", ns(path));
-    id_t data = NULL;
-    if (fh) {
-        ((void (*)(id_t, SEL_T, unsigned long long))objc_msgSend)(
-            fh, S("seekToFileOffset:"), (unsigned long long)start);
-        data = ((id_t (*)(id_t, SEL_T, unsigned long))objc_msgSend)(
-            fh, S("readDataOfLength:"), (unsigned long)want);
-        v0(fh, "closeFile");
-    }
-    if (!data) {
+    if (!fh) {
         id_t err = ((id_t (*)(id_t, SEL_T, id_t, long, id_t))objc_msgSend)(
             K("NSError"), S("errorWithDomain:code:userInfo:"),
             ns("idmedia"), 500L, NULL);
@@ -1054,10 +1156,41 @@ static void wuiOnIdMediaStart(id_t self, SEL_T cmd, id_t web, id_t task) {
         return;
     }
     id_t hd = m0(K("NSMutableDictionary"), "dictionary");
-    m2(hd, "setObject:forKey:", ns(dbMime300(path)), ns("Content-Type"));
-    char cl[64]; snprintf(cl, sizeof(cl), "%lld", (long long)lengthOf(data));
-    m2(hd, "setObject:forKey:", ns(cl), ns("Content-Length"));
+    const char *mime443 = dbMime300(path);
+    if (!strcmp(mime443, "application/octet-stream")) {
+        if (extIs(path, "svg")) mime443 = "image/svg+xml";
+        else if (extIs(path, "tif") || extIs(path, "tiff"))
+            mime443 = "image/tiff";
+        else if (extIs(path, "avif")) mime443 = "image/avif";
+        else if (extIs(path, "aac")) mime443 = "audio/aac";
+        else if (extIs(path, "ogg") || extIs(path, "oga"))
+            mime443 = "audio/ogg";
+        else if (extIs(path, "flac")) mime443 = "audio/flac";
+        else if (extIs(path, "html") || extIs(path, "htm"))
+            mime443 = "text/html";
+    }
+    m2(hd, "setObject:forKey:", ns(mime443), ns("Content-Type"));
     m2(hd, "setObject:forKey:", ns("bytes"), ns("Accept-Ranges"));
+    if (ranged && start >= fsz) {
+        /* seek 越界如实 416,不回整文件冒充该段(播放器会错位) */
+        char cr[96];
+        snprintf(cr, sizeof(cr), "bytes */%lld", fsz);
+        m2(hd, "setObject:forKey:", ns(cr), ns("Content-Range"));
+        m2(hd, "setObject:forKey:", ns("0"), ns("Content-Length"));
+        id_t resp = m0(K("NSHTTPURLResponse"), "alloc");
+        resp = resp ? ((id_t (*)(id_t, SEL_T, id_t, long, id_t, id_t))
+            objc_msgSend)(resp,
+            S("initWithURL:statusCode:HTTPVersion:headerFields:"),
+            urlObj, 416L, ns("HTTP/1.1"), hd) : NULL;
+        if (resp) { v1(task, "didReceiveResponse:", resp);
+                    v0(resp, "release"); }
+        v0(fh, "closeFile");
+        v0(task, "didFinish");
+        return;
+    }
+    long long want = end - start + 1;
+    char cl[64]; snprintf(cl, sizeof(cl), "%lld", want);
+    m2(hd, "setObject:forKey:", ns(cl), ns("Content-Length"));
     if (ranged) {
         char cr[96];
         snprintf(cr, sizeof(cr), "bytes %lld-%lld/%lld", start, end, fsz);
@@ -1071,13 +1204,143 @@ static void wuiOnIdMediaStart(id_t self, SEL_T cmd, id_t web, id_t task) {
         v1(task, "didReceiveResponse:", resp);
         v0(resp, "release");
     }
-    v1(task, "didReceiveData:", data);
+    /* 分块回数据:大视频整段 readDataOfLength 全进内存会爆;
+       短读(文件被截)如实 fail,不报与 Content-Length 不符的完成 */
+    ((void (*)(id_t, SEL_T, unsigned long long))objc_msgSend)(
+        fh, S("seekToFileOffset:"), (unsigned long long)start);
+    long long left = want;
+    int shortRead = 0;
+    while (left > 0) {
+        unsigned long chunk = left > 262144 ? 262144
+                                             : (unsigned long)left;
+        id_t data = ((id_t (*)(id_t, SEL_T, unsigned long))objc_msgSend)(
+            fh, S("readDataOfLength:"), chunk);
+        unsigned long dn = data ? lengthOf(data) : 0;
+        if (!dn) { shortRead = 1; break; }
+        v1(task, "didReceiveData:", data);
+        left -= (long long)dn;
+    }
+    v0(fh, "closeFile");
+    if (shortRead) {
+        id_t err = ((id_t (*)(id_t, SEL_T, id_t, long, id_t))objc_msgSend)(
+            K("NSError"), S("errorWithDomain:code:userInfo:"),
+            ns("idmedia"), 500L, NULL);
+        if (err) v1(task, "didFailWithError:", err);
+        return;
+    }
     v0(task, "didFinish");
 }
 static void wuiOnIdMediaStop(id_t self, SEL_T cmd, id_t web, id_t task) {
     (void)self; (void)cmd; (void)web; (void)task; /* 同步回完,无在途 */
 }
+/* 附件托盘持久:托盘数据在原生侧(文件路径/名称/大小/类型,
+   文件本体在 Documents/exports/muse-ref 托盘副本),清单落盘
+   后杀进程重启可恢复;文件已被删的条目恢复时剔除并记日志,
+   不假装还在。清单每行 tab 分隔 path/name/size/kind/isIdList,
+   字段内 \t \n \\ 转义;写入 tmp+rename 原子替换。 */
+static int g_wuiTrayRestored443;
+static void wuiTrayManifestPath443(char *out, size_t cap) {
+    if (!g_root[0]) preparePaths();
+    snprintf(out, cap, "%s/Documents/exports/muse-ref/tray-manifest443.tsv",
+             g_root);
+}
+static void wuiTrayFieldEsc443(FILE *fp, const char *s) {
+    for (const char *p = s ? s : ""; *p; p++) {
+        if (*p == '\\') fputs("\\\\", fp);
+        else if (*p == '\t') fputs("\\t", fp);
+        else if (*p == '\n') fputs("\\n", fp);
+        else if (*p == '\r') fputs("\\r", fp);
+        else fwrite(p, 1, 1, fp);
+    }
+}
+static void wuiTrayPersist443(void) {
+    if (!g_wuiTrayRestored443) return; /* 恢复前不写,防空托盘盖清单 */
+    char path[MAX_PATH], tmp[MAX_PATH], dir[MAX_PATH];
+    wuiTrayManifestPath443(path, sizeof(path));
+    snprintf(dir, sizeof(dir), "%s/Documents/exports/muse-ref", g_root);
+    dbMkdirs(dir);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *fp = fopen(tmp, "wb");
+    if (!fp) return;
+    int n = g_dbTrayN;
+    if (n < 0) n = 0;
+    if (n > DB_TRAY_MAX) n = DB_TRAY_MAX;
+    for (int i = 0; i < n; i++) {
+        DbTrayItem *it = &g_dbTrayItems[i];
+        wuiTrayFieldEsc443(fp, it->path); fwrite("\t", 1, 1, fp);
+        wuiTrayFieldEsc443(fp, it->name); fwrite("\t", 1, 1, fp);
+        wuiTrayFieldEsc443(fp, it->size);
+        fprintf(fp, "\t%d\t%d\n", it->kind, it->isIdList431);
+    }
+    if (fclose(fp) != 0 || rename(tmp, path) != 0) unlink(tmp);
+}
+static void wuiTrayFieldUnesc443(char *s) {
+    char *r = s, *w = s;
+    while (*r) {
+        if (*r == '\\' && r[1]) {
+            r++;
+            *w++ = *r == 't' ? '\t' : *r == 'n' ? '\n'
+                 : *r == 'r' ? '\r' : *r;
+            r++;
+        } else *w++ = *r++;
+    }
+    *w = 0;
+}
+static void wuiTrayRestore443(void) {
+    if (g_wuiTrayRestored443) return;
+    g_wuiTrayRestored443 = 1;
+    if (g_dbTrayN > 0) return; /* 本会话已有托盘,不覆盖 */
+    char path[MAX_PATH];
+    wuiTrayManifestPath443(path, sizeof(path));
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return;
+    char line[MAX_PATH + 512];
+    int restored = 0, dropped = 0;
+    char prefix[MAX_PATH];
+    snprintf(prefix, sizeof(prefix), "%s/Documents/", g_root);
+    while (fgets(line, sizeof(line), fp) && g_dbTrayN < DB_TRAY_MAX) {
+        char *fields[5]; int nf = 0;
+        char *save = NULL;
+        for (char *tok = strtok_r(line, "\t\n", &save);
+             tok && nf < 5; tok = strtok_r(NULL, "\t\n", &save))
+            fields[nf++] = tok;
+        if (nf < 2) continue;
+        wuiTrayFieldUnesc443(fields[0]);
+        wuiTrayFieldUnesc443(fields[1]);
+        if (nf > 2) wuiTrayFieldUnesc443(fields[2]);
+        /* 只认本机 Documents 下仍存在的真文件,清单被篡改/
+           文件已删不恢复假附件 */
+        if (strncmp(fields[0], prefix, strlen(prefix)) ||
+            dbFileSize(fields[0]) <= 0 || !fields[1][0]) {
+            dropped++;
+            continue;
+        }
+        int dup = 0;
+        for (int i = 0; i < g_dbTrayN; i++)
+            if (!strcmp(g_dbTrayItems[i].path, fields[0])) dup = 1;
+        if (dup) continue;
+        DbTrayItem *it = &g_dbTrayItems[g_dbTrayN];
+        memset(it, 0, sizeof(*it));
+        snprintf(it->path, sizeof(it->path), "%s", fields[0]);
+        snprintf(it->name, sizeof(it->name), "%s", fields[1]);
+        if (nf > 2) snprintf(it->size, sizeof(it->size), "%s", fields[2]);
+        it->kind = nf > 3 ? atoi(fields[3]) : 2;
+        it->isIdList431 = nf > 4 ? atoi(fields[4]) : 0;
+        g_dbTrayN++;
+        restored++;
+    }
+    fclose(fp);
+    if (restored) {
+        g_dbTrayFailed = 0;
+        dbTrayRefresh();
+        crumbLog("webui 托盘恢复 n=%d dropped=%d webui.chat",
+                 restored, dropped);
+        wuiTrayPersist443(); /* 剔除失效条后清单与托盘一致 */
+    } else if (dropped)
+        crumbLog("webui 托盘清单全失效 dropped=%d webui.chat", dropped);
+}
 static void wuiEmitTray(void) {
+    wuiTrayRestore443(); /* 首次注入前先恢复,防空托盘先推网页 */
     int n = g_dbTrayN;
     if (n < 0) n = 0;
     if (n > DB_TRAY_MAX) n = DB_TRAY_MAX;
@@ -1113,6 +1376,7 @@ static void wuiEmitTray(void) {
     free(js);
     wuiTraySig(g_wuiTraySig, sizeof(g_wuiTraySig));
     g_wuiTraySigInit = 1;
+    wuiTrayPersist443(); /* 托盘增删/清空/发送清后清单同步落盘 */
 }
 static void wuiTrayClearInternal(void) {
     g_dbTrayN = 0;
@@ -1178,6 +1442,15 @@ static void wuiChatSend(id_t body) {
     int idx = wuiAiValue(body, &valid);
     const char *tk[4] = { "text", "msg", "message", "content" };
     const char *text = wuiGetStr(body, tk, 4);
+    /* turnId 最先读、先给 g_wuiChatTurnId 赋值再走任何 emit:
+       早期 error(核心没起/托盘编码失败)回带本轮 id,网页才认
+       这条气泡,不再被当迟到回调吞掉 */
+    const char *turnKeys[3] = { "turnId", "turn", "requestId" };
+    const char *turnId = wuiGetStr(body, turnKeys, 3);
+    if (valid) {
+        free(g_wuiChatTurnId[idx]);
+        g_wuiChatTurnId[idx] = wuiDup(turnId ? turnId : "");
+    }
     if (!valid) {
         crumbLog("webui chatSend ai 参数认不出 webui.chat");
         wuiToast("AI 参数不对,没有发送");
@@ -1187,9 +1460,7 @@ static void wuiChatSend(id_t body) {
        编码失败 emit error 且不清托盘,成功才清+回 __onNativeTray */
     const char *uk[2] = { "useTray", "withTray" };
     int useTray = wuiGetBool(body, uk, 2, 0);
-    /* build431 turnId/preserveText/isIdList */
-    const char *turnKeys[3] = { "turnId", "turn", "requestId" };
-    const char *turnId = wuiGetStr(body, turnKeys, 3);
+    /* build431 preserveText/isIdList */
     const char *pk[1] = { "preserveText" };
     const char *ik[1] = { "isIdList" };
     int preserveText = wuiGetBool(body, pk, 1, 0);
@@ -1224,7 +1495,7 @@ static void wuiChatSend(id_t body) {
             return;   /* 不清托盘,用户可删件/重试 */
         }
     }
-    wuiChatClearPoll(idx);
+    wuiChatClearPoll(idx); /* Clear 会清 turnId,随即按本轮重赋 */
     g_wuiChatTurnId[idx] = wuiDup(turnId ? turnId : "");
     /* build431 标记:preserveText 或非清单聊天文本永不折叠;
        isIdList=1 且未 preserve 才按真清单。托盘逐件同理。 */
@@ -1251,9 +1522,12 @@ static void wuiChatSend(id_t body) {
     g_wuiChatLastProg433[idx] = g_wuiChatStart[idx]; /* build433 */
     g_wuiChatOn[idx] = 1;
     wuiEmitChat(idx, "thinking", "");
-    if (files) m2(vc, "hostSendText:files:", ns(copy), files);
-    else v1(vc, "hostSendText:", ns(copy));
-    dbSendSoundArm435(idx);   /* build435 发送音:生成态确认成功才响 */
+    /* turnId 贯通 VC->桥:回执/队列失败按 id 挂回本气泡;
+       发送音等桥真接受事件,不下桥武装 */
+    if (files) m3(vc, "hostSendText:files:turnId:", ns(copy), files,
+                  ns(turnId ? turnId : ""));
+    else m2(vc, "hostSendText:turnId:", ns(copy),
+            ns(turnId ? turnId : ""));
     crumbLog("webui chatSend ai=%s len=%lu tray=%d attExpect=%d webui.chat",
              daKeyOf(idx), (unsigned long)strlen(copy), trayN,
              g_wuiChatAttExpect[idx]);
@@ -1268,12 +1542,28 @@ static void wuiChatSend(id_t body) {
 static void wuiChatStop(id_t body) {
     int valid = 0;
     int idx = wuiAiValue(body, &valid);
-    id_t vc = valid ? g_daVC[idx] : NULL;   /* 没建过的 AI 无可停,不为停而切 */
+    if (!valid) return;
+    id_t vc = g_daVC[idx];   /* 没建过的 AI 无可停,不为停而切 */
+    /* 停止不假成功:网页 stopChat 先报「正在停止…」,等原生
+       终态回调(done/error/定案 stalled)才报已停止,3s 无终态
+       报「停止未确认」。原生下发 hostStop 后保留轮询,等桥
+       确认生成态真变 false(VC hostStopState443=2)才 emit
+       done 收尾;超时未确认 emit 非定案 stalled
+       reason=stop-unconfirmed,网页 3s 定时如实报未确认,
+       不拿 done 冒充已停。轮询 stopped 分支处理确认/超时。 */
+    g_wuiChatStopped[idx] = 1;
+    g_wuiChatStopAt[idx] = caNow();
+    if (!g_wuiChatOn[idx]) {
+        /* 网页会话在等终态但轮询已 park/清:重开轮询只为等
+           停止确认,stopped 分支先于增量/看门狗处理,不串旧回复 */
+        g_wuiChatOn[idx] = 1;
+        g_wuiChatStart[idx] = caNow();
+        g_wuiChatLastInc[idx] = caNow();
+    }
     if (vc) v0(vc, "hostStop");
-    crumbLog("webui chatStop ai=%d vc=%d webui.chat", idx, vc ? 1 : 0);
-    /* 网页 stopChat 已本地定稿;原生不再补发 done——迟到空 done
-       曾杀掉紧接着的新一轮,造成没点停止却像已停止。直接清轮询。 */
-    if (valid) wuiChatClearPoll(idx);
+    crumbLog("webui chatStop ai=%d vc=%d 等桥确认 webui.chat",
+             idx, vc ? 1 : 0);
+    wuiChatPollTick(); /* 立即查一轮,已停的当场确认不等 tick */
 }
 /* build422 幂等重试:进行中只重刮续等;已 park 先查 DA 待发证据
    (已发送/在途/失败重发由 hostRetryPending 定),证据不明先探针
@@ -1310,8 +1600,9 @@ static void wuiChatRetry(id_t body) {
         return;
     }
     long code = 0;
-    if (ceSafeSel(vc, "hostRetryPending"))
-        code = (long)mLL(vc, "hostRetryPending");
+    if (ceSafeSel(vc, "hostRetryPending443:"))
+        code = (long)((long (*)(id_t, SEL_T, id_t))objc_msgSend)(
+            vc, S("hostRetryPending443:"), ns(turnId ? turnId : ""));
     if (!g_wuiChatParked[idx]) {
         /* 无 park 基线(页面重载后点旧重试):以当前快照为基线探针,
            后台真在生成就续等,否则才允许重发 */
@@ -1488,7 +1779,152 @@ static void wuiChatClearedInject(int idx, int gen) {
              "cleared:1,gen:%d});", idx, gen);
     wuiEval(js);
 }
-/* build415 历史对话删除/清除:单删 hostDeleteConversation,全清逐个删 */
+/* build415 历史对话删除/清除:单删 hostDeleteConversation,全清逐个删。
+   终态口径:下发只回 stage:started,不再下发即 toast「已删除」;
+   真终态经 36b 钩子 wuiChatDeleteTerminal(桥 deleteResult 成功
+   daHostDeleteOk346/失败 daHostLeftNote334)逐条对账,整批齐了才回
+   __onNativeChatDelete{stage:done|partial|failed,ok,total,done,
+   failed,failedList:[cid]};55s 无终态按 timeout 失败回,不假成功。
+   失败信号无 cid:桥串行删,按同 AI 最旧一条对账(同墓碑口径)。 */
+#define WUI_DEL_PEND_MAX 256
+typedef struct {
+    int used, ai, gen, clearCurrent, batch;
+    char cid[160];
+    double at;
+} WuiDelPend;
+static WuiDelPend g_wuiDelPend[WUI_DEL_PEND_MAX];
+typedef struct {
+    int used, batch, ai, gen, clearCurrent, total, done, fail, failN;
+    char failed[64][160];
+    char err[200];
+} WuiDelBatch;
+static WuiDelBatch g_wuiDelBatch[16];
+static int g_wuiDelBatchSeq;
+static struct { int used, gen; double at; } g_wuiDelAllPend[7];
+
+static void wuiChatDeleteBatchFinish(WuiDelBatch *b) {
+    if (!b || !b->used) return;
+    if (b->done + b->fail < b->total) return;
+    int okAll = b->fail == 0;
+    char *js = NULL; size_t len = 0, cap = 0;
+    char head[420];
+    snprintf(head, sizeof(head),
+             "window.__onNativeChatDelete&&window.__onNativeChatDelete("
+             "{ai:%d,gen:%d,stage:\"%s\",ok:%s,partial:%s,total:%d,"
+             "done:%d,failed:%d,failedList:[",
+             b->ai, b->gen,
+             okAll ? "done" : (b->done > 0 ? "partial" : "failed"),
+             okAll ? "true" : "false",
+             (!okAll && b->done > 0) ? "true" : "false",
+             b->total, b->done, b->fail);
+    int ok = wuiBufAdd(&js, &len, &cap, head);
+    for (int i = 0; ok && i < b->failN; i++) {
+        char ec[1100], item[1200];
+        wuiJsonEscape(ec, sizeof(ec), b->failed[i]);
+        snprintf(item, sizeof(item), "%s\"%s\"", i ? "," : "", ec);
+        ok = wuiBufAdd(&js, &len, &cap, item);
+    }
+    if (ok) {
+        char ee[1300], tail[1500];
+        wuiJsonEscape(ee, sizeof(ee), b->err);
+        snprintf(tail, sizeof(tail), "],error:\"%s\"});", ee);
+        ok = wuiBufAdd(&js, &len, &cap, tail);
+    }
+    if (ok && js) wuiEval(js);
+    free(js);
+    if (okAll) {
+        wuiToast(b->total > 1 ? "历史对话已清除" : "对话已删除");
+        if (b->clearCurrent) {
+            wuiChatClearedInject(b->ai, b->gen);
+            wuiChatMessagesLater(b->ai, 1.4);
+        }
+    } else {
+        wuiToast(b->done > 0 ? "部分对话没删掉,列表已刷新"
+                             : "对话没删掉,列表已刷新");
+    }
+    wuiChatHistoryLater(b->ai, 0.8);
+    crumbLog("webui chatDelete 终态 ai=%d total=%d done=%d fail=%d webui.chat",
+             b->ai, b->total, b->done, b->fail);
+    b->used = 0;
+}
+void wuiChatDeleteTerminal(int aiIdx, const char *cid, int ok,
+                           const char *err) {
+    if (aiIdx < 0 || aiIdx >= 7) return;
+    int pick = -1;
+    for (int i = 0; i < WUI_DEL_PEND_MAX; i++) {
+        if (!g_wuiDelPend[i].used || g_wuiDelPend[i].ai != aiIdx) continue;
+        if (cid && cid[0]) {
+            if (!strcmp(g_wuiDelPend[i].cid, cid) ||
+                (strlen(g_wuiDelPend[i].cid) > strlen(cid) &&
+                 !strcmp(g_wuiDelPend[i].cid +
+                         strlen(g_wuiDelPend[i].cid) - strlen(cid), cid)) ||
+                (strlen(cid) > strlen(g_wuiDelPend[i].cid) &&
+                 !strcmp(cid + strlen(cid) -
+                         strlen(g_wuiDelPend[i].cid),
+                         g_wuiDelPend[i].cid))) { pick = i; break; }
+        } else if (pick < 0 ||
+                   g_wuiDelPend[i].at < g_wuiDelPend[pick].at) {
+            pick = i;   /* 无 cid:同 AI 最旧一条(串行删口径) */
+        }
+    }
+    if (pick < 0) return;   /* 非网页发起的删除,不冒充网页终态 */
+    WuiDelPend e = g_wuiDelPend[pick];
+    g_wuiDelPend[pick].used = 0;
+    for (int i = 0; i < 16; i++) {
+        WuiDelBatch *b = &g_wuiDelBatch[i];
+        if (!b->used || b->batch != e.batch) continue;
+        if (ok) b->done++;
+        else {
+            b->fail++;
+            if (b->failN < 64)
+                snprintf(b->failed[b->failN++], 160, "%s", e.cid);
+            if (err && err[0] && !b->err[0])
+                snprintf(b->err, sizeof(b->err), "%s", err);
+        }
+        wuiChatDeleteBatchFinish(b);
+        return;
+    }
+}
+void wuiChatDeleteAllTerminal(int aiIdx, int ok, int done, int total,
+                              int remaining, int failed,
+                              const char *err) {
+    if (aiIdx < 0 || aiIdx >= 7 || !g_wuiDelAllPend[aiIdx].used) return;
+    int gen = g_wuiDelAllPend[aiIdx].gen;
+    g_wuiDelAllPend[aiIdx].used = 0;
+    char ee[1300], js[1900];
+    wuiJsonEscape(ee, sizeof(ee), err ? err : "");
+    snprintf(js, sizeof(js),
+             "window.__onNativeChatDeleteAll&&"
+             "window.__onNativeChatDeleteAll({ai:%d,gen:%d,"
+             "stage:\"%s\",ok:%s,partial:%s,done:%d,total:%d,"
+             "remaining:%d,failed:%d,error:\"%s\"});",
+             aiIdx, gen, ok ? "done" : "partial",
+             ok ? "true" : "false", ok ? "false" : "true",
+             done, total, remaining, failed, ee);
+    wuiEval(js);
+    wuiToast(ok ? "全部历史已清除" : "清除未完成,列表已刷新");
+    wuiChatHistoryLater(aiIdx, 0.8);
+    crumbLog("webui chatDeleteAll 终态 ai=%d ok=%d done=%d total=%d "
+             "remaining=%d failed=%d webui.chat",
+             aiIdx, ok, done, total, remaining, failed);
+}
+/* tick 兜底:单删 55s 无终态按超时失败回;清除全部 620s(桥总看门狗
+   600s)无终态按超时 partial 回,都不无限等/假成功 */
+static void wuiChatDeleteTimeoutTick(void) {
+    double now = caNow();
+    for (int i = 0; i < WUI_DEL_PEND_MAX; i++)
+        if (g_wuiDelPend[i].used && now - g_wuiDelPend[i].at > 55.0) {
+            char cid[160];
+            snprintf(cid, sizeof(cid), "%s", g_wuiDelPend[i].cid);
+            int ai = g_wuiDelPend[i].ai;
+            wuiChatDeleteTerminal(ai, cid, 0, "删除超时未确认");
+        }
+    for (int ai = 0; ai < 7; ai++)
+        if (g_wuiDelAllPend[ai].used &&
+            now - g_wuiDelAllPend[ai].at > 620.0)
+            wuiChatDeleteAllTerminal(ai, 0, 0, 0, -1, 1,
+                                     "清除全部超时未确认");
+}
 static void wuiChatDeleteAll(id_t body);
 static void wuiChatDelete(id_t body) {
     const char *ak[1] = { "all" };
@@ -1498,55 +1934,155 @@ static void wuiChatDelete(id_t body) {
     }
     int valid = 0;
     int idx = wuiAiValue(body, &valid);
-    if (!valid) { wuiToast("AI 参数不对"); return; }
+    const char *gk[1] = { "gen" };
+    int gen = body ? wuiGetInt(body, gk, 1, 0, NULL) : 0;
+    if (!valid) {
+        wuiToast("AI 参数不对");
+        char js[220];
+        snprintf(js, sizeof(js),
+                 "window.__onNativeChatDelete&&window.__onNativeChatDelete("
+                 "{ai:%d,gen:%d,stage:\"failed\",ok:false,total:0,done:0,"
+                 "failed:0,failedList:[],error:\"AI 参数不对\"});", idx, gen);
+        wuiEval(js);
+        return;
+    }
     id_t vc = wuiChatEnsureAI(idx);
-    if (!vc) return;
+    if (!vc) {
+        wuiToast("聊天页没就绪,没有删除");
+        char js[260];
+        snprintf(js, sizeof(js),
+                 "window.__onNativeChatDelete&&window.__onNativeChatDelete("
+                 "{ai:%d,gen:%d,stage:\"failed\",ok:false,total:0,done:0,"
+                 "failed:0,failedList:[],error:\"聊天页没就绪\"});", idx, gen);
+        wuiEval(js);
+        return;
+    }
     const char *ck[4] = { "cid", "convId", "id", "conversationId" };
     const char *cid = wuiGetStr(body, ck, 4);
     id_t cids = wuiGet(body, "cids");
+    /* 先收集去重,再登记终态账本,最后才下发(终态可能同步回来) */
+    static char list[200][160];
     int n = 0;
-    if (cid && cid[0]) {
-        char *copy = wuiDup(cid);
-        if (copy) { v1(vc, "hostDeleteConversation:", ns(copy)); free(copy); n++; }
-    }
+    if (cid && cid[0]) snprintf(list[n++], 160, "%s", cid);
     if (cids && isKindOf(cids, "NSArray")) {
         unsigned long total = countOf(cids);
         if (total > 200) total = 200;
-        for (unsigned long i = 0; i < total; i++) {
+        for (unsigned long i = 0; i < total && n < 200; i++) {
             const char *c = utf8(atIndex(cids, i));
-            if (c && c[0]) { v1(vc, "hostDeleteConversation:", ns(c)); n++; }
+            if (!c || !c[0]) continue;
+            int dup = 0;
+            for (int k = 0; k < n; k++)
+                if (!strcmp(list[k], c)) dup = 1;
+            if (!dup) snprintf(list[n++], 160, "%s", c);
         }
     }
-    crumbLog("webui chatDelete ai=%s n=%d webui.chat", daKeyOf(idx), n);
-    const char *gk[1] = { "gen" };
-    int gen = wuiGetInt(body, gk, 1, 0, NULL);
     const char *cck[1] = { "clearCurrent" };
     int clearCur = wuiGetBool(body, cck, 1, 0);
-    if (clearCur) {
-        /* 清当前/全清:网页层已同步清屏并在真空后 toast,
-           原生只回推空列表确认,不重复弹假成功 */
-        wuiChatClearPoll(idx);
-        wuiChatClearedInject(idx, gen);
-        wuiChatMessagesLater(idx, 1.4); /* 删当前自动新建后补推空表 */
-    } else if (n) wuiToast(n > 1 ? "历史对话已清除" : "对话已删除");
+    if (n <= 0) {
+        wuiToast("没有要删除的对话");
+        char js[260];
+        snprintf(js, sizeof(js),
+                 "window.__onNativeChatDelete&&window.__onNativeChatDelete("
+                 "{ai:%d,gen:%d,stage:\"failed\",ok:false,total:0,done:0,"
+                 "failed:0,failedList:[],error:\"没有要删除的对话\"});",
+                 idx, gen);
+        wuiEval(js);
+        return;
+    }
+    WuiDelBatch *b = NULL;
+    for (int i = 0; i < 16; i++)
+        if (!g_wuiDelBatch[i].used) { b = &g_wuiDelBatch[i]; break; }
+    if (!b) {
+        wuiToast("删除任务太多了,等前面的完成再试");
+        return;
+    }
+    memset(b, 0, sizeof(*b));
+    b->used = 1; b->batch = ++g_wuiDelBatchSeq; b->ai = idx;
+    b->gen = gen; b->clearCurrent = clearCur; b->total = n;
+    int registered = 0;
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < WUI_DEL_PEND_MAX; k++)
+            if (!g_wuiDelPend[k].used) {
+                g_wuiDelPend[k].used = 1;
+                g_wuiDelPend[k].ai = idx;
+                g_wuiDelPend[k].gen = gen;
+                g_wuiDelPend[k].clearCurrent = clearCur;
+                g_wuiDelPend[k].batch = b->batch;
+                g_wuiDelPend[k].at = caNow();
+                snprintf(g_wuiDelPend[k].cid, 160, "%s", list[i]);
+                registered++;
+                break;
+            }
+    }
+    if (registered < n) {   /* 账本满:未登记条直接计失败,不假等 */
+        b->fail += n - registered;
+        snprintf(b->err, sizeof(b->err), "删除任务队列已满");
+    }
+    if (clearCur) wuiChatClearPoll(idx);
+    {
+        char js[300];
+        snprintf(js, sizeof(js),
+                 "window.__onNativeChatDelete&&window.__onNativeChatDelete("
+                 "{ai:%d,gen:%d,stage:\"started\",ok:false,total:%d,"
+                 "done:0,failed:0,failedList:[]});", idx, gen, n);
+        wuiEval(js);
+    }
+    for (int i = 0; i < n; i++)
+        v1(vc, "hostDeleteConversation:", ns(list[i]));
+    crumbLog("webui chatDelete ai=%s n=%d 已下发等终态 webui.chat",
+             daKeyOf(idx), n);
+    wuiChatDeleteBatchFinish(b);   /* 全未登记等极端情况当场收尾 */
     wuiChatHistoryLater(idx, 1.2);
 }
 static void wuiChatNew(id_t body) {
     int valid = 0;
     int idx = wuiAiValue(body, &valid);
-    if (!valid) { wuiToast("AI 参数不对"); return; }
-    id_t vc = wuiChatEnsureAI(idx);
-    if (vc) {
-        wuiChatClearPoll(idx);
-        v0(vc, "hostNewConversation"); /* 模型已同步清 */
-        const char *gk[1] = { "gen" };
-        int gen = wuiGetInt(body, gk, 1, 0, NULL);
-        wuiChatClearedInject(idx, gen); /* 回推空列表确认 */
-        crumbLog("webui chatNew ai=%s gen=%d webui.chat",
-                 daKeyOf(idx), gen);
-        wuiChatHistoryLater(idx, 1.2);
-        wuiChatMessagesLater(idx, 1.4);
+    const char *gk[1] = { "gen" };
+    int gen = body ? wuiGetInt(body, gk, 1, 0, NULL) : 0;
+    if (!valid) {
+        wuiToast("AI 参数不对");
+        char js[240];
+        snprintf(js, sizeof(js),
+                 "window.__onNativeChatNew&&window.__onNativeChatNew("
+                 "{ai:%d,gen:%d,ok:false,stage:\"failed\","
+                 "error:\"AI 参数不对\"});", idx, gen);
+        wuiEval(js);
+        return;
     }
+    id_t vc = wuiChatEnsureAI(idx);
+    if (!vc) {
+        wuiToast("聊天页没就绪,没有新建");
+        char js[260];
+        snprintf(js, sizeof(js),
+                 "window.__onNativeChatNew&&window.__onNativeChatNew("
+                 "{ai:%d,gen:%d,ok:false,stage:\"failed\","
+                 "error:\"聊天页没就绪\"});", idx, gen);
+        wuiEval(js);
+        return;
+    }
+    wuiChatClearPoll(idx);
+    v0(vc, "hostNewConversation"); /* 模型已同步清 */
+    /* 终态以本地模型真空为准回读,不下发即报成功 */
+    int canRead = ceSafeSel(vc, "messagesJSON");
+    const char *mj = canRead ? utf8(m0(vc, "messagesJSON")) : NULL;
+    /* 回读不到不算成功,防假成功 */
+    int empty = canRead && mj && (!strcmp(mj, "[]") || !mj[0]);
+    if (empty) wuiChatClearedInject(idx, gen);
+    {
+        char js[300];
+        snprintf(js, sizeof(js),
+                 "window.__onNativeChatNew&&window.__onNativeChatNew("
+                 "{ai:%d,gen:%d,ok:%s,stage:\"%s\",error:\"%s\"});",
+                 idx, gen, empty ? "true" : "false",
+                 empty ? "done" : "failed",
+                 empty ? "" : "新对话没清干净,列表已刷新");
+        wuiEval(js);
+    }
+    if (!empty) wuiToast("新对话没清干净,列表已刷新");
+    crumbLog("webui chatNew ai=%s gen=%d empty=%d webui.chat",
+             daKeyOf(idx), gen, empty);
+    wuiChatHistoryLater(idx, 1.2);
+    wuiChatMessagesLater(idx, 1.4);
 }
 /* build422 回复轮询(生成期 tick 150ms):思考/正文/附件/搜索任一
    增量立即推,不等 done/稳定性门整段推出;done 只收尾定稿。
@@ -1554,20 +2090,80 @@ static void wuiChatNew(id_t body) {
    回复稳定门 0.6s(流式已上屏,只防半截定稿);同文宽限 1.2s;
    空正文附件宽限仅生图迹象等 12s,无迹象 2.5s 快速报;思考完
    正文没刮到等 6s。看门狗:8s 无增量重刮,20s stalled 出入口,
-   60s 无增量定稿保留已生成(生图生成中放宽至 180s 总 cap)。
-   登录失效 6s 明示,验证码/网络按 DA 阻断原因分类。 */
+   60s 无增量定稿保留已生成(附件期待 120s;桥进展心跳在不杀,
+   绝对上限 30 分钟防卡死)。登录失效 6s 明示,验证码/网络按
+   DA 阻断原因分类。 */
+/* VC 定案发送失败队列排放:queue-full/expired/stale/stopped/
+   附件超限/看门狗定案,按原 turnId emit error 到对应气泡明示
+   失败可重试,不串当前轮;网页未加载时不取走,加载后 tick 再排。 */
+static void wuiDrainSendFailures443(void) {
+    if (!g_wuiLoaded) return;
+    for (int idx = 0; idx < 7; idx++) {
+        id_t vc = g_daVC[idx];
+        if (!vc || !ceSafeSel(vc, "hostTakeSendFailures443")) continue;
+        id_t list = m0(vc, "hostTakeSendFailures443");
+        unsigned long n = list ? countOf(list) : 0;
+        for (unsigned long i = 0; i < n; i++) {
+            id_t d = atIndex(list, i);
+            if (!d || !isKindOf(d, "NSDictionary")) continue;
+            const char *tk[1] = { "turnId" };
+            const char *dk[1] = { "detail" };
+            const char *mk[1] = { "method" };
+            const char *turn = wuiGetStr(d, tk, 1);
+            const char *detail = wuiGetStr(d, dk, 1);
+            const char *method = wuiGetStr(d, mk, 1);
+            if (!turn || !turn[0]) continue;
+            char turnCopy[256], detailCopy[512];
+            snprintf(turnCopy, sizeof(turnCopy), "%s", turn);
+            snprintf(detailCopy, sizeof(detailCopy), "%s",
+                     detail && detail[0] ? detail : "发送失败，请重试");
+            int isCurrent = g_wuiChatOn[idx] && g_wuiChatTurnId[idx] &&
+                !strcmp(g_wuiChatTurnId[idx], turnCopy);
+            g_wuiEmitTurn443 = turnCopy;
+            wuiEmitChatEx(idx, "error", detailCopy, "", "", NULL,
+                          "send-failed", 2);
+            g_wuiEmitTurn443 = NULL;
+            crumbLog("webui chat 发送失败回气泡 ai=%s method=%s turn=%s webui.chat",
+                     daKeyOf(idx), method ? method : "-", turnCopy);
+            if (isCurrent) wuiChatParkPoll(idx); /* 本轮定案,保留基线供重试 */
+        }
+    }
+}
 static void wuiChatPollTick(void) {
+    wuiDrainSendFailures443();
     double now = caNow();
     for (int idx = 0; idx < 7; idx++) {
         if (!g_wuiChatOn[idx]) continue;
         id_t vc = g_daVC[idx];
         if (!vc) {
-            wuiEmitChat(idx, "error", "AI 核心不见了");
-            wuiChatParkPoll(idx);
+            if (g_wuiChatStopped[idx]) {
+                /* 没建过的 AI 本就没在生成:确认已停,不假报错 */
+                wuiEmitChat(idx, "done", "");
+                wuiChatClearPoll(idx);
+            } else {
+                wuiEmitChat(idx, "error", "AI 核心不见了");
+                wuiChatParkPoll(idx);
+            }
             continue;
         }
         double elapsed = now - g_wuiChatStart[idx];
         int gen = mBool0(vc, "generating") ? 1 : 0;
+        /* 桥进展(VC 转发 lastProgressAt443/bridgeGenerating443):
+           progAge>=0 为距上次正文增量/生成心跳秒数,看门狗按它
+           判无进展,不按发送起总时长硬杀长回复 */
+        double progAge443 = ceSafeSel(vc, "hostProgressAge443")
+            ? mDouble(vc, "hostProgressAge443") : -1;
+        int bridgeGen443 = ceSafeSel(vc, "hostBridgeGenerating443") &&
+            mBool0(vc, "hostBridgeGenerating443");
+        /* 本轮仍在空白恢复队列(最长90s):看门狗/宽限/登录
+           定案一律延期,过期/丢弃由队列带 turnId 明示失败,
+           防先报失败用户重试、队列又自动发原消息双发 */
+        double queuedLeft443 = -1;
+        if (g_wuiChatTurnId[idx] && g_wuiChatTurnId[idx][0] &&
+            ceSafeSel(vc, "hostQueuedRemaining443:"))
+            queuedLeft443 = ((double (*)(id_t, SEL_T, id_t))objc_msgSend)(
+                vc, S("hostQueuedRemaining443:"),
+                ns(g_wuiChatTurnId[idx]));
         int isDS433 = (idx == 2); /* build433 deepseek槽位 */
         const char *text = utf8(m0(vc, "latestAssistantText"));
         /* 刮取偶把用户原话分块成助手消息:与本轮发出文本相同
@@ -1692,11 +2288,15 @@ static void wuiChatPollTick(void) {
            思考占位静止/思考折叠刮不到增长时changed恒假,旧版
            idle照涨,生成中20s误报卡住、60s误定稿。gen在或本轮
            思考/搜索/来源进度在(条回来与已推送相同changed也假)
-           即算活动重置idle;真卡死由180s总cap兜底,重刮仍按
+           即算活动重置idle;有桥进展证据时以距上次进展为准
+           (gen 卡死不无限重置),真卡死由无进展60s/绝对30分钟
+           兜底,重刮仍按
            LastProg真增量判,不被证据重置饿死。其它AI不变
            (build431 gen卡死须20/35/60s介入) */
-        if (isDS433 && (gen || progNew))
+        if (isDS433 && progNew)
             g_wuiChatLastInc[idx] = now;
+        else if (isDS433 && gen && progAge443 < 0)
+            g_wuiChatLastInc[idx] = now; /* 无桥进展证据才走旧 gen 证据口径 */
         if (gen) {
             g_wuiChatSawGen[idx] = 1;
             g_wuiChatGenOffAt[idx] = 0;
@@ -1730,10 +2330,63 @@ static void wuiChatPollTick(void) {
             }
         }
         if (g_wuiChatStopped[idx]) {
-            wuiEmitChatAtts(idx, "done", replyNew ? text : "", vc);
-            crumbLog("webui chat 已停止 ai=%s webui.chat", daKeyOf(idx));
-            wuiChatClearPoll(idx);
-            continue;
+            /* 等桥确认:VC hostStopState443 2=生成态真停才 emit
+               done(网页报已停止);3=未确认或下发超2.6s 仍在
+               生成,emit 非定案 stalled(stop-unconfirmed 不在
+               网页定案 reason 集),网页 3s 定时如实报「停止
+               未确认」,不假成功。等待期增量照常上屏。 */
+            long stopState443 = ceSafeSel(vc, "hostStopState443")
+                ? (long)mLL(vc, "hostStopState443") : 0;
+            double stopAge443 = g_wuiChatStopAt[idx]
+                ? now - g_wuiChatStopAt[idx] : 99.0;
+            int stopConfirmed443 = stopState443 == 2 ||
+                (!gen && !bridgeGen443 && stopAge443 > 0.7);
+            if (stopConfirmed443) {
+                const char *doneText443 =
+                    (g_wuiChatBase[idx] && replyNew) ? text
+                    : (g_wuiChatLast[idx] ? g_wuiChatLast[idx] : "");
+                wuiEmitChatEx(idx, "done", doneText443,
+                              thinkNew ? think : "",
+                              searchNew ? search : "", NULL,
+                              "stopped", 0);
+                crumbLog("webui chat 已停止确认 ai=%s age=%.2fs webui.chat",
+                         daKeyOf(idx), stopAge443);
+                wuiChatClearPoll(idx);
+                continue;
+            }
+            if (stopState443 == 3 || stopAge443 >= 2.6) {
+                wuiEmitChatEx(idx, "stalled",
+                              g_wuiChatLast[idx] ? g_wuiChatLast[idx] : "",
+                              g_wuiChatLastThink[idx]
+                                  ? g_wuiChatLastThink[idx] : "",
+                              "", NULL, "stop-unconfirmed", 1);
+                crumbLog("webui chat 停止未确认 ai=%s gen=%d bridgeGen=%d age=%.2fs webui.chat",
+                         daKeyOf(idx), gen, bridgeGen443, stopAge443);
+                wuiChatParkPoll(idx); /* 后台可能还在生成,不再推本轮 */
+                continue;
+            }
+            if (changed && replyNew) {
+                wuiEmitChatEx2(idx, "streaming",
+                              (textNew || sameTextNew) ? text : "",
+                              thinkNew ? think : "",
+                              searchNew ? search : "",
+                              attNew ? attsNow : NULL,
+                              srcNew ? srcsNow : NULL, "", 0);
+                free(g_wuiChatLast[idx]);
+                g_wuiChatLast[idx] =
+                    wuiDup((textNew || sameTextNew) ? text : "");
+                free(g_wuiChatLastAtts[idx]);
+                g_wuiChatLastAtts[idx] = wuiDup(attsNow);
+                free(g_wuiChatLastThink[idx]);
+                g_wuiChatLastThink[idx] =
+                    wuiDup(thinkNew ? think : "");
+                free(g_wuiChatLastSearch[idx]);
+                g_wuiChatLastSearch[idx] =
+                    wuiDup(searchNew ? search : "");
+                free(g_wuiChatLastSrc[idx]);
+                g_wuiChatLastSrc[idx] = wuiDup(srcsNow);
+            }
+            continue; /* 确认等待期不走看门狗定案 */
         }
         /* 增量上屏:生成中(或只有思考/搜索进度)有变化就推,
            累计全文+思考+搜索+附件,网页层分别增量渲染 */
@@ -1768,7 +2421,7 @@ static void wuiChatPollTick(void) {
         } else if (replyNew) {
             /* generating 标志可能迟到/抖动:没见过 generating 时,
                新回复须稳定 0.6s 才定稿防半截截断;期间先 streaming */
-            if (!g_wuiChatSawGen[idx] && elapsed <= 180.0) {
+            if (!g_wuiChatSawGen[idx] && elapsed <= 1800.0) {
                 if (changed) {
                     wuiEmitChatEx2(idx, "streaming",
                                   (textNew || sameTextNew) ? text : "",
@@ -1819,9 +2472,25 @@ static void wuiChatPollTick(void) {
                 g_wuiChatGraceRetry431[idx] = 1;
                 g_wuiChatGenOffAt[idx] = now;
                 if (ceSafeSel(vc, "hostScrapeNow")) v0(vc, "hostScrapeNow");
-                if (ceSafeSel(vc, "hostRetryPending")) v0(vc, "hostRetryPending");
+                if (ceSafeSel(vc, "hostRetryPending443:"))
+                    v1(vc, "hostRetryPending443:",
+                       ns(g_wuiChatTurnId[idx] ? g_wuiChatTurnId[idx] : ""));
                 crumbLog("webui chat 宽限首次到期强制重刮续等 ai=%s build431 webui.chat",
                          daKeyOf(idx));
+                continue;
+            } else if (now - g_wuiChatGenOffAt[idx] >= grace &&
+                       bridgeGen443 && progAge443 >= 0 &&
+                       progAge443 < (g_wuiChatAttExpect[idx] ? 120.0 : 60.0) &&
+                       elapsed < 1800.0) {
+                /* gen 标志掉但桥心跳/出字还在(生图期常见):续等
+                   不误杀,无进展到限或绝对上限才收尾 */
+                g_wuiChatGenOffAt[idx] = now;
+                if (ceSafeSel(vc, "hostScrapeNow")) v0(vc, "hostScrapeNow");
+                continue;
+            } else if (now - g_wuiChatGenOffAt[idx] >= grace &&
+                       queuedLeft443 >= 0) {
+                /* 仍在恢复队列:宽限不定案,等队列下发/过期明示 */
+                g_wuiChatGenOffAt[idx] = now;
                 continue;
             } else if (now - g_wuiChatGenOffAt[idx] >= grace) {
                 const char *reason = wuiChatReason(vc);
@@ -1841,7 +2510,8 @@ static void wuiChatPollTick(void) {
         }
         /* 登录失效快速明示:6s 无任何进度且确认未登录
            build433 gen在不报登录失效(登录态缓存可能陈旧) */
-        if (elapsed > 6.0 && !gen && !replyNew && !progNew &&
+        if (elapsed > 6.0 && !gen && !bridgeGen443 && !replyNew && !progNew &&
+            queuedLeft443 < 0 &&
             mBool0(vc, "loggedInKnown") && !mBool0(vc, "loggedIn")) {
             const char *reason = wuiChatReason(vc);
             v0(vc, "hostStop");
@@ -1884,6 +2554,12 @@ static void wuiChatPollTick(void) {
            build433 重刮按真增量LastProg判(DS证据重置idle后
            仍能8s一重刮拉思考增长),其余判据仍按idle */
         double idle = now - g_wuiChatLastInc[idx];
+        /* 还在出字/心跳就不杀:桥进展比本地增量新时 idle 取进展龄 */
+        double idleEff443 = idle;
+        if (progAge443 >= 0 && progAge443 < idleEff443)
+            idleEff443 = progAge443;
+        if (bridgeGen443 && progAge443 >= 0 && progAge443 < 8.0)
+            idleEff443 = progAge443;
         double idleProg433 = g_wuiChatLastProg433[idx]
             ? now - g_wuiChatLastProg433[idx] : idle;
         if (idleProg433 >= 8.0 && now - g_wuiChatRescrapeAt[idx] >= 8.0) {
@@ -1895,14 +2571,17 @@ static void wuiChatPollTick(void) {
         /* build431 卡住自动恢复一次:idle 35s 仍无任何增量,
            走幂等 hostRetryPending(已发送只续等,确认失败才
            重发,不重复发送),不等用户点重试。 */
-        if (idle >= 35.0 && !replyNew && !progNew &&
-            !g_wuiChatAutoRetry431[idx]) {
+        if (idleEff443 >= 35.0 && !replyNew && !progNew &&
+            queuedLeft443 < 0 && !g_wuiChatAutoRetry431[idx]) {
             g_wuiChatAutoRetry431[idx] = 1;
-            long code431 = ceSafeSel(vc, "hostRetryPending")
-                ? (long)mLL(vc, "hostRetryPending") : 0;
+            long code431 = ceSafeSel(vc, "hostRetryPending443:")
+                ? (long)((long (*)(id_t, SEL_T, id_t))objc_msgSend)(
+                      vc, S("hostRetryPending443:"),
+                      ns(g_wuiChatTurnId[idx] ? g_wuiChatTurnId[idx] : ""))
+                : 0;
             if (ceSafeSel(vc, "hostScrapeNow")) v0(vc, "hostScrapeNow");
             crumbLog("webui chat 卡住自动恢复 ai=%s idle=%.0fs code=%ld webui.chat",
-                     daKeyOf(idx), idle, code431);
+                     daKeyOf(idx), idleEff443, code431);
         }
         /* build433 DS发送后首刮未到(无gen/进度/回复任一证据)
            30s内不报卡住:页面加载/首刮慢不是卡住,35s自动
@@ -1913,7 +2592,8 @@ static void wuiChatPollTick(void) {
            正文增量是常态,不误报卡住,放宽到45s;无gen仍20s */
         double stallAt435 = (idx == 0 && (gen || g_wuiChatSawGen[idx]))
             ? 45.0 : 20.0;
-        if (idle >= stallAt435 && !g_wuiChatStalled[idx] && !preScrape433) {
+        if (idleEff443 >= stallAt435 && !g_wuiChatStalled[idx] &&
+            queuedLeft443 < 0 && !preScrape433) {
             g_wuiChatStalled[idx] = 1;
             const char *reason = wuiChatReason(vc);
             wuiEmitChatEx(idx, "stalled",
@@ -1922,12 +2602,13 @@ static void wuiChatPollTick(void) {
                               g_wuiChatLastThink[idx] : "",
                           "", NULL, reason, 1);
             crumbLog("webui chat 卡住提示 ai=%s idle=%.0fs reason=%s webui.chat",
-                     daKeyOf(idx), idle, reason);
+                     daKeyOf(idx), idleEff443, reason);
         }
-        /* build431 生图放宽也封顶:attExpect 只延到 idle 120s,
-           gen 标志卡死不回时不再无限等到 180s 总 cap */
-        if (idle >= 60.0 &&
-            !(g_wuiChatAttExpect[idx] && gen && idle < 120.0)) {
+        /* 无进展 60s 定稿保留已生成;附件期待放宽到无进展 120s;
+           桥心跳/出字在(idleEff 小)不杀,长回复不被总时长硬杀 */
+        if (idleEff443 >= 60.0 && queuedLeft443 < 0 &&
+            !(g_wuiChatAttExpect[idx] && (gen || bridgeGen443) &&
+              idleEff443 < 120.0)) {
             const char *reason = wuiChatReason(vc);
             int hasPart = (g_wuiChatLast[idx] && g_wuiChatLast[idx][0]) ||
                           progNew || attNew;
@@ -1938,62 +2619,96 @@ static void wuiChatPollTick(void) {
                                         "等待超时，没有收到回复，请重试"),
                           thinkNew ? think : "", searchNew ? search : "",
                           attNew ? attsNow : NULL, reason, 2);
-            crumbLog("webui chat 60s无增量定稿 ai=%s hasPart=%d reason=%s webui.chat",
-                     daKeyOf(idx), hasPart, reason);
+            crumbLog("webui chat 无进展定稿 ai=%s idle=%.0f hasPart=%d reason=%s webui.chat",
+                     daKeyOf(idx), idleEff443, hasPart, reason);
             wuiChatParkPoll(idx);
             continue;
         }
-        if (elapsed > 180.0) {
+        if (elapsed > 1800.0 && queuedLeft443 < 0) {
+            /* 绝对上限 30 分钟防卡死:此前只按无进展判,还在出字/
+               心跳的长回复不被总时长硬杀 */
             v0(vc, "hostStop");
             wuiEmitChatEx(idx, "error",
                           replyNew ? "等待超时，已保留生成内容，请重试"
                                    : "等待回复超时，请重试",
                           thinkNew ? think : "", searchNew ? search : "",
                           attNew ? attsNow : NULL, wuiChatReason(vc), 2);
-            crumbLog("webui chat 超时180s ai=%s webui.chat", daKeyOf(idx));
+            crumbLog("webui chat 绝对上限30分钟 ai=%s webui.chat", daKeyOf(idx));
             wuiChatParkPoll(idx);
             continue;
         }
     }
 }
+/* addPending:逐条认 name/region(条目 region 优先,其次批 region,
+   都没有才 cn,不拿 cn 覆盖美/港/日等已给地区);按地区分组落批,
+   逐条终态回 accepted/rejected 列表(超上限/重复/无效地区都明示,
+   不假报全加入)。单次最多处理 PEND_MAX 条,超出进 rejected。 */
+static int wuiRegionValid(const char *r, char *out, size_t cap) {
+    if (!r || !r[0]) return 0;
+    char low[8];
+    size_t n = strlen(r);
+    if (n >= sizeof(low)) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = r[i];
+        if (c >= 'A' && c <= 'Z') c += 32;
+        low[i] = c;
+    }
+    low[n] = 0;
+    for (int i = 0; i < 5; i++)
+        if (!strcmp(low, kScanRegion[i])) {
+            snprintf(out, cap, "%s", low);
+            return 1;
+        }
+    if (!strcmp(low, "sys")) { snprintf(out, cap, "sys"); return 1; }
+    return 0;
+}
+typedef struct {
+    ScanItem it;
+    char region[8];
+    int verdict;   /* 0加入 1已入库 2已在未确认 3容量拒绝 4无效地区 5超单次上限 6无bid */
+} WuiPendAddRow;
 static void wuiAddPending(id_t body) {
     id_t ids = wuiGet(body, "ids");
     if (!ids) ids = wuiGet(body, "items");
     if (!ids) ids = wuiGet(body, "list");
-    unsigned long total = (ids && isKindOf(ids, "NSArray")) ? countOf(ids) : 0;
-    /* 单条形态 {bid/name} 也认 */
+    unsigned long totalUl = (ids && isKindOf(ids, "NSArray"))
+                            ? countOf(ids) : 0;
     const char *singleKeys[3] = { "bundleId", "bid", "id" };
-    const char *single = total ? NULL : wuiGetStr(body, singleKeys, 3);
-    if (!total && !single) { wuiToast("没有要加入的 ID"); return; }
-    int n = (int)(total ? total : 1);
-    int truncated = 0;
-    if (n > 512) { truncated = n - 512; n = 512; }
-    char region[8] = "cn";
-    const char *rk[1] = { "region" };
-    const char *rs = wuiGetStr(body, rk, 1);
-    if (rs) for (int i = 0; i < 5; i++)
-        if (!strcmp(rs, kScanRegion[i]))
-            snprintf(region, sizeof(region), "%s", rs);
-    ScanItem *items = (ScanItem *)calloc((size_t)n, sizeof(ScanItem));
-    ScanItem **ptrs = (ScanItem **)malloc(sizeof(ScanItem *) * (size_t)n);
-    if (!items || !ptrs) {
-        free(items); free(ptrs);
-        wuiToast("加入未确认失败:内存不足");
+    const char *single = totalUl ? NULL : wuiGetStr(body, singleKeys, 3);
+    if (!totalUl && !single) {
+        wuiToast("没有要加入的 ID");
+        wuiEval("window.__onNativeAddPending&&window.__onNativeAddPending("
+                "{ok:false,added:0,total:0,accepted:[],rejected:[],"
+                "error:\"没有要加入的 ID\"});");
         return;
     }
+    int total = totalUl ? (int)totalUl : 1;
+    int capRows = total < PEND_MAX ? total : PEND_MAX;
+    WuiPendAddRow *rows = (WuiPendAddRow *)calloc(
+        (size_t)(capRows > 0 ? capRows : 1), sizeof(WuiPendAddRow));
+    if (!rows) { wuiToast("加入未确认失败:内存不足"); return; }
+    char batchRegion[8] = "";
+    const char *rk[1] = { "region" };
+    const char *brs = wuiGetStr(body, rk, 1);
+    int batchRegionOk = brs && wuiRegionValid(brs, batchRegion,
+                                              sizeof(batchRegion));
     int m = 0;
-    for (int i = 0; i < n; i++) {
-        ScanItem *it = &items[m];
+    for (int i = 0; i < capRows; i++) {
+        WuiPendAddRow *row = &rows[m];
+        row->verdict = 6;
+        const char *itemRegion = NULL;
         if (single) {
-            copyUtf8Safe(it->bid, sizeof(it->bid), single);
+            copyUtf8Safe(row->it.bid, sizeof(row->it.bid), single);
             const char *nk[2] = { "name", "trackName" };
             const char *nm = wuiGetStr(body, nk, 2);
-            copyUtf8Safe(it->name, sizeof(it->name), nm ? nm : single);
+            copyUtf8Safe(row->it.name, sizeof(row->it.name),
+                         nm ? nm : single);
+            itemRegion = brs;
         } else {
             id_t e = atIndex(ids, (unsigned long)i);
             if (e && isKindOf(e, "NSString")) {
-                copyUtf8Safe(it->bid, sizeof(it->bid), utf8(e));
-                copyUtf8Safe(it->name, sizeof(it->name), utf8(e));
+                copyUtf8Safe(row->it.bid, sizeof(row->it.bid), utf8(e));
+                copyUtf8Safe(row->it.name, sizeof(row->it.name), utf8(e));
             } else if (e && isKindOf(e, "NSDictionary")) {
                 const char *bk[3] = { "bundleId", "bid", "id" };
                 const char *nk[3] = { "name", "trackName", "title" };
@@ -2005,37 +2720,132 @@ static void wuiAddPending(id_t body) {
                 const char *ar = wuiGetStr(e, ak, 3);
                 const char *ver = wuiGetStr(e, vk, 2);
                 const char *art = wuiGetStr(e, ik, 3);
-                if (bid) copyUtf8Safe(it->bid, sizeof(it->bid), bid);
-                copyUtf8Safe(it->name, sizeof(it->name),
+                itemRegion = wuiGetStr(e, rk, 1);
+                if (bid) copyUtf8Safe(row->it.bid, sizeof(row->it.bid), bid);
+                copyUtf8Safe(row->it.name, sizeof(row->it.name),
                              nm ? nm : (bid ? bid : ""));
-                if (ar) copyUtf8Safe(it->artist, sizeof(it->artist), ar);
-                if (ver) copyUtf8Safe(it->ver, sizeof(it->ver), ver);
-                if (art) copyUtf8Safe(it->art, sizeof(it->art), art);
+                if (ar) copyUtf8Safe(row->it.artist,
+                                     sizeof(row->it.artist), ar);
+                if (ver) copyUtf8Safe(row->it.ver, sizeof(row->it.ver), ver);
+                if (art) copyUtf8Safe(row->it.art, sizeof(row->it.art), art);
             }
         }
-        if (it->bid[0]) ptrs[m++] = it;
+        if (!row->it.bid[0]) { m++; continue; }   /* verdict 6 无 bid */
+        if (itemRegion && itemRegion[0]) {
+            if (!wuiRegionValid(itemRegion, row->region,
+                                sizeof(row->region))) {
+                row->verdict = 4;   /* 给了地区但认不出:拒绝不默认 cn */
+                snprintf(row->region, sizeof(row->region), "%s",
+                         itemRegion);
+                m++; continue;
+            }
+        } else if (batchRegionOk) {
+            snprintf(row->region, sizeof(row->region), "%s", batchRegion);
+        } else if (brs && brs[0]) {
+            row->verdict = 4;       /* 批地区无效同样不默认 cn */
+            snprintf(row->region, sizeof(row->region), "%s", brs);
+            m++; continue;
+        } else {
+            snprintf(row->region, sizeof(row->region), "cn");
+        }
+        row->verdict = -1;          /* 待落批判定 */
+        m++;
     }
-    int added = 0, dupLib = 0, dupPend = 0, full = truncated;
-    if (m > 0)
-        pendAddBatch512(ptrs, m, region, &added, &dupLib, &dupPend, &full);
-    free(items); free(ptrs);
-    crumbLog("webui addPending n=%d region=%s added=%d dupLib=%d dupPend=%d full=%d webui.pend",
-             m, region, added, dupLib, dupPend, full);
+    int added = 0, dupLib = 0, dupPend = 0, full = 0;
+    /* 按地区分组落批(同地区保持原序),逐条 verdict 回填 */
+    static const char *const kRegions[6] =
+        { "cn", "us", "hk", "tw", "jp", "sys" };
+    for (int g = 0; g < 6; g++) {
+        ScanItem **ptrs = (ScanItem **)malloc(
+            sizeof(ScanItem *) * (size_t)(m > 0 ? m : 1));
+        int *rowIdx = (int *)malloc(sizeof(int) * (size_t)(m > 0 ? m : 1));
+        if (!ptrs || !rowIdx) { free(ptrs); free(rowIdx); continue; }
+        int gn = 0;
+        for (int i = 0; i < m; i++)
+            if (rows[i].verdict == -1 &&
+                !strcmp(rows[i].region, kRegions[g])) {
+                ptrs[gn] = &rows[i].it;
+                rowIdx[gn++] = i;
+            }
+        if (gn > 0) {
+            pendAddBatch512(ptrs, gn, kRegions[g],
+                            &added, &dupLib, &dupPend, &full);
+            for (int i = 0; i < gn; i++)
+                rows[rowIdx[i]].verdict =
+                    i < g_pendAddVerdictN ? g_pendAddVerdict[i] : 3;
+        }
+        free(ptrs); free(rowIdx);
+    }
+    int overLimit = total > capRows ? total - capRows : 0;
+    int rejectedTotal = overLimit;
+    for (int i = 0; i < m; i++) if (rows[i].verdict != 0) rejectedTotal++;
+    crumbLog("webui addPending total=%d added=%d dupLib=%d dupPend=%d "
+             "full=%d rejected=%d webui.pend",
+             total, added, dupLib, dupPend, full, rejectedTotal);
     char msg[256];
     if (added > 0)
         snprintf(msg, sizeof(msg), "已加入未确认 %d 条%s%s",
                  added, dupLib + dupPend > 0 ? "(重复已跳过)" : "",
-                 full > 0 ? "(部分超出容量)" : "");
+                 rejectedTotal > dupLib + dupPend ? "(部分未加入)" : "");
     else if (dupLib > 0) snprintf(msg, sizeof(msg), "已在 ID 库,未重复加入");
     else if (dupPend > 0) snprintf(msg, sizeof(msg), "已在未确认,未重复加入");
     else snprintf(msg, sizeof(msg), "没有可加入的 ID");
     wuiToast(msg);
-    char js[256];
-    snprintf(js, sizeof(js),
+    /* accepted/rejected 逐条列表(各上限 512 条回传,总数另报) */
+    char *js = NULL; size_t len = 0, cap = 0;
+    char head[420];
+    snprintf(head, sizeof(head),
              "window.__onNativeAddPending&&window.__onNativeAddPending("
-             "{added:%d,dupLib:%d,dupPend:%d,full:%d,pendN:%d});",
-             added, dupLib, dupPend, full, g_pendN < 0 ? 0 : g_pendN);
-    wuiEval(js);
+             "{ok:%s,partial:%s,total:%d,added:%d,dupLib:%d,dupPend:%d,"
+             "full:%d,rejectedTotal:%d,pendN:%d,accepted:[",
+             rejectedTotal == 0 ? "true" : "false",
+             (added > 0 && rejectedTotal > 0) ? "true" : "false",
+             total, added, dupLib, dupPend, full, rejectedTotal,
+             g_pendN < 0 ? 0 : g_pendN);
+    int ok = wuiBufAdd(&js, &len, &cap, head);
+    static const char *const kReason[7] = {
+        "", "alreadyInLibrary", "alreadyPending", "capacityFull",
+        "invalidRegion", "overLimit", "missingBid" };
+    for (int pass = 0; ok && pass < 2; pass++) {
+        if (pass == 1) ok = wuiBufAdd(&js, &len, &cap, "],rejected:[");
+        int emitted = 0;
+        for (int i = 0; ok && i < m && emitted < 512; i++) {
+            int isAcc = rows[i].verdict == 0;
+            if ((pass == 0) != isAcc) continue;
+            char en[1300], eb[1100], er[64], item[2900];
+            wuiJsonEscape(en, sizeof(en), rows[i].it.name);
+            wuiJsonEscape(eb, sizeof(eb), rows[i].it.bid);
+            wuiJsonEscape(er, sizeof(er), rows[i].region);
+            if (isAcc)
+                snprintf(item, sizeof(item),
+                         "%s{\"bid\":\"%s\",\"name\":\"%s\","
+                         "\"region\":\"%s\"}",
+                         emitted ? "," : "", eb, en, er);
+            else
+                snprintf(item, sizeof(item),
+                         "%s{\"bid\":\"%s\",\"name\":\"%s\","
+                         "\"region\":\"%s\",\"reason\":\"%s\"}",
+                         emitted ? "," : "", eb, en, er,
+                         kReason[rows[i].verdict >= 0 &&
+                                 rows[i].verdict < 7
+                                 ? rows[i].verdict : 3]);
+            ok = wuiBufAdd(&js, &len, &cap, item);
+            if (ok) emitted++;
+        }
+        /* 超单次上限的条目只回计数+一条汇总,防超大列表刷爆注入 */
+        if (ok && pass == 1 && overLimit > 0) {
+            char item[200];
+            snprintf(item, sizeof(item),
+                     "%s{\"bid\":\"\",\"name\":\"\",\"region\":\"\","
+                     "\"reason\":\"overLimit\",\"count\":%d}",
+                     emitted ? "," : "", overLimit);
+            ok = wuiBufAdd(&js, &len, &cap, item);
+        }
+    }
+    if (ok) ok = wuiBufAdd(&js, &len, &cap, "]});");
+    if (ok && js) wuiEval(js);
+    free(js);
+    free(rows);
     wuiInjectStats();
     wuiEval("window.__onNativeData&&window.__onNativeData();");
 }
@@ -2184,6 +2994,7 @@ static void wuiIconFlush(char **entries, int nEnt, char *missing, int nMiss) {
     char *jsCopy = js;
     dispatch_after(dispatch_time(0, 0), (void *)&_dispatch_main_q, ^{
         wuiEval(jsCopy);
+        ceMemDiag("iconArt批次", (double)len / 1048576.0);
         free(jsCopy);
     });
 }
@@ -2275,8 +3086,14 @@ static void wuiIconArt(id_t body) {
         if (seen < 300) snprintf(reqSeen[seen++], 160, "%s", bid);
         queued += wuiIconEnqueue(bid);
     }
-    crumbLog("webui iconArt req=%lu uniq=%d queued=%d webui.icon",
-             single ? 1UL : total, seen, queued);
+    /* 高频幂等请求:真入队才记,纯缓存命中重复请求采样 1/20,
+       免冲掉环日志里的真错误(请求本身照常处理) */
+    static int iconArtSkipN;
+    if (queued > 0 || ++iconArtSkipN >= 20) {
+        crumbLog("webui iconArt req=%lu uniq=%d queued=%d skip=%d webui.icon",
+                 single ? 1UL : total, seen, queued, iconArtSkipN);
+        iconArtSkipN = 0;
+    }
 }
 /* build404 商店搜真链路:旧实现只在本地 g_db 里 contains 匹配,
    从未发 iTunes 请求——本地库没有的词永远「无结果」,地区参数
@@ -2640,10 +3457,12 @@ static void wuiTheme(id_t body) {
     wuiEval(js);
     wuiInjectStats();
 }
-/* ================= build433 软件源/证书/签名/头像原生桥 =================
-   真逻辑在 cloud/IDSignBridge.swift(云编译版);本地包无此类时回
-   诚实错误回调,不再 toast「该功能暂不可用」装死。回调 JSON 由
-   Swift JSONSerialization 生成,此处只拼 window.__onNativeX(<json>)。 */
+/* ================= 自定义头像原生桥 =================
+   真逻辑在 cloud/IDAvatarBridge.swift(云编译版);本地包无此类时回
+   诚实错误回调。回调 JSON 由 Swift JSONSerialization 生成,
+   此处只拼 window.__onNativeAvatar(<json>)。
+   软件源/证书/签名安装已删除:wuiStart 启动时调
+   purgeLegacySignData 清旧证书文件/签名缓存/钥匙串密码。 */
 static void wuiNativeJsonEval(const char *cb, id_t json) {
     const char *j = json ? utf8(json) : "";
     if (!j[0] || j[0] != '{') j = "{\"ok\":false,\"error\":\"原生桥无响应\"}";
@@ -2654,106 +3473,9 @@ static void wuiNativeJsonEval(const char *cb, id_t json) {
     wuiEval(js);
     free(js);
 }
-static id_t wuiSignBridgeCls(const char *sel) {
-    id_t cls = K("IDSignBridge");
+static id_t wuiAvatarBridgeCls(const char *sel) {
+    id_t cls = K("IDAvatarBridge");
     return (cls && ceSafeSel(cls, sel)) ? cls : NULL;
-}
-static void wuiSourceFetch(id_t body) {
-    const char *uk[2] = { "url", "link" };
-    const char *url = wuiGetStr(body, uk, 2);
-    id_t reqId = wuiGet(body, "reqId");
-    if (!reqId || (!isKindOf(reqId, "NSNumber") &&
-                   !isKindOf(reqId, "NSString")))
-        reqId = ns("");
-    id_t cls = wuiSignBridgeCls("sourceFetchWithUrl:reqId:completion:");
-    if (!cls) {
-        char esc[512], js[768];
-        const char *rid = isKindOf(reqId, "NSString") ? utf8(reqId) : "";
-        wuiJsonEscape(esc, sizeof(esc), rid);
-        if (isKindOf(reqId, "NSNumber"))
-            snprintf(js, sizeof(js),
-                     "window.__onNativeSource&&window.__onNativeSource("
-                     "{reqId:%lld,ok:false,status:0,body:\"\","
-                     "error:\"此安装包不含原生抓取模块\",finalUrl:\"\"});",
-                     mLL(reqId, "longLongValue"));
-        else
-            snprintf(js, sizeof(js),
-                     "window.__onNativeSource&&window.__onNativeSource("
-                     "{reqId:\"%s\",ok:false,status:0,body:\"\","
-                     "error:\"此安装包不含原生抓取模块\",finalUrl:\"\"});", esc);
-        wuiEval(js);
-        return;
-    }
-    void (^done)(id_t) = ^(id_t json) {
-        wuiNativeJsonEval("__onNativeSource", json);
-    };
-    ((void (*)(id_t, SEL_T, id_t, id_t, void *))objc_msgSend)(
-        cls, S("sourceFetchWithUrl:reqId:completion:"),
-        ns(url ? url : ""), reqId, (void *)done);
-    crumbLog("webui sourceFetch webui.source");
-}
-static void wuiCertAction(const char *action, id_t body) {
-    const char *kk[1] = { "kind" };
-    const char *kind = wuiGetStr(body, kk, 1);
-    if (!kind) kind = "";
-    /* 删证书失效修复:网页 certDelete 不带 kind -> 缺省 both
-       (p12+provision+Keychain 密码全删);别名统一口径。
-       删后 Swift 回最新 certStateDict,__onNativeCert 刷新。 */
-    if (!strcmp(action, "certDelete") &&
-        (!kind[0] || !strcmp(kind, "all")))
-        kind = "both";
-    else if (!strcmp(kind, "mobileprovision") ||
-             !strcmp(kind, "prov"))
-        kind = "provision";
-    const char *sel = !strcmp(action, "certImport")
-        ? "certImportWithKind:completion:"
-        : !strcmp(action, "certDelete")
-        ? "certDeleteWithKind:completion:"
-        : "certInfoWithCompletion:";
-    id_t cls = wuiSignBridgeCls(sel);
-    if (!cls) {
-        wuiEval("window.__onNativeCert&&window.__onNativeCert("
-                "{ok:false,kind:\"\",name:\"\",expiry:\"\",teamId:\"\","
-                "bundleId:\"\",error:\"此安装包不含证书模块\","
-                "hasP12:false,hasProvision:false});");
-        return;
-    }
-    void (^done)(id_t) = ^(id_t json) {
-        wuiNativeJsonEval("__onNativeCert", json);
-    };
-    if (!strcmp(action, "certInfo"))
-        ((void (*)(id_t, SEL_T, void *))objc_msgSend)(
-            cls, S(sel), (void *)done);
-    else
-        ((void (*)(id_t, SEL_T, id_t, void *))objc_msgSend)(
-            cls, S(sel), ns(kind), (void *)done);
-    crumbLog("webui %s kind=%s webui.cert", action, kind);
-}
-static void wuiSignInstall(id_t body) {
-    const char *uk[2] = { "url", "link" };
-    const char *nk[2] = { "name", "title" };
-    const char *bk[2] = { "bundleId", "bundleID" };
-    const char *vk[2] = { "version", "bundleVersion" };
-    const char *url = wuiGetStr(body, uk, 2);
-    const char *name = wuiGetStr(body, nk, 2);
-    const char *bid = wuiGetStr(body, bk, 2);
-    const char *ver = wuiGetStr(body, vk, 2);
-    id_t cls = wuiSignBridgeCls(
-        "signInstallWithUrl:name:bundleId:version:completion:");
-    if (!cls) {
-        wuiEval("window.__onNativeSign&&window.__onNativeSign("
-                "{stage:\"error\",ok:false,"
-                "error:\"此安装包不含签名模块\"});");
-        return;
-    }
-    void (^done)(id_t) = ^(id_t json) {
-        wuiNativeJsonEval("__onNativeSign", json);
-    };
-    ((void (*)(id_t, SEL_T, id_t, id_t, id_t, id_t, void *))objc_msgSend)(
-        cls, S("signInstallWithUrl:name:bundleId:version:completion:"),
-        ns(url ? url : ""), ns(name ? name : ""),
-        ns(bid ? bid : ""), ns(ver ? ver : ""), (void *)done);
-    crumbLog("webui signInstall webui.sign");
 }
 static void wuiAvatarAction(const char *action) {
     const char *sel = !strcmp(action, "avatarPick")
@@ -2761,7 +3483,7 @@ static void wuiAvatarAction(const char *action) {
         : !strcmp(action, "avatarClear")
         ? "avatarClearWithCompletion:"
         : "avatarGetWithCompletion:";
-    id_t cls = wuiSignBridgeCls(sel);
+    id_t cls = wuiAvatarBridgeCls(sel);
     if (!cls) {
         wuiEval("window.__onNativeAvatar&&window.__onNativeAvatar("
                 "{ok:false,dataUrl:\"\"});");
@@ -2800,12 +3522,23 @@ static void wuiUnavailable(const char *what) {
     wuiToast("该功能暂不可用");
 }
 /* ---------- 未确认(pending) ---------- */
-static void wuiEmitPendingList(void) {
+static void wuiEmitPendingListBody(id_t body) {
     pendLoad();   /* g_batch -> g_pend* 现解析,不吃节流旧值 */
     int n = g_pendN;
     if (n < 0) n = 0;
     if (n > PEND_MAX) n = PEND_MAX;
-    int emitN = n > 500 ? 500 : n;   /* 上限 500,total 报真数 */
+    /* 分页:offset/limit(缺省 0/500,limit 上限 500),回 total/
+       hasMore/nextOffset,网页循环拉全量,不再只给前 500 无提示 */
+    const char *ok_[2] = { "offset", "start" };
+    const char *lk[2] = { "limit", "pageSize" };
+    int offset = body ? wuiGetInt(body, ok_, 2, 0, NULL) : 0;
+    int limit = body ? wuiGetInt(body, lk, 2, 500, NULL) : 500;
+    if (offset < 0) offset = 0;
+    if (limit <= 0) limit = 500;
+    if (limit > 500) limit = 500;
+    if (offset > n) offset = n;
+    int emitN = n - offset;
+    if (emitN > limit) emitN = limit;
     char *js = NULL; size_t len = 0, cap = 0;
     char head[128];
     snprintf(head, sizeof(head),
@@ -2813,25 +3546,32 @@ static void wuiEmitPendingList(void) {
              "{list:[");
     int ok = wuiBufAdd(&js, &len, &cap, head);
     for (int i = 0; ok && i < emitN; i++) {
+        int idx = offset + i;
         char en[1280], eb[1024], er[64], item[2600];
-        wuiJsonEscape(en, sizeof(en), pendDisplayName(i));
-        wuiJsonEscape(eb, sizeof(eb), g_pendBid[i]);
-        wuiJsonEscape(er, sizeof(er), g_pendRegion[i]);
+        wuiJsonEscape(en, sizeof(en), pendDisplayName(idx));
+        wuiJsonEscape(eb, sizeof(eb), g_pendBid[idx]);
+        wuiJsonEscape(er, sizeof(er), g_pendRegion[idx]);
         snprintf(item, sizeof(item),
                  "%s{\"name\":\"%s\",\"bid\":\"%s\",\"region\":\"%s\"}",
                  i ? "," : "", en, eb, er);
         ok = wuiBufAdd(&js, &len, &cap, item);
     }
     if (ok) {
-        char tail[96];
-        snprintf(tail, sizeof(tail), "],total:%d});", n);
+        char tail[220];
+        int next = offset + emitN;
+        snprintf(tail, sizeof(tail),
+                 "],total:%d,offset:%d,limit:%d,hasMore:%s,"
+                 "nextOffset:%d});",
+                 n, offset, limit, next < n ? "true" : "false", next);
         ok = wuiBufAdd(&js, &len, &cap, tail);
     }
     if (ok && js) wuiEval(js);
-    else wuiEval("window.__onNativePending&&window.__onNativePending({list:[],total:0});");
+    else wuiEval("window.__onNativePending&&window.__onNativePending({list:[],total:0,offset:0,limit:0,hasMore:false,nextOffset:0,error:\"列表生成失败\"});");
     free(js);
-    crumbLog("webui pendingList n=%d emit=%d webui.pend", n, emitN);
+    crumbLog("webui pendingList n=%d offset=%d emit=%d webui.pend",
+             n, offset, emitN);
 }
+static void wuiEmitPendingList(void) { wuiEmitPendingListBody(NULL); }
 static void wuiEmitPendingAndStats(void) {
     wuiEmitPendingList();
     wuiInjectStats();
@@ -2881,6 +3621,10 @@ static void wuiPendingCommit(id_t body) {
     if (matched <= 0) {
         crumbLog("webui pendingCommit 无匹配 webui.pend");
         wuiToast("选中的条目已不在未确认里,没有入库");
+        wuiEval("window.__onNativePendingCommit&&"
+                "window.__onNativePendingCommit({ok:false,partial:false,"
+                "selected:0,added:0,failed:0,dup:0,rolledBack:0,"
+                "failedList:[],error:\"选中的条目已不在未确认里\"});");
         wuiEmitPendingAndStats();
         return;
     }
@@ -2895,7 +3639,54 @@ static void wuiPendingCommit(id_t body) {
         g_pendingLen = strlen(g_batch);
     }
     crumbLog("webui pendingCommit matched=%d webui.pend", matched);
-    onCommitDb(NULL, NULL, NULL);
+    onCommitDb(NULL, NULL, NULL);   /* 同步入库,跑完才回终态 */
+    {
+        /* 终态:成功/部分成功/失败+失败列表(kind1已存在/kind2真失败,
+           真失败已回滚回未确认 rolledBack 条),不提前报成功 */
+        pendLoad();
+        char *js = NULL; size_t len = 0, cap = 0;
+        int added = g_commitLastValid ? g_commitLastAdded : 0;
+        int fail = g_commitLastValid ? g_commitLastFail : matched;
+        int dup = g_commitLastValid ? g_commitLastDup : 0;
+        char head[420];
+        snprintf(head, sizeof(head),
+                 "window.__onNativePendingCommit&&"
+                 "window.__onNativePendingCommit({ok:%s,partial:%s,"
+                 "selected:%d,added:%d,failed:%d,dup:%d,rolledBack:%d,"
+                 "pendN:%d,failedList:[",
+                 (g_commitLastValid && fail == 0) ? "true" : "false",
+                 (added > 0 && fail > 0) ? "true" : "false",
+                 matched, added, fail, dup,
+                 g_commitLastValid ? g_commitLastRolledBack : 0,
+                 g_pendN < 0 ? 0 : g_pendN);
+        int ok = wuiBufAdd(&js, &len, &cap, head);
+        int emitted = 0;
+        for (int i = 0; ok && g_commitLastValid && i < g_failN &&
+             i < PEND_MAX; i++) {
+            char nm[160], bid[160], reg[8];
+            bidFromRow(g_failRow[i], strlen(g_failRow[i]), bid, sizeof(bid));
+            nameOfRow(g_failRow[i], strlen(g_failRow[i]), nm, sizeof(nm));
+            regionFromRow(g_failRow[i], strlen(g_failRow[i]), reg, sizeof(reg));
+            char en[1000], eb[1000], er[64], item[2400];
+            wuiJsonEscape(en, sizeof(en), nm);
+            wuiJsonEscape(eb, sizeof(eb), bid);
+            wuiJsonEscape(er, sizeof(er), reg);
+            snprintf(item, sizeof(item),
+                     "%s{\"name\":\"%s\",\"bid\":\"%s\","
+                     "\"region\":\"%s\",\"reason\":\"%s\"}",
+                     emitted ? "," : "", en, eb, er,
+                     g_failKind[i] == 1 ? "alreadyInLibrary" : "commitFailed");
+            ok = wuiBufAdd(&js, &len, &cap, item);
+            if (ok) emitted++;
+        }
+        if (ok) ok = wuiBufAdd(&js, &len, &cap,
+            g_commitLastValid ? "],error:\"\"});"
+                              : "],error:\"入库没跑完,未确认未改动\"});");
+        if (ok && js) wuiEval(js);
+        free(js);
+        crumbLog("webui pendingCommit 终态 added=%d fail=%d dup=%d rolled=%d webui.pend",
+                 added, fail, dup, g_commitLastRolledBack);
+    }
     wuiEmitPendingAndStats();
 }
 static void wuiPendRefreshLater(double delay) {
@@ -2910,6 +3701,10 @@ static void wuiPendingDelete(id_t body) {
     if (matched <= 0) {
         crumbLog("webui pendingDelete 无匹配 webui.pend");
         wuiToast("选中的条目已不在未确认里,没有删除");
+        wuiEval("window.__onNativePendingDelete&&"
+                "window.__onNativePendingDelete({stage:\"failed\","
+                "ok:false,matched:0,deleted:0,"
+                "error:\"选中的条目已不在未确认里\"});");
         wuiEmitPendingAndStats();
         return;
     }
@@ -2919,9 +3714,21 @@ static void wuiPendingDelete(id_t body) {
        即刷新,另延迟 1.5s/4s 补发兜底(幂等)。 */
     wuiPrepNativePanel("pendingDelete");
     crumbLog("webui pendingDelete matched=%d 弹确认 webui.pend", matched);
+    pendLoad();
+    g_wuiPendDelBefore = g_pendN < 0 ? 0 : g_pendN;
+    g_wuiPendDelMatched = matched;
     batchShowDeleteConfirm(0, matched);
     g_wuiPendWatch = 1;
     g_wuiPendMaskSeen = g_batchMask ? 1 : 0;
+    {
+        char js[240];
+        snprintf(js, sizeof(js),
+                 "window.__onNativePendingDelete&&"
+                 "window.__onNativePendingDelete({stage:\"started\","
+                 "ok:false,matched:%d,deleted:0,pendN:%d});",
+                 matched, g_wuiPendDelBefore);
+        wuiEval(js);
+    }
     wuiPendRefreshLater(1.5);
     wuiPendRefreshLater(4.0);
 }
@@ -2951,6 +3758,14 @@ static void wuiClearPending(void) {
     else
         snprintf(msg, sizeof(msg), "未确认本来就是空的");
     wuiToast(msg);
+    {
+        char js[220];
+        snprintf(js, sizeof(js),
+                 "window.__onNativeClearPending&&"
+                 "window.__onNativeClearPending({ok:true,cleared:%d,"
+                 "pendN:0});", before > 0 ? before : 0);
+        wuiEval(js);
+    }
     wuiEmitPendingAndStats();
 }
 /* ---------- 图标包:预览/绑定/设当前/导出 ---------- */
@@ -3070,9 +3885,11 @@ static void wuiPackPreview(id_t body) {
         int nextOff = offset + pageN;
         char tail[220];
         snprintf(tail, sizeof(tail),
-                 "],limit:%d,hasMore:%s,nextOffset:%d});",
+                 "],limit:%d,hasMore:%s,nextOffset:%d,"
+                 "truncated:%s,iconLimit:%d});",
                  pageSize, nextOff < total ? "true" : "false",
-                 nextOff);
+                 nextOff, total > MAX_ICONS ? "true" : "false",
+                 MAX_ICONS);
         ok = wuiBufAdd(&js, &len, &cap, tail);
     }
     if (ok && js) wuiEval(js);
@@ -3083,6 +3900,22 @@ static void wuiPackPreview(id_t body) {
     crumbLog("webui packPreview pack=%s total=%d offset=%d page=%d webui.pack",
              g_packName[idx], total, offset, pageN);
 }
+static void wuiEmitBind(const char *bid, const char *pack,
+                        const char *file, int ok, int partial,
+                        const char *err) {
+    char eb[1100], ep[1000], ef[1400], ee[900], js[4800];
+    wuiJsonEscape(eb, sizeof(eb), bid ? bid : "");
+    wuiJsonEscape(ep, sizeof(ep), pack ? pack : "");
+    wuiJsonEscape(ef, sizeof(ef), file ? file : "");
+    wuiJsonEscape(ee, sizeof(ee), err ? err : "");
+    snprintf(js, sizeof(js),
+             "window.__onNativeBind&&window.__onNativeBind("
+             "{ok:%s,partial:%s,bid:\"%s\",pack:\"%s\",file:\"%s\","
+             "error:\"%s\"});",
+             ok ? "true" : "false", partial ? "true" : "false",
+             eb, ep, ef, ee);
+    wuiEval(js);
+}
 static void wuiBindIcon(id_t body) {
     const char *bk[3] = { "bid", "bundleId", "id" };
     const char *pk[3] = { "pack", "packName", "name" };
@@ -3092,11 +3925,13 @@ static void wuiBindIcon(id_t body) {
     const char *file = wuiGetStr(body, fk, 3);
     if (!bid || !bid[0] || !file || !file[0]) {
         wuiToast("绑定参数不全,没有绑定");
+        wuiEmitBind(bid, pack, file, 0, 0, "绑定参数不全,没有绑定");
         return;
     }
     if (strchr(file, '/') || strstr(file, "..")) {
         crumbLog("webui bindIcon file 路径非法 %s webui.pack", file);
         wuiToast("图标文件名不对,没有绑定");
+        wuiEmitBind(bid, pack, file, 0, 0, "图标文件名不对,没有绑定");
         return;
     }
     char bidCopy[180], packCopy[160] = "", fileCopy[220];
@@ -3111,6 +3946,8 @@ static void wuiBindIcon(id_t body) {
     if (idx < 0 || idx >= MAX_PACK || g_packDisabled[idx] ||
         !g_packPath[idx][0]) {
         wuiToast("没有可用的图标包,没有绑定");
+        wuiEmitBind(bidCopy, packCopy, fileCopy, 0, 0,
+                    "没有可用的图标包,没有绑定");
         wuiRefreshPacksStats(1);
         return;
     }
@@ -3120,6 +3957,8 @@ static void wuiBindIcon(id_t body) {
         crumbLog("webui bindIcon 文件不在包内 pack=%s file=%s webui.pack",
                  g_packName[idx], fileCopy);
         wuiToast("这张图标已不在包里,没有绑定");
+        wuiEmitBind(bidCopy, g_packName[idx], fileCopy, 0, 0,
+                    "这张图标已不在包里,没有绑定");
         return;
     }
     int rc = bindIconTo(bidCopy, full);   /* 08:复制进自有目录+mapSet */
@@ -3130,8 +3969,16 @@ static void wuiBindIcon(id_t body) {
         snprintf(msg, sizeof(msg), "已绑定 %s", bidCopy);
         wuiToast(msg);
         loadManifest(-1);   /* 绑定后清单/匹配口径同步(同原生绑定后) */
+        wuiEmitBind(bidCopy, g_packName[idx], fileCopy, 1, 0, "");
+    } else if (rc == -2) {
+        /* 旧绑定清理失败已回滚:回失败+partial,不报绑定成功 */
+        wuiToast("绑定失败:旧绑定清理没干净,已回滚,稍后再试");
+        wuiEmitBind(bidCopy, g_packName[idx], fileCopy, 0, 1,
+                    "旧绑定清理失败,已回滚,没有绑定");
     } else {
         wuiToast("绑定失败,这张图读不出来,换一张试试");
+        wuiEmitBind(bidCopy, g_packName[idx], fileCopy, 0, 0,
+                    "绑定失败,这张图读不出来,换一张试试");
     }
     wuiRefreshPacksStats(1);   /* getPacks 刷新 */
 }
@@ -3148,6 +3995,15 @@ static void wuiPackSetCurrent(id_t body, const char *packName) {
         crumbLog("webui packSetCurrent 包不存在 pack=%s webui.pack",
                  nameCopy[0] ? nameCopy : "-");
         wuiToast("这个图标包已不在,列表已刷新");
+        {
+            char ep[900], js[1400];
+            wuiJsonEscape(ep, sizeof(ep), nameCopy);
+            snprintf(js, sizeof(js),
+                     "window.__onNativePackSetCurrent&&"
+                     "window.__onNativePackSetCurrent({ok:false,"
+                     "pack:\"%s\",error:\"这个图标包已不在\"});", ep);
+            wuiEval(js);
+        }
         wuiRefreshPacksStats(1);
         return;
     }
@@ -3168,6 +4024,18 @@ static void wuiPackSetCurrent(id_t body, const char *packName) {
     snprintf(msg, sizeof(msg), "已切换到图标包「%s」",
              idx >= 0 ? g_packName[idx] : nameCopy);
     wuiToast(msg);
+    {
+        char ep[900], js[1400];
+        wuiJsonEscape(ep, sizeof(ep),
+                      idx >= 0 ? g_packName[idx] : nameCopy);
+        snprintf(js, sizeof(js),
+                 "window.__onNativePackSetCurrent&&"
+                 "window.__onNativePackSetCurrent({ok:%s,"
+                 "pack:\"%s\",error:\"%s\"});",
+                 idx >= 0 ? "true" : "false", ep,
+                 idx >= 0 ? "" : "切换后包没扫到,列表已刷新");
+        wuiEval(js);
+    }
     crumbLog("webui packSetCurrent pack=%s idx=%d webui.pack",
              nameCopy, idx);
     wuiRefreshPacksStats(1);
@@ -3663,23 +4531,105 @@ static void wuiChatAttach(id_t body) {
     else { wuiUnavailable("chatAttach.kind"); return; }
     wuiEmitTray();   /* 先回当前托盘,选完 tick 再推变化 */
 }
-static void wuiEmitToggle(int idx, id_t vc) {
-    int thinking = vc && mBool0(vc, "hostThinkingOn") ? 1 : 0;
-    int web = vc && mBool0(vc, "hostWebOn") ? 1 : 0;
-    char js[220];
+static void wuiEmitToggleVals(int idx, int thinking, int web,
+                              const char *name, int requested,
+                              int ok, const char *err) {
+    char en[128], ee[700], js[1300];
+    wuiJsonEscape(en, sizeof(en), name ? name : "");
+    wuiJsonEscape(ee, sizeof(ee), err ? err : "");
+    /* ok=false 时网页按 thinking/webSearch 真值回滚开关,不假生效 */
     snprintf(js, sizeof(js),
              "window.__onNativeToggle&&window.__onNativeToggle("
-             "{ai:%d,thinking:%s,web:%s,webSearch:%s});",
+             "{ai:%d,thinking:%s,web:%s,webSearch:%s,name:\"%s\","
+             "requested:%s,ok:%s,error:\"%s\"});",
              idx, thinking ? "true" : "false",
-             web ? "true" : "false", web ? "true" : "false");
+             web ? "true" : "false", web ? "true" : "false",
+             en, requested ? "true" : "false",
+             ok ? "true" : "false", ee);
     wuiEval(js);
+}
+static void wuiEmitToggleEx(int idx, id_t vc, const char *name,
+                            int requested, int ok, const char *err) {
+    int thinking = vc && mBool0(vc, "hostThinkingOn") ? 1 : 0;
+    int web = vc && mBool0(vc, "hostWebOn") ? 1 : 0;
+    wuiEmitToggleVals(idx, thinking, web, name, requested, ok, err);
+}
+/* 开关 pending:下发 hostSetToggle 前登记(idx/name/requested),
+   不再按乐观本地态立即 emit ok 假成功;桥验证终态经 VC
+   didChangeToggle -> daHostToggleResult 回来才 emit 终态。
+   网页侧已有「正在切换」+5s 超时回滚兜底桥无回复;pending
+   15s 过期作废,防迟到的自发 toggleState 误配旧请求。 */
+static struct {
+    int valid, idx, requested;
+    char name[16];
+    double at;
+} g_wuiTogglePend[14];   /* 7 AI x thinking/webSearch */
+void daHostTogglePending443(int aiIdx, const char *name, int requested) {
+    if (aiIdx < 0 || aiIdx >= 7 || !name) return;
+    if (strcmp(name, "thinking") && strcmp(name, "webSearch")) return;
+    int slot = -1;
+    for (int i = 0; i < 14; i++) {
+        if (g_wuiTogglePend[i].valid &&
+            g_wuiTogglePend[i].idx == aiIdx &&
+            !strcmp(g_wuiTogglePend[i].name, name)) { slot = i; break; }
+        if (slot < 0 && !g_wuiTogglePend[i].valid) slot = i;
+    }
+    if (slot < 0) slot = 0;
+    g_wuiTogglePend[slot].valid = 1;
+    g_wuiTogglePend[slot].idx = aiIdx;
+    g_wuiTogglePend[slot].requested = requested ? 1 : 0;
+    snprintf(g_wuiTogglePend[slot].name,
+             sizeof(g_wuiTogglePend[slot].name), "%s", name);
+    g_wuiTogglePend[slot].at = caNow();
+}
+/* VC 终态入口(DAHost.h):on 为回滚落定后的真值。匹配 pending
+   才按请求判 ok(found 且真值==requested);无 pending 的桥自发
+   toggleState(页面加载同步)emit 普通状态同步,网页开关与页面
+   一致。name 对应开关真值以入参 on 为准,不读可能未落定的
+   乐观本地态;另一开关读 VC 当前态。 */
+void daHostToggleResult(int aiIdx, const char *name, int on, int found) {
+    if (aiIdx < 0 || aiIdx >= 7 || !name) return;
+    int isThink = !strcmp(name, "thinking");
+    if (!isThink && strcmp(name, "webSearch")) return;
+    int trueOn = on ? 1 : 0;
+    int requested = trueOn, ok = 1;
+    const char *err = "";
+    double nowT = caNow();
+    for (int i = 0; i < 14; i++) {
+        if (!g_wuiTogglePend[i].valid ||
+            g_wuiTogglePend[i].idx != aiIdx ||
+            strcmp(g_wuiTogglePend[i].name, name)) continue;
+        if (nowT - g_wuiTogglePend[i].at <= 15.0) {
+            requested = g_wuiTogglePend[i].requested;
+            ok = found && trueOn == requested;
+            err = ok ? "" : (found ? "开关没生效,已回滚"
+                                   : "开关没找到,已回滚");
+        }
+        g_wuiTogglePend[i].valid = 0;
+        break;
+    }
+    id_t vc = g_daVC[aiIdx];
+    int thinking = isThink ? trueOn
+                   : (vc && mBool0(vc, "hostThinkingOn") ? 1 : 0);
+    int web = isThink ? (vc && mBool0(vc, "hostWebOn") ? 1 : 0)
+                      : trueOn;
+    crumbLog("webui chatToggle 终态 ai=%s %s=%d found=%d req=%d ok=%d webui.chat",
+             daKeyOf(aiIdx), name, trueOn, found ? 1 : 0, requested, ok);
+    wuiEmitToggleVals(aiIdx, thinking, web, name, requested, ok, err);
+}
+static void wuiEmitToggle(int idx, id_t vc) {
+    wuiEmitToggleEx(idx, vc, "", 0, 1, "");
 }
 static void wuiChatToggle(id_t body, int setIt) {
     int valid = 0;
     int idx = wuiAiValue(body, &valid);
     if (!valid) { wuiToast("AI 参数不对"); return; }
     id_t vc = wuiChatEnsureAI(idx);
-    if (!vc) { wuiToast("AI 核心没起来"); return; }
+    if (!vc) {
+        wuiToast("AI 核心没起来");
+        wuiEmitToggleEx(idx, NULL, "", 0, 0, "AI 核心没起来,开关未改动");
+        return;
+    }
     if (setIt) {
         const char *nk[2] = { "name", "toggle" };
         const char *name = wuiGetStr(body, nk, 2);
@@ -3693,17 +4643,44 @@ static void wuiChatToggle(id_t body, int setIt) {
             crumbLog("webui chatToggle 参数不对 name=%s on=%d webui.chat",
                      name ? name : "-", on);
             wuiUnavailable("chatToggle.name");
-            wuiEmitToggle(idx, vc);
+            wuiEmitToggleEx(idx, vc, name ? name : "", on > 0, 0,
+                            "开关参数不对,未改动");
             return;
         }
-        /* dualchat hostSetToggle:on: 只认 thinking/webSearch */
+        /* 已确认未登录:开关下发也生效不了,不改本地态假报成功 */
+        if (ceSafeSel(vc, "loggedInKnown") &&
+            mBool0(vc, "loggedInKnown") &&
+            ceSafeSel(vc, "loggedIn") && !mBool0(vc, "loggedIn")) {
+            wuiToast("这个 AI 还没登录,开关没改动");
+            wuiEmitToggleEx(idx, vc, mapped, on, 0,
+                            "还没登录,开关未改动");
+            return;
+        }
+        /* 先登记 pending 再下发:桥验证终态回来才 emit ok/失败,
+           不按乐观本地态立即报成功(网页显「正在切换」,5s 无
+           终态自行超时回滚)。dualchat hostSetToggle:on: 只认
+           thinking/webSearch */
+        daHostTogglePending443(idx, mapped, on);
         ((void (*)(id_t, SEL_T, id_t, signed char))objc_msgSend)(
             vc, S("hostSetToggle:on:"), ns(mapped), (signed char)on);
         daToggleCapsulesRefresh();   /* 原生快捷栏开关胶囊同步 */
-        crumbLog("webui chatToggle ai=%s %s=%d webui.chat",
+        crumbLog("webui chatToggle ai=%s %s=%d 已下发等桥终态 webui.chat",
                  daKeyOf(idx), mapped, on);
+        return;
     }
+    /* 进 Chat/切 AI 查开关:先按落盘恢复值显示,再触发桥回读
+       校准(diagnostic->toggleState->终态链更新落盘+回网页,
+       以桥真值为准);本 AI 有开关 pending 时不触发,防回读
+       旧值误判正在切换的终态(终态链口径不变) */
     wuiEmitToggle(idx, vc);
+    int togglePend443 = 0;
+    for (int i443 = 0; i443 < 14; i443++)
+        if (g_wuiTogglePend[i443].valid &&
+            g_wuiTogglePend[i443].idx == idx &&
+            caNow() - g_wuiTogglePend[i443].at <= 15.0)
+            togglePend443 = 1;
+    if (!togglePend443 && ceSafeSel(vc, "hostRefreshToggle443"))
+        v0(vc, "hostRefreshToggle443");
 }
 static void wuiEmitAccount(void) {
     aiUnreadLoad();
@@ -3714,12 +4691,63 @@ static void wuiEmitAccount(void) {
         id_t vc = g_daVC[i];   /* 没建过的 AI 不为查状态而建:known=false */
         int known = vc && mBool0(vc, "loggedInKnown") ? 1 : 0;
         int logged = vc && known && mBool0(vc, "loggedIn") ? 1 : 0;
-        char item[160];
+        /* 当前态未知:提供上次已知+确认时刻供网页显「上次已知
+           (时间)」,known/loggedIn 仍如实 false,不假报当前态。
+           来源优先桥落盘 daLogin443_<provider>(VC 出口),未建
+           VC 直读同键;再兜底 ceAiLoggedIn282(+_at)。 */
+        long lastKnown = -1; double lastKnownAt = 0;
+        if (!known) {
+            if (vc && ceSafeSel(vc, "hostLastKnownLogin443")) {
+                lastKnown = (long)mLL(vc, "hostLastKnownLogin443");
+                if (ceSafeSel(vc, "hostLastKnownLoginAt443"))
+                    lastKnownAt = mDouble(vc, "hostLastKnownLoginAt443");
+            }
+            if (lastKnown != 0 && lastKnown != 1) {
+                id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
+                char k443[64];
+                snprintf(k443, sizeof(k443), "daLogin443_%s", daKeyOf(i));
+                id_t v = ud ? m1(ud, "objectForKey:", ns(k443)) : NULL;
+                if (v && isKindOf(v, "NSNumber")) {
+                    long lv = (long)mLL(v, "integerValue");
+                    if (lv == 0 || lv == 1) {
+                        lastKnown = lv;
+                        char ka443[72];
+                        snprintf(ka443, sizeof(ka443), "%s_at", k443);
+                        id_t tv = m1(ud, "objectForKey:", ns(ka443));
+                        if (tv && isKindOf(tv, "NSNumber"))
+                            lastKnownAt = mDouble(tv, "doubleValue");
+                    }
+                }
+            }
+            if (lastKnown != 0 && lastKnown != 1) {
+                id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
+                char k282[48];
+                snprintf(k282, sizeof(k282), "ceAiLoggedIn282_%d", i);
+                long v282 = ud && respondsTo(ud, "integerForKey:")
+                    ? (long)((long (*)(id_t, SEL_T, id_t))objc_msgSend)(
+                          ud, S("integerForKey:"), ns(k282)) : 0;
+                if (v282 == 1 || v282 == 2) {
+                    lastKnown = v282 == 2 ? 1 : 0;
+                    char ka282[56];
+                    snprintf(ka282, sizeof(ka282),
+                             "ceAiLoggedIn282_%d_at", i);
+                    id_t tv = ud ? m1(ud, "objectForKey:", ns(ka282))
+                                 : NULL;
+                    if (tv && isKindOf(tv, "NSNumber"))
+                        lastKnownAt = mDouble(tv, "doubleValue");
+                }
+            }
+        }
+        char item[320];
         snprintf(item, sizeof(item),
-                 "%s{\"idx\":%d,\"known\":%s,\"loggedIn\":%s,\"unread\":%d}",
+                 "%s{\"idx\":%d,\"known\":%s,\"loggedIn\":%s,\"unread\":%d,"
+                 "\"lastKnown\":%ld,\"lastKnownLoggedIn\":%s,"
+                 "\"lastKnownAt\":%.0f}",
                  i ? "," : "", i, known ? "true" : "false",
                  logged ? "true" : "false",
-                 g_aiUnread[i] < 0 ? 0 : g_aiUnread[i]);
+                 g_aiUnread[i] < 0 ? 0 : g_aiUnread[i],
+                 lastKnown, lastKnown == 1 ? "true" : "false",
+                 lastKnownAt);
         ok = wuiBufAdd(&js, &len, &cap, item);
     }
     if (ok) ok = wuiBufAdd(&js, &len, &cap, "]});");
@@ -3949,6 +4977,216 @@ static void wuiEmitMusicWebState(const char *title){
 }
 /* build408 收起不中断:播放中收起=最小化(网页层保活继续播,
    顶部唱片转,点唱片回来);没在播收起=真关闭 */
+
+/* ===== 套壳网页(抖音/音乐网页版)原生代理:导航拦截/JS 弹窗/文件选择 =====
+   抖音(汽水已并入新抖音单 WebView 层,不再走旧音乐套壳)
+   主框架只放行抖音及必要登录域名,
+   外链/App 跳转 scheme 一律拦截+提示,不带出 App;子框架放行
+   http/https(登录/验证码 iframe 需要),其顶层跳转仍走主框架拦截。
+   其他音乐网页版放行 http/https(官方+登录跳转域名多),只拦
+   非 http/https scheme。JS alert/confirm/prompt 原生弹窗呈现,
+   文件选择走系统文档选择器 asCopy 回调,不再无反应。 */
+static int wuiHostSuffix(const char *host, const char *suffix) {
+    if (!host || !suffix) return 0;
+    size_t hl = strlen(host), sl = strlen(suffix);
+    if (hl < sl) return 0;
+    if (strcasecmp(host + hl - sl, suffix)) return 0;
+    return hl == sl || host[hl - sl - 1] == '.';
+}
+static int wuiDouyinHostAllowed(const char *host) {
+    static const char *const kAllow[] = {
+        "douyin.com", "iesdouyin.com", "amemv.com", "snssdk.com",
+        "bytedance.com", "byteimg.com", "douyinpic.com",
+        "douyinstatic.com", "toutiao.com", "geetest.com", NULL };
+    if (!host || !host[0]) return 0;
+    for (int i = 0; kAllow[i]; i++)
+        if (wuiHostSuffix(host, kAllow[i])) return 1;
+    return 0;
+}
+static int wuiWebIsDouyinShell(id_t web) {
+    /* 汽水已并入抖音层,旧音乐套壳不再承载抖音页 */
+    return web && web == g_wuiDyWeb;
+}
+static id_t wuiTopPresenter(void) {
+    id_t window = ceKeyWindow();
+    id_t vc = window ? m0(window, "rootViewController") : NULL;
+    int guard = 0;
+    while (vc && respondsTo(vc, "presentedViewController") &&
+           m0(vc, "presentedViewController") && guard++ < 8)
+        vc = m0(vc, "presentedViewController");
+    return vc;
+}
+static int wuiPresenterBusy(id_t vc) {
+    if (!vc) return 1;
+    id_t cls = K("UIAlertController");
+    if (cls && isKindOf(vc, "UIAlertController")) return 1;
+    if (respondsTo(vc, "isBeingPresented") &&
+        mBool0(vc, "isBeingPresented")) return 1;
+    return 0;
+}
+/* JS alert:webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler: */
+static void wuiOnJSAlert(id_t self, SEL_T cmd, id_t web, id_t msg,
+                         id_t frame, void *done) {
+    (void)self; (void)cmd; (void)web; (void)frame;
+    void (^cb)(void) = (void (^)(void))_Block_copy(done);
+    id_t host = wuiTopPresenter();
+    id_t cls = K("UIAlertController");
+    id_t actCls = K("UIAlertAction");
+    if (!cls || !actCls || wuiPresenterBusy(host)) {
+        if (cb) cb();
+        return;
+    }
+    id_t alert = ((id_t (*)(id_t, SEL_T, id_t, id_t, long))objc_msgSend)(
+        cls, S("alertControllerWithTitle:message:preferredStyle:"),
+        ns("提示"), msg ? msg : ns(""), 1L);
+    void (^handler)(id_t) = ^(id_t action) { (void)action; if (cb) cb(); };
+    id_t ok = ((id_t (*)(id_t, SEL_T, id_t, long, void *))objc_msgSend)(
+        actCls, S("actionWithTitle:style:handler:"),
+        ns("好"), 0L, _Block_copy(handler));
+    if (alert && ok) {
+        v1(alert, "addAction:", ok);
+        vPresent(host, "presentViewController:animated:completion:",
+                 alert, 1);
+    } else if (cb) cb();
+}
+static void wuiOnJSConfirm(id_t self, SEL_T cmd, id_t web, id_t msg,
+                           id_t frame, void *done) {
+    (void)self; (void)cmd; (void)web; (void)frame;
+    void (^cb)(signed char) =
+        (void (^)(signed char))_Block_copy(done);
+    id_t host = wuiTopPresenter();
+    id_t cls = K("UIAlertController");
+    id_t actCls = K("UIAlertAction");
+    if (!cls || !actCls || wuiPresenterBusy(host)) {
+        if (cb) cb(0);
+        return;
+    }
+    id_t alert = ((id_t (*)(id_t, SEL_T, id_t, id_t, long))objc_msgSend)(
+        cls, S("alertControllerWithTitle:message:preferredStyle:"),
+        ns("确认"), msg ? msg : ns(""), 1L);
+    void (^yesH)(id_t) = ^(id_t a) { (void)a; if (cb) cb(1); };
+    void (^noH)(id_t) = ^(id_t a) { (void)a; if (cb) cb(0); };
+    id_t yes = ((id_t (*)(id_t, SEL_T, id_t, long, void *))objc_msgSend)(
+        actCls, S("actionWithTitle:style:handler:"),
+        ns("确定"), 0L, _Block_copy(yesH));
+    id_t no = ((id_t (*)(id_t, SEL_T, id_t, long, void *))objc_msgSend)(
+        actCls, S("actionWithTitle:style:handler:"),
+        ns("取消"), 1L, _Block_copy(noH));
+    if (alert && yes && no) {
+        v1(alert, "addAction:", no);
+        v1(alert, "addAction:", yes);
+        vPresent(host, "presentViewController:animated:completion:",
+                 alert, 1);
+    } else if (cb) cb(0);
+}
+static void wuiOnJSPrompt(id_t self, SEL_T cmd, id_t web, id_t msg,
+                          id_t defText, id_t frame, void *done) {
+    (void)self; (void)cmd; (void)web; (void)frame;
+    void (^cb)(id_t) = (void (^)(id_t))_Block_copy(done);
+    id_t host = wuiTopPresenter();
+    id_t cls = K("UIAlertController");
+    id_t actCls = K("UIAlertAction");
+    if (!cls || !actCls || wuiPresenterBusy(host)) {
+        if (cb) cb(NULL);
+        return;
+    }
+    id_t alert = ((id_t (*)(id_t, SEL_T, id_t, id_t, long))objc_msgSend)(
+        cls, S("alertControllerWithTitle:message:preferredStyle:"),
+        ns("输入"), msg ? msg : ns(""), 1L);
+    if (alert && respondsTo(alert, "addTextFieldWithConfigurationHandler:")) {
+        id_t defCopy = defText;
+        void (^cfg)(id_t) = ^(id_t tf) {
+            if (defCopy && respondsTo(tf, "setText:"))
+                v1(tf, "setText:", defCopy);
+        };
+        ((void (*)(id_t, SEL_T, void *))objc_msgSend)(
+            alert, S("addTextFieldWithConfigurationHandler:"),
+            _Block_copy(cfg));
+    }
+    void (^yesH)(id_t) = ^(id_t a) {
+        (void)a;
+        id_t text = NULL;
+        id_t fields = alert && respondsTo(alert, "textFields")
+                      ? m0(alert, "textFields") : NULL;
+        if (fields && countOf(fields) > 0) {
+            id_t tf = atIndex(fields, 0);
+            if (tf && respondsTo(tf, "text")) text = m0(tf, "text");
+        }
+        if (cb) cb(text ? text : ns(""));
+    };
+    void (^noH)(id_t) = ^(id_t a) { (void)a; if (cb) cb(NULL); };
+    id_t yes = ((id_t (*)(id_t, SEL_T, id_t, long, void *))objc_msgSend)(
+        actCls, S("actionWithTitle:style:handler:"),
+        ns("确定"), 0L, _Block_copy(yesH));
+    id_t no = ((id_t (*)(id_t, SEL_T, id_t, long, void *))objc_msgSend)(
+        actCls, S("actionWithTitle:style:handler:"),
+        ns("取消"), 1L, _Block_copy(noH));
+    if (alert && yes && no) {
+        v1(alert, "addAction:", no);
+        v1(alert, "addAction:", yes);
+        vPresent(host, "presentViewController:animated:completion:",
+                 alert, 1);
+    } else if (cb) cb(NULL);
+}
+/* 文件选择/上传:webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:
+   系统文档选择器 asCopy(副本进沙盒,网页可读),选完/取消都回调,
+   与音乐导入共用 documentPicker delegate,靠 picker 身份区分。 */
+static id_t g_wuiPanelPicker;
+static void *g_wuiPanelDone;
+static void wuiOnOpenPanel(id_t self, SEL_T cmd, id_t web, id_t params,
+                           id_t frame, void *done) {
+    (void)self; (void)cmd; (void)web; (void)frame;
+    void (^cb)(id_t) = (void (^)(id_t))_Block_copy(done);
+    if (g_wuiPanelPicker) {   /* 已有选择器在场,不叠弹 */
+        if (cb) cb(NULL);
+        return;
+    }
+    int multi = params && respondsTo(params, "allowsMultipleSelection")
+                ? mBool0(params, "allowsMultipleSelection") : 0;
+    const char *typeIds[16];
+    int nTypes = 0;
+    id_t types = params && respondsTo(params, "allowedContentTypes")
+                 ? m0(params, "allowedContentTypes") : NULL;
+    unsigned long tn = types ? countOf(types) : 0;
+    for (unsigned long i = 0; i < tn && nTypes < 16; i++) {
+        id_t t = atIndex(types, i);
+        const char *tid = t && respondsTo(t, "identifier")
+                          ? utf8(m0(t, "identifier")) : NULL;
+        if (tid && tid[0]) typeIds[nTypes++] = tid;
+    }
+    if (nTypes == 0) {
+        typeIds[0] = "public.item";
+        typeIds[1] = "public.data";
+        nTypes = 2;
+    }
+    id_t picker = ceDocPickerEx(typeIds, nTypes, 1);
+    id_t host = wuiTopPresenter();
+    if (!picker || !host || wuiPresenterBusy(host)) {
+        if (picker) v0(picker, "release");
+        wuiToast("文件选择器打不开");
+        if (cb) cb(NULL);
+        return;
+    }
+    g_wuiPanelPicker = picker;
+    g_wuiPanelDone = (void *)cb;
+    v1(picker, "setDelegate:", g_wuiBridge);
+    vBool(picker, "setAllowsMultipleSelection:", multi);
+    wuiPrepNativePanel("openPanel");
+    vPresent(host, "presentViewController:animated:completion:",
+             picker, 1);
+    crumbLog("webui openPanel 文件选择 multi=%d types=%d webui.panel",
+             multi, nTypes);
+}
+static void wuiOnDocPickerCancel(id_t self, SEL_T cmd, id_t picker) {
+    (void)self; (void)cmd;
+    if (picker && picker == g_wuiPanelPicker) {
+        void (^cb)(id_t) = (void (^)(id_t))g_wuiPanelDone;
+        g_wuiPanelPicker = NULL;
+        g_wuiPanelDone = NULL;
+        v0(picker, "release");
+        if (cb) cb(NULL);   /* 取消也回调,网页不挂死 */
+    }
+}
 static void wuiMusicWebMinimize(void){
     if(!g_wuiMusicWebBox)return;
     id_t box=g_wuiMusicWebBox;
@@ -4020,26 +5258,82 @@ static void wuiOnMusicWebCloseTap(id_t self,SEL_T cmd,id_t sender){
 static void wuiOnMusicWebBackTap(id_t self,SEL_T cmd,id_t sender){
     (void)self;(void)cmd;(void)sender;
     if(g_wuiMusicWeb&&mBool0(g_wuiMusicWeb,"canGoBack"))v0(g_wuiMusicWeb,"goBack");}
+static void wuiMusicWebApplyUA(id_t web,const char *key,int desktop){
+    (void)key;   /* 汽水已并入抖音层,此处无 qishui 特例 */
+    if(!web||!respondsTo(web,"setCustomUserAgent:"))return;
+    v1(web,"setCustomUserAgent:",ns(desktop?
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+      "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
+      "Safari/605.1.15":
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+      "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
+      "Mobile/15E148 Safari/604.1"));
+}
+/* 抖音段在后:汽水并入新抖音单 WebView 用前向声明(mode 用 int,
+   0=DY_MODE_FEED 推荐流,2=DY_MODE_PAGE 整页) */
+static void wuiDouyin(id_t body);
+static void wuiDouyinLoad(const char *url, int mode, const char *title);
 static void wuiMusicWeb(id_t body){
     const char *kk[1]={"key"}; const char *key=wuiGetStr(body,kk,1);
     const char *qk[1]={"query"}; const char *query=wuiGetStr(body,qk,1);
     const char *url=NULL,*title=NULL; int desktop=0;
     char urlBuf[1024];
+    /* 汽水并入新抖音层(注入/铬件齐全),不再走旧音乐套壳开
+       douyin.com:先真关旧音乐套壳防双音频;有 query 直达抖音
+       音乐搜索整页,无 query 推荐流(标题用「推荐」,不覆盖
+       整页标题逻辑)。新建抖音层时 wuiDouyin 已 load 推荐流,
+       无 query 不重复 load。 */
+    if(key&&!strcmp(key,"qishui")){
+        if(!g_rootView){wuiToast("界面还没就绪,稍后再试");return;}
+        if(g_wuiMusicWebBox){
+            if(g_wuiMusicWeb&&respondsTo(g_wuiMusicWeb,
+                "pauseAllMediaPlaybackWithCompletionHandler:"))
+                ((void(*)(id_t,SEL_T,void*))objc_msgSend)(
+                    g_wuiMusicWeb,
+                    S("pauseAllMediaPlaybackWithCompletionHandler:"),
+                    NULL);
+            wuiMusicWebClose();
+        }
+        int dyExisted=(g_wuiDyBox&&g_wuiDyWeb)?1:0;
+        wuiDouyin(NULL);   /* 建层/复用显示,新建即 load 推荐流 */
+        if(query&&query[0]){
+            id_t cs=m1(K("NSCharacterSet"),
+                "characterSetWithCharactersInString:",
+                ns("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                   "0123456789-._~"));
+            id_t enc=cs?m1(ns(query),
+                "stringByAddingPercentEncodingWithAllowedCharacters:",
+                cs):NULL;
+            const char *e=utf8(enc);
+            if(e&&e[0]){
+                snprintf(urlBuf,sizeof(urlBuf),
+                    "https://www.douyin.com/search/%s?type=music",e);
+                wuiDouyinLoad(urlBuf,2,"汽水音乐");
+            }else if(dyExisted)
+                wuiDouyinLoad("https://www.douyin.com/?recommend=1",
+                              0,"推荐");
+        }else if(dyExisted)
+            wuiDouyinLoad("https://www.douyin.com/?recommend=1",
+                          0,"推荐");
+        crumbLog("webui musicWeb qishui 并入抖音层 query=%d webui.musicweb",
+                 (query&&query[0])?1:0);
+        return;
+    }
     /* build408 逐个适配:有移动版且能登录的保留移动版;
-       QQ 移动版无登录按钮->桌面版;波点/汽水官方页以桌面版打开 */
+       QQ 移动版无登录按钮->桌面版;波点官方页以桌面版打开 */
     if(key&&!strcmp(key,"qq")){url="https://y.qq.com/";
         title="QQ音乐 · 右上角登录";desktop=1;}
     else if(key&&!strcmp(key,"netease")){url="https://music.163.com/";
         title="网易云音乐 网页版";}
     else if(key&&!strcmp(key,"kugou")){url="https://www.kugou.com/";
         title="酷狗音乐 网页版";}
-    /* build411 波点/汽水官网只是下载页、无网页登录播放(已核实):
+    /* build411 波点官网只是下载页、无网页登录播放(已核实):
        波点->同属酷我的酷我网页版(右上角登录,手机号/QQ/微信/扫码);
-       汽水->抖音网页版(汽水与抖音同一账号,扫码/手机号登录) */
+       汽水已并入抖音层,见上方早分支,不进旧套壳 */
     else if(key&&!strcmp(key,"bodian")){url="https://www.kuwo.cn/";
         title="波点·酷我网页版 · 右上角登录";desktop=1;}
-    else if(key&&!strcmp(key,"qishui")){url="https://www.douyin.com/";
-        title="汽水·抖音网页版 · 右上角登录";desktop=1;}
+    /* YouTube 只是网页平台入口(官方网页版内嵌),不在原生
+       播放引擎内,不假装原生支持 */
     else if(key&&!strcmp(key,"youtube")){url="https://music.youtube.com/";
         title="YouTube Music · 右上角登录";desktop=1;}
     if(!url){wuiToast("入口不对");return;}
@@ -4066,9 +5360,6 @@ static void wuiMusicWeb(id_t body){
             else if(!strcmp(key,"bodian"))
                 snprintf(urlBuf,sizeof(urlBuf),
                     "https://www.kuwo.cn/search/list?key=%s",e);
-            else if(!strcmp(key,"qishui"))
-                snprintf(urlBuf,sizeof(urlBuf),
-                    "https://www.douyin.com/search/%s?type=music",e);
             else if(!strcmp(key,"youtube"))
                 snprintf(urlBuf,sizeof(urlBuf),
                     "https://music.youtube.com/search?q=%s",e);
@@ -4081,6 +5372,12 @@ static void wuiMusicWeb(id_t body){
     /* 已有网页层(最小化/登录态都在):复用不重建,登录不丢 */
     if(g_wuiMusicWebBox&&g_wuiMusicWeb){
         if(g_wuiMusicWebTitle)v1(g_wuiMusicWebTitle,"setText:",ns(title));
+        /* 复用也按当前 key 重设 UA:桌面/移动版平台互切不串 UA */
+        wuiMusicWebApplyUA(g_wuiMusicWeb,key,desktop);
+        if(respondsTo(g_wuiMusicWeb,"setNavigationDelegate:"))
+            v1(g_wuiMusicWeb,"setNavigationDelegate:",g_wuiBridge);
+        if(respondsTo(g_wuiMusicWeb,"setUIDelegate:"))
+            v1(g_wuiMusicWeb,"setUIDelegate:",g_wuiBridge);
         wuiMusicWebShow();
         id_t u2=m1(K("NSURL"),"URLWithString:",ns(url));
         id_t req2=u2?m1(K("NSURLRequest"),"requestWithURL:",u2):NULL;
@@ -4097,6 +5394,10 @@ static void wuiMusicWeb(id_t body){
     g_wuiMusicWebBox=box;
     dlopen("/System/Library/Frameworks/WebKit.framework/WebKit",2);
     id_t cfg=m0(m0(K("WKWebViewConfiguration"),"alloc"),"init");
+    /* 持久化数据仓用默认仓:音乐网页版登录态跨开保留 */
+    if(cfg&&respondsTo(cfg,"setWebsiteDataStore:")&&K("WKWebsiteDataStore"))
+        v1(cfg,"setWebsiteDataStore:",
+           m0(K("WKWebsiteDataStore"),"defaultDataStore"));
     id_t prefs=cfg?m0(cfg,"preferences"):NULL;
     if(prefs&&respondsTo(prefs,"setJavaScriptEnabled:"))
         vBool(prefs,"setJavaScriptEnabled:",1);
@@ -4119,14 +5420,11 @@ static void wuiMusicWeb(id_t body){
         if(desktop){ /* 桌面版可双指缩放,登录按钮滑得到点得中 */
             mD(sv,"setMinimumZoomScale:",0.3);
             mD(sv,"setMaximumZoomScale:",3.0);}}
-    if(respondsTo(web,"setCustomUserAgent:"))
-        v1(web,"setCustomUserAgent:",ns(desktop?
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-          "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
-          "Safari/605.1.15":
-          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-          "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
-          "Mobile/15E148 Safari/604.1"));
+    wuiMusicWebApplyUA(web,key,desktop);
+    if(respondsTo(web,"setNavigationDelegate:"))
+        v1(web,"setNavigationDelegate:",g_wuiBridge);
+    if(respondsTo(web,"setUIDelegate:"))
+        v1(web,"setUIDelegate:",g_wuiBridge);
     v1(box,"addSubview:",web); v0(web,"release");
     /* 顶栏:返回/标题/收起,全在网页区域之外,不挡登录 */
     id_t backBtn=btnGhost("‹ 返回",RECT(12,ceSafeTop()+10,72,36),15.0);
@@ -4162,180 +5460,3083 @@ static void wuiMusicWeb(id_t body){
     crumbLog("webui musicWeb 打开 key=%s desktop=%d webui.musicweb",key,desktop);
 }
 
-/* ===== 网页版抖音(重写):按全屏 WKWebView 方案集成。
-   只做四件事:满屏钉边、内联自动播放、持久化登录态、
-   viewport 在 documentStart 钉死。旧的自绘子界面、DOM 抓取、
-   纯视频注入、边缘手势全部删除;页面长什么样由抖音网页决定。
-   不给抖音网页注册 native 桥,远程页面拿不到 App 任何动作;
-   唯一原生覆盖是左上「‹ AI」返回钮,防困在全屏层里出不来。 */
-static void wuiDouyinPause(void){
-    if(!g_wuiDyWeb)return;
-    if(!respondsTo(g_wuiDyWeb,"evaluateJavaScript:completionHandler:"))return;
-    ((void (*)(id_t, SEL_T, id_t, void *))objc_msgSend)(
-        g_wuiDyWeb,S("evaluateJavaScript:completionHandler:"),
-        ns("document.querySelectorAll('video').forEach(function(v){"
-           "try{v.pause();}catch(e){}});"),NULL);
-}
-static void wuiDouyinHide(void){
-    if(!g_wuiDyBox)return;
-    wuiDouyinPause();
-    g_wuiDyVisible=0;
-    int gen=++g_wuiDyGen;
-    id_t box=g_wuiDyBox;
-    vBool(box,"setUserInteractionEnabled:",0);
-    CGAffine_t tr={0.98,0,0,0.98,0,28.0};
-    wuiAnimView(box,0.34,1.0,tr,0.0,^{
-        if(gen==g_wuiDyGen&&box==g_wuiDyBox&&!g_wuiDyVisible)
-            vBool(box,"setHidden:",1);});
-}
-static void wuiDouyinClose(void){
-    wuiDouyinHide();
-    crumbLog("webui douyin 收起 webui.douyin");
-}
-/* 返回切换 AI:收起抖音层(保活页面与登录态),回聊天屏开 AI 切换器 */
-static void wuiDouyinSwitchAI(void){
-    if(!g_wuiDyBox)return;
-    wuiDouyinHide();
-    int gen=g_wuiDyGen;
-    dispatch_after(dispatch_time(0,200LL*1000000LL),
-                   (void *)&_dispatch_main_q,^{
-        if(gen!=g_wuiDyGen||g_wuiDyVisible)return;
-        wuiEval("go('chat');openAISheet();");});
-    crumbLog("webui douyin 返回切换AI webui.douyin");
-}
-static void wuiOnDouyinBackTap(id_t self,SEL_T cmd,id_t sender){
-    (void)self;(void)cmd;(void)sender;
-    wuiDouyinSwitchAI();
-}
-/* target=_blank 在同一 WebView 打开,不新开窗口、不跳出 App */
-static id_t wuiOnDouyinCreateWebView(id_t self,SEL_T cmd,id_t web,
-                                     id_t cfg,id_t act,id_t features){
-    (void)self;(void)cmd;(void)cfg;(void)features;
-    id_t req=act&&respondsTo(act,"request")?m0(act,"request"):NULL;
-    id_t url=req&&respondsTo(req,"URL")?m0(req,"URL"):NULL;
-    const char *scheme=url&&respondsTo(url,"scheme")?utf8(m0(url,"scheme")):NULL;
-    if(web&&req&&scheme&&(!strcmp(scheme,"http")||!strcmp(scheme,"https"))
-       &&respondsTo(web,"loadRequest:"))
-        v1(web,"loadRequest:",req);
-    return NULL;
-}
-static void wuiDouyinShow(void){
-    if(!g_wuiDyBox||!g_rootView)return;
-    g_wuiDyVisible=1;g_wuiDyGen++;
-    if(g_dockBar)vBool(g_dockBar,"setHidden:",1);
-    if(g_dbTitleAvatar)mD(g_dbTitleAvatar,"setAlpha:",0.01);
-    vBool(g_wuiDyBox,"setHidden:",0);
-    vBool(g_wuiDyBox,"setUserInteractionEnabled:",1);
-    v1(g_rootView,"bringSubviewToFront:",g_wuiDyBox);
-    CGAffine_t from={0.98,0,0,0.98,0,28.0},to={1,0,0,1,0,0};
-    ((void(*)(id_t,SEL_T,CGAffine_t))objc_msgSend)(
-        g_wuiDyBox,S("setTransform:"),from);
-    mD(g_wuiDyBox,"setAlpha:",0.0);
-    wuiAnimView(g_wuiDyBox,0.42,CE_DAWN_DAMPING,to,1.0,NULL);
-}
-static void wuiDouyin(id_t body){
-    (void)body;
-    if(!g_rootView){wuiToast("界面还没就绪,稍后再试");return;}
-    if(g_wuiDyBox){ /* 复用保登录态与播放位 */
-        wuiDouyinShow();
-        crumbLog("webui douyin 复用 webui.douyin");return;
+/* ===== 抖音整个功能重做(DeepSeek 新答口径) =====
+   官方网页版只用同一个 WKWebView:沉浸推荐流 / 官方评论·分享·
+   登录面板 / 私信·创作者·搜索等整页,靠原生模式切换与一次性
+   CSS 适配,不自绘抓取视频列表,不搬/删 React DOM,不周期扫描。
+   远程页只有一个隔离桥 idDouyin:只收状态、进度、打开子功能、
+   显隐原生铬件四类消息,校验主框架与抖音域名;签名/证书/下载
+   等 App 动作不在此桥上,页面伪造消息也调不到。 */
+#define DY_MODE_FEED 0
+#define DY_MODE_PANEL 1
+#define DY_MODE_PAGE 2
+#define DY_MODE_OFFICIAL 3
+#define DY_TAG_BACK 7101
+#define DY_TAG_LOGIN 7102
+#define DY_TAG_MORE 7103
+#define DY_TAG_CLOSE_PANEL 7104
+#define DY_TAG_MESSAGE 7105
+#define DY_TAG_COMMENT 7106
+#define DY_TAG_SHARE 7107
+#define DY_TAG_CREATE 7108
+#define DY_TAG_RETRY 7109
+#define DY_TAG_PAGE_BACK 7110
+#define DY_TAG_PAGE_REFRESH 7111
+#define DY_TAG_PAGE_SWITCH 7112
+#define DY_TAG_MENU_DIM 7113
+#define DY_TAG_MENU_ROW 7200
+
+static id_t g_wuiDyBridge;
+static id_t g_wuiDyTopBack, g_wuiDyTopLogin, g_wuiDyTopMore;
+static id_t g_wuiDyTopGroup, g_wuiDyTopPill, g_wuiDyTopDivider;
+static id_t g_wuiDyTopClose, g_wuiDyBottomBar, g_wuiDyHint;
+static id_t g_wuiDyProgressTrack, g_wuiDyProgressFill;
+static id_t g_wuiDyLoading, g_wuiDyLoadingCard, g_wuiDySpinner;
+static id_t g_wuiDyLoadingLabel;
+static id_t g_wuiDyRetry, g_wuiDyToast;
+static id_t g_wuiDyPageBar, g_wuiDyPageTitle;
+static id_t g_wuiDyMenuDim, g_wuiDyMenuSheet, g_wuiDyMenuTitle;
+static id_t g_wuiDyMenuSub, g_wuiDyMenuGrabber;
+static int g_wuiDyMode = DY_MODE_FEED;
+static int g_wuiDyReady, g_wuiDyLoadingOn, g_wuiDyChromeOn = 1;
+static int g_wuiDyLogin = -1, g_wuiDyPlaying, g_wuiDyHintShown;
+/* 登录态落盘:上次已知+时间,重启先显示上次已知(登录钮不闪丢),
+   本会话确认 0/1 后更新;未知(-1)永不覆盖已知/已确认态 */
+static int g_wuiDyLoginConfirmed443, g_wuiDyLoginLoaded443;
+static int g_wuiDyZoomCreator443 = -1; /* pageZoom 只在 creator 变化时设 */
+static double g_wuiDyLayoutW443, g_wuiDyLayoutH443;
+static int g_wuiDyLayoutMode443 = -1, g_wuiDyLayoutLogin443 = -2;
+static void wuiDyLoginLoad443(void) {
+    if (g_wuiDyLoginLoaded443) return;
+    g_wuiDyLoginLoaded443 = 1;
+    id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
+    if (!ud) return;
+    id_t v = m1(ud, "objectForKey:", ns("idDyLogin443"));
+    if (v) {
+        long val = ((long (*)(id_t, SEL_T, id_t))objc_msgSend)(
+            ud, S("integerForKey:"), ns("idDyLogin443"));
+        if (val == 0 || val == 1) g_wuiDyLogin = (int)val;
     }
-    if(!wuiBridgeEnsure()){wuiToast("抖音层没能打开");return;}
-    CGRect_t sb=screenBounds();double W=sb.size.w,H=sb.size.h;
-    id_t box=initFrame(C("UIView"),RECT(0,0,W,H));
-    if(!box){wuiToast("抖音层没能打开");return;}
-    v1(box,"setBackgroundColor:",m0(K("UIColor"),"blackColor"));
-    v1Long(box,"setAutoresizingMask:",18); /* 宽高自适应 */
-    v0(box,"retain");g_wuiDyBox=box;
-    dlopen("/System/Library/Frameworks/WebKit.framework/WebKit",2);
-    id_t cfg=m0(m0(K("WKWebViewConfiguration"),"alloc"),"init");
-    if(!cfg){v0(box,"release");g_wuiDyBox=NULL;
-        wuiToast("抖音层没能打开");return;}
-    /* 持久化数据仓:登录态(cookie/localStorage)跨重启保留 */
-    if(respondsTo(cfg,"setWebsiteDataStore:")&&K("WKWebsiteDataStore"))
-        v1(cfg,"setWebsiteDataStore:",
-           m0(K("WKWebsiteDataStore"),"defaultDataStore"));
-    /* 内联自动播放:视频不跳系统全屏播放器 */
-    if(respondsTo(cfg,"setAllowsInlineMediaPlayback:"))
-        vBool(cfg,"setAllowsInlineMediaPlayback:",1);
-    if(respondsTo(cfg,"setMediaTypesRequiringUserActionForPlayback:"))
-        ((void(*)(id_t,SEL_T,unsigned long))objc_msgSend)(
-            cfg,S("setMediaTypesRequiringUserActionForPlayback:"),0UL);
-    id_t prefs=respondsTo(cfg,"preferences")?m0(cfg,"preferences"):NULL;
-    if(prefs&&respondsTo(prefs,"setJavaScriptEnabled:"))
-        vBool(prefs,"setJavaScriptEnabled:",1);
-    id_t webPrefs=respondsTo(cfg,"defaultWebpagePreferences")
-        ?m0(cfg,"defaultWebpagePreferences"):NULL;
-    if(webPrefs&&respondsTo(webPrefs,"setAllowsContentJavaScript:"))
-        vBool(webPrefs,"setAllowsContentJavaScript:",1);
-    if(webPrefs&&respondsTo(webPrefs,"setPreferredContentMode:"))
-        v1Long(webPrefs,"setPreferredContentMode:",1); /* 手机内容模式 */
-    /* 只注入 viewport(documentStart 先钉死,防先按桌面宽排版再跳变);
-       不注册 script message handler,远程页无桥可调 */
-    id_t ucc=respondsTo(cfg,"userContentController")
-        ?m0(cfg,"userContentController"):NULL;
-    if(ucc&&respondsTo(ucc,"addUserScript:")&&K("WKUserScript")){
-        id_t vs=((id_t(*)(id_t,SEL_T,id_t,long,long))objc_msgSend)(
-            m0(K("WKUserScript"),"alloc"),
-            S("initWithSource:injectionTime:forMainFrameOnly:"),
-            ns("(function(){try{var m=document.querySelector("
-               "'meta[name=viewport]');if(!m){m=document.createElement("
-               "'meta');m.name='viewport';(document.head||"
-               "document.documentElement).appendChild(m);}"
-               "m.content='width=device-width,initial-scale=1,"
-               "maximum-scale=1,user-scalable=no,viewport-fit=cover';"
-               "}catch(e){}})();"),0L,1L); /* documentStart */
-        if(vs){v1(ucc,"addUserScript:",vs);v0(vs,"release");}
-    }
-    /* 满屏钉边(非 safeArea),黑底不透防白边 */
-    id_t web=((id_t(*)(id_t,SEL_T,CGRect_t,id_t))objc_msgSend)(
-        m0(K("WKWebView"),"alloc"),S("initWithFrame:configuration:"),
-        RECT(0,0,W,H),cfg);
-    v0(cfg,"release");
-    if(!web){v0(box,"release");g_wuiDyBox=NULL;
-        wuiToast("抖音层没能打开");return;}
-    g_wuiDyWeb=web;
-    v1Long(web,"setAutoresizingMask:",18);
-    vBool(web,"setOpaque:",1);
-    v1(web,"setBackgroundColor:",m0(K("UIColor"),"blackColor"));
-    if(respondsTo(web,"setUnderPageBackgroundColor:"))
-        v1(web,"setUnderPageBackgroundColor:",
-           m0(K("UIColor"),"blackColor"));
-    vBool(web,"setAllowsBackForwardNavigationGestures:",1);
-    if(respondsTo(web,"setUIDelegate:"))
-        v1(web,"setUIDelegate:",g_wuiBridge);
-    {   id_t sv=respondsTo(web,"scrollView")?m0(web,"scrollView"):NULL;
-        if(sv){
-            if(respondsTo(sv,"setContentInsetAdjustmentBehavior:"))
-                v1Long(sv,"setContentInsetAdjustmentBehavior:",2);/*never*/
-            vBool(sv,"setBounces:",0);
-            vBool(sv,"setAlwaysBounceVertical:",0);
-            vBool(sv,"setShowsVerticalScrollIndicator:",0);
-            vBool(sv,"setShowsHorizontalScrollIndicator:",0);
-            if(respondsTo(sv,"setMinimumZoomScale:"))
-                mD(sv,"setMinimumZoomScale:",1.0);
-            if(respondsTo(sv,"setMaximumZoomScale:"))
-                mD(sv,"setMaximumZoomScale:",1.0);
+}
+static void wuiDyLoginPersist443(int login) {
+    id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
+    if (!ud) return;
+    ((void (*)(id_t, SEL_T, long, id_t))objc_msgSend)(
+        ud, S("setInteger:forKey:"), (long)login, ns("idDyLogin443"));
+    ((void (*)(id_t, SEL_T, double, id_t))objc_msgSend)(
+        ud, S("setDouble:forKey:"), caNow(), ns("idDyLogin443_at"));
+}
+static int g_wuiDyChromeGen, g_wuiDyToastGen, g_wuiDyLoadGen;
+static char g_wuiDyPanel[24], g_wuiDyRoute[1024];
+static char g_wuiDyVideoId[96], g_wuiDyVideoUrl[1024];
+static char g_wuiDyPageTitleText[64] = "抖音";
+static char g_wuiDyMenuKind[16];
+static double g_wuiDyProgress;
+
+static id_t wuiDouyinBridgeEnsure(void);
+static void wuiDouyinLayout(void);
+static void wuiDouyinOpenKind(const char *kind);
+static void wuiDouyinMenu(const char *kind);
+static void wuiDouyinLoad(const char *url, int mode, const char *title);
+static void wuiDouyinCommand(const char *cmd,
+                             void (^done)(const char *result));
+static void wuiDouyinToast(const char *msg);
+static void wuiDouyinChrome(int show, int autoHide);
+static void wuiDouyinHideNow(void);
+static void wuiDouyinSwitchAINow(void);
+
+static const char *kWuiDouyinJS =
+"(() => {\n"
+"  if (window.__idDy) { window.__idDy.refresh(); return; }\n"
+"\n"
+"  const post = (type, data) => {\n"
+"    try {\n"
+"      window.webkit.messageHandlers.idDouyin.postMessage(\n"
+"        Object.assign({ type: type }, data || {}));\n"
+"    } catch (e) {}\n"
+"  };\n"
+"  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();\n"
+"  const textOf = (el) => {\n"
+"    if (!el) return '';\n"
+"    return norm([\n"
+"      el.getAttribute && el.getAttribute('aria-label'),\n"
+"      el.getAttribute && el.getAttribute('title'),\n"
+"      el.getAttribute && el.getAttribute('data-e2e'),\n"
+"      el.textContent\n"
+"    ].filter(Boolean).join(' ')).slice(0, 240);\n"
+"  };\n"
+"  const rectOf = (el) => {\n"
+"    try { return el && el.getBoundingClientRect(); } catch (e) { return null; }\n"
+"  };\n"
+"  const visible = (el, min) => {\n"
+"    const r = rectOf(el);\n"
+"    if (!r || r.width < (min || 2) || r.height < (min || 2)) return false;\n"
+"    const cs = getComputedStyle(el);\n"
+"    return cs.display !== 'none' && cs.visibility !== 'hidden' &&\n"
+"      Number(cs.opacity || 1) > 0.01;\n"
+"  };\n"
+"  const clickEl = (el) => {\n"
+"    if (!el) return false;\n"
+"    try {\n"
+"      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });\n"
+"    } catch (e) {}\n"
+"    try {\n"
+"      const r = rectOf(el);\n"
+"      const x = r ? r.left + r.width / 2 : 0;\n"
+"      const y = r ? r.top + r.height / 2 : 0;\n"
+"      ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach((name) => {\n"
+"        el.dispatchEvent(new MouseEvent(name, {\n"
+"          bubbles: true, cancelable: true, view: window,\n"
+"          clientX: x, clientY: y\n"
+"        }));\n"
+"      });\n"
+"      el.click();\n"
+"      return true;\n"
+"    } catch (e) {\n"
+"      try { el.click(); return true; } catch (e2) { return false; }\n"
+"    }\n"
+"  };\n"
+"\n"
+"  const CSS = `\n"
+"html,body{background:#000!important;margin:0!important;padding:0!important}\n"
+"html[data-id-dy=\"feed\"],html[data-id-dy=\"feed\"] body,\n"
+"html[data-id-dy=\"panel\"],html[data-id-dy=\"panel\"] body{\n"
+"  width:100vw!important;height:100dvh!important;overflow:hidden!important;\n"
+"  overscroll-behavior:none!important}\n"
+"html[data-id-dy=\"page\"] body,html[data-id-dy=\"official\"] body{\n"
+"  min-height:100dvh!important;overflow-x:hidden!important}\n"
+"[data-id-dy-hide=\"1\"]{display:none!important}\n"
+"[data-id-dy-soft-hide=\"1\"]{opacity:0!important;pointer-events:none!important}\n"
+"html[data-id-dy=\"feed\"] #slidelist,\n"
+"html[data-id-dy=\"panel\"] #slidelist,\n"
+"html[data-id-dy=\"feed\"] .page-recommend-container,\n"
+"html[data-id-dy=\"panel\"] .page-recommend-container{\n"
+"  width:100vw!important;height:100dvh!important;max-width:none!important;\n"
+"  margin:0!important;padding:0!important;left:0!important;right:0!important;\n"
+"  top:0!important;bottom:0!important;border-radius:0!important}\n"
+"html[data-id-dy=\"feed\"] [data-e2e=\"feed-item\"],\n"
+"html[data-id-dy=\"panel\"] [data-e2e=\"feed-item\"],\n"
+"html[data-id-dy=\"feed\"] .dySwiperSlide.page-recommend-container,\n"
+"html[data-id-dy=\"panel\"] .dySwiperSlide.page-recommend-container{\n"
+"  width:100vw!important;height:100dvh!important;max-width:none!important;\n"
+"  min-height:100dvh!important;margin:0!important;padding:0!important;\n"
+"  border-radius:0!important;overflow:hidden!important;background:#000!important}\n"
+"html[data-id-dy=\"feed\"] [data-e2e=\"feed-item\"] video,\n"
+"html[data-id-dy=\"panel\"] [data-e2e=\"feed-item\"] video,\n"
+"html[data-id-dy=\"feed\"] video[data-id-dy-active=\"1\"],\n"
+"html[data-id-dy=\"panel\"] video[data-id-dy-active=\"1\"]{\n"
+"  width:100%!important;height:100%!important;max-width:none!important;\n"
+"  max-height:none!important;object-fit:cover!important;background:#000!important;\n"
+"  border-radius:0!important}\n"
+"[data-id-dy-video-wrap=\"1\"]{\n"
+"  position:absolute!important;inset:0!important;width:100%!important;\n"
+"  height:100%!important;margin:0!important;padding:0!important;\n"
+"  border-radius:0!important;overflow:hidden!important;background:#000!important}\n"
+"[data-id-dy-rail=\"1\"]{\n"
+"  right:8px!important;left:auto!important;bottom:104px!important;\n"
+"  max-height:calc(100dvh - 190px)!important;z-index:2147482000!important}\n"
+"[data-id-dy-meta=\"1\"]{\n"
+"  left:14px!important;right:86px!important;bottom:104px!important;\n"
+"  max-width:calc(100vw - 100px)!important;z-index:2147482000!important;\n"
+"  color:#fff!important;text-shadow:0 1px 8px rgba(0,0,0,.55)!important}\n"
+"html[data-id-dy=\"page\"] [data-id-dy-main=\"1\"]{\n"
+"  margin-left:0!important;margin-right:0!important;width:100%!important;\n"
+"  max-width:none!important;left:0!important;right:0!important}\n"
+"html[data-id-dy=\"page\"] [data-id-dy-chat-root=\"1\"]{\n"
+"  width:100vw!important;max-width:none!important;margin:0!important;\n"
+"  overflow:hidden!important}\n"
+"html[data-id-dy=\"page\"] [data-id-dy-chat-list=\"1\"],\n"
+"html[data-id-dy=\"page\"] [data-id-dy-chat-pane=\"1\"]{\n"
+"  min-width:0!important;max-width:100vw!important}\n"
+"html[data-id-dy=\"page\"][data-id-dy-chat=\"list\"] [data-id-dy-chat-pane=\"1\"],\n"
+"html[data-id-dy=\"page\"][data-id-dy-chat=\"pane\"] [data-id-dy-chat-list=\"1\"]{\n"
+"  display:none!important}\n"
+"html[data-id-dy=\"page\"][data-id-dy-chat=\"list\"] [data-id-dy-chat-list=\"1\"],\n"
+"html[data-id-dy=\"page\"][data-id-dy-chat=\"pane\"] [data-id-dy-chat-pane=\"1\"]{\n"
+"  display:flex!important;width:100vw!important;flex:1 1 auto!important}\n"
+"[data-id-dy-dialog=\"1\"]{\n"
+"  position:fixed!important;left:0!important;right:0!important;bottom:0!important;\n"
+"  top:auto!important;width:100vw!important;max-width:none!important;\n"
+"  max-height:92dvh!important;margin:0!important;border-radius:28px 28px 0 0!important;\n"
+"  overflow:auto!important;z-index:2147483000!important;\n"
+"  box-shadow:0 -12px 44px rgba(0,0,0,.38)!important}\n"
+"[data-id-dy-dialog=\"comments\"]{height:min(74dvh,760px)!important}\n"
+"[data-id-dy-dialog=\"share\"]{height:auto!important;max-height:72dvh!important}\n"
+"[data-id-dy-dialog=\"login\"],[data-id-dy-dialog=\"message\"]{\n"
+"  height:92dvh!important}\n"
+"[data-id-dy-dialog=\"1\"] iframe{max-width:100vw!important}\n"
+".id-dy-heart{\n"
+"  position:fixed;z-index:2147483100;pointer-events:none;color:#fe2c55;\n"
+"  font-size:92px;line-height:1;transform:translate(-50%,-50%) scale(.35) rotate(-8deg);\n"
+"  text-shadow:0 8px 28px rgba(0,0,0,.35);animation:id-dy-heart .72s ease-out forwards}\n"
+"@keyframes id-dy-heart{\n"
+"  0%{opacity:0;transform:translate(-50%,-50%) scale(.35) rotate(-8deg)}\n"
+"  28%{opacity:1;transform:translate(-50%,-58%) scale(1.08) rotate(3deg)}\n"
+"  100%{opacity:0;transform:translate(-50%,-96%) scale(1.18) rotate(0)}}\n"
+"@media (prefers-reduced-motion:reduce){\n"
+"  .id-dy-heart{animation-duration:.01s!important}}\n"
+"`;\n"
+"\n"
+"  let styleEl = null;\n"
+"  const installStyle = () => {\n"
+"    if (styleEl && styleEl.isConnected) return;\n"
+"    styleEl = document.createElement('style');\n"
+"    styleEl.id = 'id-dy-style';\n"
+"    styleEl.textContent = CSS;\n"
+"    (document.head || document.documentElement).appendChild(styleEl);\n"
+"  };\n"
+"  let viewportKey = '';\n"
+"  const viewport = () => {\n"
+"    const creator = location.hostname === 'creator.douyin.com';\n"
+"    const key = creator ? 'creator' : 'www';\n"
+"    if (key === viewportKey) return; /* 不反复写 meta 触发重排/重置缩放 */\n"
+"    viewportKey = key;\n"
+"    let m = document.querySelector('meta[name=\"viewport\"]');\n"
+"    if (!m) {\n"
+"      m = document.createElement('meta');\n"
+"      m.name = 'viewport';\n"
+"      (document.head || document.documentElement).appendChild(m);\n"
+"    }\n"
+"    const want = creator\n"
+"      ? 'width=1280,initial-scale=0.32,minimum-scale=0.2,maximum-scale=3,user-scalable=yes,viewport-fit=cover'\n"
+"      : 'width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover';\n"
+"    if (m.content !== want) m.content = want;\n"
+"  };\n"
+"\n"
+"  let mode = 'feed';\n"
+"  let official = false;\n"
+"  let userPaused = false;\n"
+"  let lastStateSig = '';\n"
+"  let lastProgressAt = 0;\n"
+"  let recommendAttempts = 0;\n"
+"  let panelKind = '';\n"
+"  let chatPaneOpen = false;\n"
+"  let loginCache = -1;\n"
+"  let loginCacheAt = 0;\n"
+"  let chromeSig = '';\n"
+"  let chromeDirty = true;\n"
+"\n"
+"  const routeMode = () => {\n"
+"    if (official) return 'official';\n"
+"    const p = location.pathname || '/';\n"
+"    if (location.hostname === 'creator.douyin.com') return 'page';\n"
+"    if (/^\\/(chat|search|user|jingxuan|follow|friend|live|video)\\b/.test(p)) {\n"
+"      return p.indexOf('/video/') === 0 ? 'feed' : 'page';\n"
+"    }\n"
+"    return 'feed';\n"
+"  };\n"
+"  const setMode = (next) => {\n"
+"    mode = next || routeMode();\n"
+"    document.documentElement.dataset.idDy = mode;\n"
+"    if (mode === 'page' && location.pathname.indexOf('/chat') === 0) {\n"
+"      document.documentElement.dataset.idDyChat =\n"
+"        chatPaneOpen ? 'pane' : 'list';\n"
+"    }\n"
+"  };\n"
+"\n"
+"  const candidates = (root, selector) => {\n"
+"    try {\n"
+"      return Array.from((root || document).querySelectorAll(selector));\n"
+"    } catch (e) { return []; }\n"
+"  };\n"
+"  const exactTextEl = (root, words, selector) => {\n"
+"    const els = candidates(root,\n"
+"      selector || 'a,button,[role=\"button\"],[role=\"tab\"],li,[data-e2e]');\n"
+"    let best = null;\n"
+"    let bestScore = 1e18;\n"
+"    /* 限候选/限深度:大容器 textContent 子树扫描近 O(n^2),\n"
+"       精确文案元素必是叶子附近,子元素过多直接跳过 */\n"
+"    const cap = Math.min(els.length, 700);\n"
+"    for (let i = 0; i < cap; i++) {\n"
+"      const el = els[i];\n"
+"      if (el.childElementCount > 8) continue;\n"
+"      const raw = el.textContent || '';\n"
+"      if (raw.length > 80) continue;\n"
+"      const t = norm(raw);\n"
+"      if (!words.includes(t)) continue;\n"
+"      const r = rectOf(el);\n"
+"      if (!r || r.width < 12 || r.height < 12) continue;\n"
+"      const score = r.width * r.height;\n"
+"      if (score < bestScore) { best = el; bestScore = score; }\n"
+"    }\n"
+"    return best;\n"
+"  };\n"
+"  const labelsIn = (root, words) => {\n"
+"    const found = new Set();\n"
+"    const els = candidates(root,\n"
+"      'a,button,[role=\"button\"],[role=\"tab\"],li,div,span');\n"
+"    const cap = Math.min(els.length, 400);\n"
+"    for (let i = 0; i < cap && found.size < words.length; i++) {\n"
+"      const el = els[i];\n"
+"      if (el.childElementCount > 4) continue;\n"
+"      const raw = el.textContent || '';\n"
+"      if (raw.length > 40) continue;\n"
+"      const t = norm(raw);\n"
+"      if (words.includes(t)) found.add(t);\n"
+"    }\n"
+"    return found.size;\n"
+"  };\n"
+"  const semanticEl = (root, words, selector) => {\n"
+"    const els = candidates(root,\n"
+"      selector || 'a,button,[role=\"button\"],[role=\"tab\"],[data-e2e]');\n"
+"    let best = null;\n"
+"    let bestScore = -1;\n"
+"    els.forEach((el) => {\n"
+"      const t = textOf(el).toLowerCase();\n"
+"      let score = 0;\n"
+"      words.forEach((w) => {\n"
+"        const ww = String(w).toLowerCase();\n"
+"        if (t === ww) score += 100;\n"
+"        else if (t.includes(ww)) score += 30;\n"
+"      });\n"
+"      const e2e = (el.getAttribute && el.getAttribute('data-e2e') || '')\n"
+"        .toLowerCase();\n"
+"      words.forEach((w) => {\n"
+"        if (e2e.includes(String(w).toLowerCase())) score += 60;\n"
+"      });\n"
+"      if (!score) return;\n"
+"      const r = rectOf(el);\n"
+"      if (r && r.width > 0 && r.height > 0) score += 5;\n"
+"      if (score > bestScore) { best = el; bestScore = score; }\n"
+"    });\n"
+"    return best;\n"
+"  };\n"
+"  const clickableAncestor = (el, root) => {\n"
+"    let n = el;\n"
+"    for (let i = 0; n && i < 7; i++, n = n.parentElement) {\n"
+"      const tag = (n.tagName || '').toLowerCase();\n"
+"      if (tag === 'button' || tag === 'a' ||\n"
+"          n.getAttribute('role') === 'button' ||\n"
+"          n.getAttribute('role') === 'tab' ||\n"
+"          n.hasAttribute('data-e2e')) return n;\n"
+"      if (n === root) break;\n"
+"    }\n"
+"    return el;\n"
+"  };\n"
+"\n"
+"  const activeVideo = () => {\n"
+"    const direct = document.querySelector(\n"
+"      '[data-e2e=\"feed-active-video\"] video,video[data-e2e=\"feed-active-video\"]');\n"
+"    if (direct) return direct;\n"
+"    const autoplay = candidates(document,\n"
+"      '#slidelist video[autoplay],[data-e2e=\"feed-item\"] video[autoplay]');\n"
+"    const playing = autoplay.find((v) => !v.paused && !v.ended) || autoplay[0];\n"
+"    if (playing) return playing;\n"
+"    const cx = innerWidth / 2;\n"
+"    const cy = innerHeight / 2;\n"
+"    const hit = document.elementFromPoint(cx, cy);\n"
+"    const item = hit && hit.closest &&\n"
+"      hit.closest('[data-e2e=\"feed-item\"],.dySwiperSlide');\n"
+"    if (item) {\n"
+"      const v = item.querySelector('video');\n"
+"      if (v) return v;\n"
+"    }\n"
+"    let best = null;\n"
+"    let bestArea = 0;\n"
+"    candidates(document, 'video').forEach((v) => {\n"
+"      const r = rectOf(v);\n"
+"      if (!r) return;\n"
+"      const w = Math.max(0, Math.min(r.right, innerWidth) -\n"
+"        Math.max(r.left, 0));\n"
+"      const h = Math.max(0, Math.min(r.bottom, innerHeight) -\n"
+"        Math.max(r.top, 0));\n"
+"      const area = w * h * (!v.paused ? 1.25 : 1);\n"
+"      if (area > bestArea) { best = v; bestArea = area; }\n"
+"    });\n"
+"    return best;\n"
+"  };\n"
+"  const feedItemOf = (video) => {\n"
+"    if (!video) return null;\n"
+"    return video.closest('[data-e2e=\"feed-item\"],.dySwiperSlide,article,li') ||\n"
+"      video.parentElement;\n"
+"  };\n"
+"  const actionIn = (item, kind) => {\n"
+"    if (!item) return null;\n"
+"    const known = {\n"
+"      like: '[data-e2e=\"video-player-digg\"],[data-e2e*=\"digg\"],[data-e2e*=\"like\"]',\n"
+"      favorite: '[data-e2e=\"video-player-collect\"],[data-e2e*=\"collect\"],[data-e2e*=\"favorite\"]',\n"
+"      comment: '[data-e2e*=\"comment\"]',\n"
+"      share: '[data-e2e*=\"share\"]',\n"
+"      follow: '[data-e2e*=\"follow\"]'\n"
+"    }[kind];\n"
+"    if (known) {\n"
+"      const el = item.querySelector(known);\n"
+"      if (el) return clickableAncestor(el, item);\n"
+"    }\n"
+"    const words = {\n"
+"      like: ['点赞', '赞', 'like', 'digg'],\n"
+"      favorite: ['收藏', 'collect', 'favorite'],\n"
+"      comment: ['评论', 'comment'],\n"
+"      share: ['分享', 'share'],\n"
+"      follow: ['关注', '已关注', '互相关注', 'follow']\n"
+"    }[kind] || [kind];\n"
+"    const exact = exactTextEl(item, words);\n"
+"    if (exact) return clickableAncestor(exact, item);\n"
+"    const sem = semanticEl(item, words);\n"
+"    if (sem) return clickableAncestor(sem, item);\n"
+"    return actionGeometry(item, kind);\n"
+"  };\n"
+"  const actionGeometry = (item, kind) => {\n"
+"    if (!item || (kind !== 'comment' && kind !== 'share')) return null;\n"
+"    const like = actionIn(item, 'like');\n"
+"    const collect = actionIn(item, 'favorite');\n"
+"    const lr = rectOf(like), cr = rectOf(collect);\n"
+"    const els = candidates(item,\n"
+"      'button,a,[role=\"button\"],[data-e2e],div');\n"
+"    const rail = [];\n"
+"    els.forEach((el) => {\n"
+"      const r = rectOf(el);\n"
+"      if (!r || r.width < 24 || r.width > 96 ||\n"
+"          r.height < 24 || r.height > 110 ||\n"
+"          r.left < innerWidth * 0.72 || r.top < innerHeight * 0.25) return;\n"
+"      if (!el.querySelector || !el.querySelector('svg,img')) return;\n"
+"      rail.push({ el: el, r: r });\n"
+"    });\n"
+"    rail.sort((a, b) => a.r.top - b.r.top);\n"
+"    const unique = [];\n"
+"    rail.forEach((x) => {\n"
+"      if (!unique.some((y) => Math.abs(y.r.top - x.r.top) < 18 &&\n"
+"          Math.abs(y.r.left - x.r.left) < 18)) unique.push(x);\n"
+"    });\n"
+"    if (kind === 'comment' && lr && cr) {\n"
+"      const mid = (lr.top + cr.top) / 2;\n"
+"      unique.sort((a, b) =>\n"
+"        Math.abs(a.r.top - mid) - Math.abs(b.r.top - mid));\n"
+"      const hit = unique.find((x) => x.r.top > lr.top + 18 &&\n"
+"        x.r.top < cr.top - 18);\n"
+"      return hit ? clickableAncestor(hit.el, item) : null;\n"
+"    }\n"
+"    if (kind === 'share' && cr) {\n"
+"      const hit = unique.find((x) => x.r.top > cr.top + 28);\n"
+"      return hit ? clickableAncestor(hit.el, item) : null;\n"
+"    }\n"
+"    return null;\n"
+"  };\n"
+"  const globalAction = (kind) => {\n"
+"    if (kind === 'message') {\n"
+"      const el = document.querySelector('[data-e2e=\"im-entry\"]');\n"
+"      if (el) return clickableAncestor(el, document.body);\n"
+"    }\n"
+"    const words = {\n"
+"      login: ['登录', '登录/注册', '立即登录', 'login'],\n"
+"      message: ['私信', '消息', 'message', 'im-entry'],\n"
+"      search: ['搜索', 'search'],\n"
+"      publish: ['发布', '投稿', '创作', 'upload', 'publish'],\n"
+"      profile: ['我的', '主页', 'profile'],\n"
+"      recommend: ['推荐', 'recommend']\n"
+"    }[kind] || [kind];\n"
+"    const scopes = candidates(document,\n"
+"      'header,nav,aside,[data-e2e*=\"header\"],[data-e2e*=\"sidebar\"]');\n"
+"    for (const scope of scopes) {\n"
+"      const scoped = exactTextEl(scope, words,\n"
+"        'a,button,[role=\"button\"],[role=\"tab\"],li,div,span');\n"
+"      if (scoped) return clickableAncestor(scoped, document.body);\n"
+"    }\n"
+"    const exact = exactTextEl(document, words);\n"
+"    if (exact) return clickableAncestor(exact, document.body);\n"
+"    const sem = semanticEl(document, words);\n"
+"    return sem ? clickableAncestor(sem, document.body) : null;\n"
+"  };\n"
+"  /* 已登录只认强证据:顶栏/侧栏账号入口(user-info/账号语义/\n"
+"     本人主页链接/退出登录/账号设置)、我的页账号信息(编辑资料)。\n"
+"     推荐流作者头像 a[href*=/user/] img、任意 avatar、侧栏「我的」\n"
+"     (未登录也在)都不算;证据不足报未知(-1),原生保留登录钮。 */\n"
+"  const accountEntry = () => {\n"
+"    const scopes = candidates(document, 'header,nav,aside');\n"
+"    for (const scope of scopes) {\n"
+"      const el = scope.querySelector(\n"
+"        '[data-e2e=\"user-info\"],[aria-label*=\"账号\"],' +\n"
+"        '[aria-label*=\"账户\"],[aria-label*=\"个人中心\"],' +\n"
+"        '[aria-label*=\"退出登录\"],[aria-label*=\"profile\" i],' +\n"
+"        '[aria-label*=\"account\" i],a[href*=\"/user/self\"]');\n"
+"      if (el && visible(el)) return el;\n"
+"      const exact = exactTextEl(scope, ['退出登录', '账号设置'],\n"
+"        'a,button,[role=\"button\"],[role=\"tab\"],li,div,span');\n"
+"      if (exact && visible(exact)) return exact;\n"
+"      if ((scope.tagName || '') === 'HEADER') {\n"
+"        const mine = scope.querySelector('a[href*=\"/user/\"] img');\n"
+"        if (mine && visible(mine)) return mine; /* 顶栏本人头像 */\n"
+"      }\n"
+"    }\n"
+"    return null;\n"
+"  };\n"
+"  const loginState = () => {\n"
+"    const now = Date.now();\n"
+"    const ttl = loginCache === -1 ? 700 : 2500; /* 未知短缓存快确认 */\n"
+"    if (now - loginCacheAt < ttl) return loginCache;\n"
+"    loginCacheAt = now;\n"
+"    const login = globalAction('login');\n"
+"    const loginVis = !!(login && visible(login));\n"
+"    const acct = accountEntry();\n"
+"    let myPage = false;\n"
+"    if (/\\/user\\/self/.test(location.pathname || '')) {\n"
+"      const main = document.querySelector('main,[role=\"main\"]') ||\n"
+"        document.body;\n"
+"      myPage = !!exactTextEl(main, ['编辑资料', '退出登录'],\n"
+"        'a,button,[role=\"button\"],div,span');\n"
+"    }\n"
+"    if (acct || myPage) loginCache = 1;\n"
+"    else if (loginVis) loginCache = 0;\n"
+"    else loginCache = -1;\n"
+"    return loginCache;\n"
+"  };\n"
+"  const videoIdentity = (item, video) => {\n"
+"    let id = '';\n"
+"    const holder = item && (item.getAttribute('data-e2e-vid') ||\n"
+"      item.getAttribute('data-aweme-id') || item.getAttribute('data-id'));\n"
+"    if (holder && /^\\d{8,}$/.test(holder)) id = holder;\n"
+"    if (!id) {\n"
+"      const a = item && item.querySelector('a[href*=\"/video/\"]');\n"
+"      const m = ((a && a.href) || location.href).match(/\\/video\\/(\\d+)/);\n"
+"      if (m) id = m[1];\n"
+"    }\n"
+"    if (!id) {\n"
+"      const m = location.href.match(/[?&]modal_id=(\\d+)/);\n"
+"      if (m) id = m[1];\n"
+"    }\n"
+"    return {\n"
+"      id: id,\n"
+"      url: id ? 'https://www.douyin.com/video/' + id : location.href\n"
+"    };\n"
+"  };\n"
+"\n"
+"  const clearTags = (attr) => {\n"
+"    candidates(document, '[' + attr + ']').forEach((el) => {\n"
+"      el.removeAttribute(attr);\n"
+"    });\n"
+"  };\n"
+"  const tagDesktopChrome = () => {\n"
+"    const sig = mode + '|' + location.pathname + '|' + innerWidth + 'x' + innerHeight;\n"
+"    if (!chromeDirty && sig === chromeSig && !official) return;\n"
+"    chromeSig = sig;\n"
+"    chromeDirty = false;\n"
+"    if (official) {\n"
+"      clearTags('data-id-dy-hide');\n"
+"      clearTags('data-id-dy-soft-hide');\n"
+"      return;\n"
+"    }\n"
+"    candidates(document, 'header,nav,aside,footer').forEach((el) => {\n"
+"      const r = rectOf(el);\n"
+"      if (!r) return;\n"
+"      const t = textOf(el);\n"
+"      const leftNav = r.left < 110 && r.width < 300 &&\n"
+"        r.height > innerHeight * 0.45 &&\n"
+"        /(精选|推荐|关注|朋友|我的)/.test(t);\n"
+"      const topBar = r.top < 90 && r.height < 96 &&\n"
+"        r.width > innerWidth * 0.72;\n"
+"      const footer = r.bottom > innerHeight - 8 && r.height < 110 &&\n"
+"        /(下载|打开抖音|精选|推荐)/.test(t);\n"
+"      if (leftNav || footer) el.dataset.idDyHide = '1';\n"
+"      else if (topBar && mode !== 'page') el.dataset.idDyHide = '1';\n"
+"      else if (topBar && location.hostname !== 'creator.douyin.com') {\n"
+"        el.dataset.idDySoftHide = '1';\n"
+"      }\n"
+"    });\n"
+"    const chromeDivs = candidates(document, 'div,section');\n"
+"    const chromeCap = Math.min(chromeDivs.length, 500);\n"
+"    for (let i = 0; i < chromeCap; i++) {\n"
+"      const el = chromeDivs[i];\n"
+"      if (el.childElementCount < 3 || el.childElementCount > 60) continue;\n"
+"      const r = rectOf(el);\n"
+"      if (!r || r.width < 80 || r.width > 300 || r.height < innerHeight * 0.5) {\n"
+"        continue;\n"
+"      }\n"
+"      if (r.left > 110) continue;\n"
+"      /* 单趟 labelsIn 代替每候选 5 次 exactTextEl 子树扫描 */\n"
+"      if (labelsIn(el, ['精选', '推荐', '关注', '朋友', '我的']) >= 3) {\n"
+"        el.dataset.idDyHide = '1';\n"
+"      }\n"
+"    }\n"
+"    const search = document.querySelector(\n"
+"      '[data-e2e=\"search-guess-container\"],[data-e2e=\"search-hot-container\"]');\n"
+"    if (search && mode === 'feed') search.dataset.idDyHide = '1';\n"
+"  };\n"
+"  const tagFeed = (item, video) => {\n"
+"    clearTags('data-id-dy-active');\n"
+"    clearTags('data-id-dy-video-wrap');\n"
+"    clearTags('data-id-dy-rail');\n"
+"    clearTags('data-id-dy-meta');\n"
+"    if (!item || !video) return;\n"
+"    video.dataset.idDyActive = '1';\n"
+"    let n = video.parentElement;\n"
+"    for (let i = 0; n && n !== item && i < 6; i++, n = n.parentElement) {\n"
+"      n.dataset.idDyVideoWrap = '1';\n"
+"    }\n"
+"    const like = actionIn(item, 'like');\n"
+"    const collect = actionIn(item, 'favorite');\n"
+"    [like, collect].forEach((btn) => {\n"
+"      let p = btn && btn.parentElement;\n"
+"      for (let i = 0; p && p !== item && i < 5; i++, p = p.parentElement) {\n"
+"        const r = rectOf(p);\n"
+"        if (r && r.left > innerWidth * 0.68 && r.width < 150 &&\n"
+"            r.height > 150) {\n"
+"          p.dataset.idDyRail = '1';\n"
+"          break;\n"
+"        }\n"
+"      }\n"
+"    });\n"
+"    const meta = item.querySelector(\n"
+"      '[data-e2e=\"feed-author-name\"],[data-e2e=\"video-desc\"],' +\n"
+"      '[data-e2e=\"feed-title\"],.video-info-detail');\n"
+"    let p = meta && meta.parentElement;\n"
+"    for (let i = 0; p && p !== item && i < 5; i++, p = p.parentElement) {\n"
+"      const r = rectOf(p);\n"
+"      if (r && r.left < innerWidth * 0.35 && r.bottom > innerHeight * 0.55 &&\n"
+"          r.width < innerWidth * 0.9) {\n"
+"        p.dataset.idDyMeta = '1';\n"
+"        break;\n"
+"      }\n"
+"    }\n"
+"  };\n"
+"  const tagPage = () => {\n"
+"    if (mode !== 'page') return;\n"
+"    const mains = candidates(document, 'main,[role=\"main\"]');\n"
+"    mains.forEach((el) => { el.dataset.idDyMain = '1'; });\n"
+"    if (location.pathname.indexOf('/chat') !== 0) return;\n"
+"    const conv = document.querySelector('[data-e2e=\"conversation-item\"]');\n"
+"    const msg = document.querySelector('[data-e2e=\"msg-item-content\"]');\n"
+"    let root = conv && msg && conv.closest('main,[role=\"main\"]');\n"
+"    if (!root && conv) {\n"
+"      root = conv.parentElement;\n"
+"      for (let i = 0; root && i < 6; i++, root = root.parentElement) {\n"
+"        const r = rectOf(root);\n"
+"        if (r && r.width > innerWidth * 0.9 &&\n"
+"            r.height > innerHeight * 0.55) break;\n"
+"      }\n"
+"    }\n"
+"    if (root) root.dataset.idDyChatRoot = '1';\n"
+"    const paneOf = (el) => {\n"
+"      let n = el;\n"
+"      for (let i = 0; n && n !== root && i < 8; i++, n = n.parentElement) {\n"
+"        const r = rectOf(n);\n"
+"        if (r && r.height > innerHeight * 0.45 && r.width > 180) return n;\n"
+"      }\n"
+"      return el && el.parentElement;\n"
+"    };\n"
+"    const list = paneOf(conv);\n"
+"    const pane = paneOf(msg);\n"
+"    if (list) list.dataset.idDyChatList = '1';\n"
+"    if (pane && pane !== list) pane.dataset.idDyChatPane = '1';\n"
+"    document.documentElement.dataset.idDyChat =\n"
+"      chatPaneOpen && pane ? 'pane' : 'list';\n"
+"  };\n"
+"\n"
+"  const dialogKind = (el) => {\n"
+"    const t = textOf(el).toLowerCase();\n"
+"    const e2e = (el.getAttribute('data-e2e') || '').toLowerCase();\n"
+"    if (e2e === 'im-dialog' || /私信|消息列表/.test(t)) return 'message';\n"
+"    if (/登录|注册|验证码|扫码/.test(t) || e2e.includes('login')) return 'login';\n"
+"    if (/评论|全部评论|说点什么/.test(t) || e2e.includes('comment')) {\n"
+"      return 'comments';\n"
+"    }\n"
+"    if (/分享|复制链接|分享到/.test(t) || e2e.includes('share')) return 'share';\n"
+"    return 'generic';\n"
+"  };\n"
+"  const findDialog = () => {\n"
+"    const els = candidates(document,\n"
+"      '[data-e2e=\"im-dialog\"],[role=\"dialog\"],[aria-modal=\"true\"],' +\n"
+"      '[data-e2e*=\"comment\"],[data-e2e*=\"share\"],[data-e2e*=\"login\"]')\n"
+"      .filter((el) => {\n"
+"        const r = rectOf(el);\n"
+"        return r && r.width > innerWidth * 0.55 &&\n"
+"          r.height > innerHeight * 0.18;\n"
+"      });\n"
+"    const vis = els.filter((el) => visible(el, 40));\n"
+"    vis.sort((a, b) => {\n"
+"      const ra = rectOf(a), rb = rectOf(b);\n"
+"      return (rb.width * rb.height) - (ra.width * ra.height);\n"
+"    });\n"
+"    return vis[0] || null;\n"
+"  };\n"
+"  const tagDialog = () => {\n"
+"    if (!panelKind && mode !== 'panel' &&\n"
+"        !document.querySelector(\n"
+"          '[role=\"dialog\"],[aria-modal=\"true\"],[data-e2e=\"im-dialog\"]')) {\n"
+"      return null; /* 无面板迹象不做全量 findDialog 扫描 */\n"
+"    }\n"
+"    clearTags('data-id-dy-dialog');\n"
+"    const d = findDialog();\n"
+"    panelKind = d ? dialogKind(d) : '';\n"
+"    if (d && !official) d.dataset.idDyDialog = panelKind;\n"
+"    if (d && mode === 'feed') setMode('panel');\n"
+"    if (!d && mode === 'panel') setMode(routeMode());\n"
+"    return d;\n"
+"  };\n"
+"\n"
+"  let lastEmitAt = 0;\n"
+"  const emitState = (force) => {\n"
+"    const emitNow = Date.now();\n"
+"    if (!force && emitNow - lastEmitAt < 400) return null;\n"
+"    lastEmitAt = emitNow;\n"
+"    const video = mode === 'page' ? null : activeVideo();\n"
+"    const item = feedItemOf(video);\n"
+"    const ident = videoIdentity(item, video);\n"
+"    const state = {\n"
+"      ready: !!(video || mode === 'page' || panelKind),\n"
+"      mode: mode,\n"
+"      panel: panelKind,\n"
+"      login: loginState(),\n"
+"      playing: !!(video && !video.paused && !video.ended),\n"
+"      videoId: ident.id,\n"
+"      videoUrl: ident.url,\n"
+"      route: location.pathname || '/'\n"
+"    };\n"
+"    const sig = JSON.stringify(state);\n"
+"    if (force || sig !== lastStateSig) {\n"
+"      lastStateSig = sig;\n"
+"      post('state', state);\n"
+"    }\n"
+"    return state;\n"
+"  };\n"
+"\n"
+"  const ensureRecommend = () => {\n"
+"    if (official || location.hostname !== 'www.douyin.com') return;\n"
+"    if (location.pathname.indexOf('/jingxuan') === 0) {\n"
+"      const rec = globalAction('recommend');\n"
+"      if (rec && recommendAttempts < 2) {\n"
+"        recommendAttempts++;\n"
+"        clickEl(rec);\n"
+"      } else if (recommendAttempts < 3) {\n"
+"        recommendAttempts++;\n"
+"        location.replace('https://www.douyin.com/?recommend=1');\n"
+"      }\n"
+"      return;\n"
+"    }\n"
+"    const hasFeed = document.querySelector(\n"
+"      '#slidelist [data-e2e=\"feed-item\"],.page-recommend-container');\n"
+"    const waterfall = document.querySelector(\n"
+"      'div[class*=\"waterfall-videoCardContainer\"],[class*=\"waterfall\"]');\n"
+"    if (!hasFeed && waterfall && location.pathname === '/') {\n"
+"      const rec = globalAction('recommend');\n"
+"      if (rec && recommendAttempts < 2) {\n"
+"        recommendAttempts++;\n"
+"        clickEl(rec);\n"
+"      }\n"
+"    }\n"
+"  };\n"
+"\n"
+"  /* layout 增量/节流:mutation 高频时只做轻量检查(活动视频/\n"
+"     状态上报节流),chrome 标记/面板/整页标记只在路由/面板/\n"
+"     条目变化时全扫,不再每帧全文档扫描+getComputedStyle */\n"
+"  let scheduled = false;\n"
+"  let scheduledFull = false;\n"
+"  let lastRoute = '';\n"
+"  let lastTaggedItem = null;\n"
+"  let lastTaggedVideo = null;\n"
+"  const bindVideo = (video) => {\n"
+"    if (!video || video.__idDyBound) return;\n"
+"    video.__idDyBound = true;\n"
+"    video.addEventListener('timeupdate', () => {\n"
+"      const now = Date.now();\n"
+"      if (now - lastProgressAt < 500) return;\n"
+"      lastProgressAt = now;\n"
+"      if (video.duration > 0 && isFinite(video.duration)) {\n"
+"        post('progress', {\n"
+"          value: Math.max(0, Math.min(1,\n"
+"            video.currentTime / video.duration))\n"
+"        });\n"
+"      }\n"
+"    }, { passive: true });\n"
+"    video.addEventListener('play', () => emitState(false),\n"
+"      { passive: true });\n"
+"    video.addEventListener('pause', () => emitState(false),\n"
+"      { passive: true });\n"
+"  };\n"
+"  const layout = (full) => {\n"
+"    scheduled = false;\n"
+"    installStyle();\n"
+"    const route = location.pathname || '/';\n"
+"    if (route !== lastRoute) {\n"
+"      lastRoute = route;\n"
+"      chromeDirty = true;\n"
+"      full = true;\n"
+"      viewport(); /* 路由/host 变化才校 viewport,不重置缩放 */\n"
+"    }\n"
+"    if (!official && mode !== 'panel') setMode(routeMode());\n"
+"    const video = mode === 'page' ? null : activeVideo();\n"
+"    const item = feedItemOf(video);\n"
+"    const itemChanged = item !== lastTaggedItem ||\n"
+"      video !== lastTaggedVideo;\n"
+"    if (full) {\n"
+"      ensureRecommend();\n"
+"      tagDesktopChrome(); /* 内部 sig 门:路由/面板变化才真全扫 */\n"
+"      tagDialog();\n"
+"    }\n"
+"    if (full || itemChanged) {\n"
+"      if (mode === 'feed' || mode === 'panel') {\n"
+"        tagFeed(item, video);\n"
+"        candidates(document, 'video').forEach((v) => {\n"
+"          if (v !== video && !v.paused) {\n"
+"            try { v.pause(); } catch (e) {}\n"
+"          }\n"
+"        });\n"
+"        bindVideo(video);\n"
+"      } else {\n"
+"        tagPage();\n"
+"        candidates(document, 'video').forEach((v) => {\n"
+"          if (location.hostname !== 'creator.douyin.com' && !v.paused) {\n"
+"            try { v.pause(); } catch (e) {}\n"
+"          }\n"
+"        });\n"
+"      }\n"
+"      lastTaggedItem = item;\n"
+"      lastTaggedVideo = video;\n"
+"    }\n"
+"    if (video && mode === 'feed' && !userPaused &&\n"
+"        document.visibilityState === 'visible' && video.paused) {\n"
+"      const pr = video.play && video.play();\n"
+"      if (pr && pr.catch) pr.catch(() => {});\n"
+"    }\n"
+"    emitState(false);\n"
+"  };\n"
+"  const schedule = (full) => {\n"
+"    if (full) scheduledFull = true;\n"
+"    if (scheduled) return;\n"
+"    scheduled = true;\n"
+"    requestAnimationFrame(() => {\n"
+"      const f = scheduledFull;\n"
+"      scheduledFull = false;\n"
+"      layout(f);\n"
+"    });\n"
+"  };\n"
+"\n"
+"  const heart = (x, y) => {\n"
+"    const el = document.createElement('div');\n"
+"    el.className = 'id-dy-heart';\n"
+"    el.textContent = '♥';\n"
+"    el.style.left = x + 'px';\n"
+"    el.style.top = y + 'px';\n"
+"    document.documentElement.appendChild(el);\n"
+"    setTimeout(() => el.remove(), 760);\n"
+"  };\n"
+"  const isLiked = (item) => {\n"
+"    const btn = actionIn(item, 'like');\n"
+"    if (!btn) return false;\n"
+"    const state = btn.getAttribute('data-e2e-state') ||\n"
+"      (btn.querySelector('[data-e2e-state]') || {}).getAttribute &&\n"
+"      btn.querySelector('[data-e2e-state]').getAttribute('data-e2e-state');\n"
+"    return state === 'is-digged' ||\n"
+"      btn.getAttribute('aria-pressed') === 'true' ||\n"
+"      /(^|\\s)(active|liked|is-digged)(\\s|$)/i.test(btn.className || '');\n"
+"  };\n"
+"  /* 点击验证:派发 click 成功不算成功,短时验证面板出现/\n"
+"     状态变化/路由变化,未验证报 unconfirmed 走原生兜底。\n"
+"     异步结果经 cmdResult{gen,name,result} 回原生,同步命令\n"
+"     仍直接返回。验证超时短(≤1.1s)不卡手势。 */\n"
+"  const verify = (gen, name, check, timeout, cb) => {\n"
+"    const t0 = Date.now();\n"
+"    const finish = (r) => {\n"
+"      if (cb) cb(r);\n"
+"      else if (gen) post('cmdResult', { gen: gen, name: name, result: r });\n"
+"      schedule(true);\n"
+"    };\n"
+"    const tick = () => {\n"
+"      let r = '';\n"
+"      try { r = check() || ''; } catch (e) {}\n"
+"      if (r) { finish(r); return; }\n"
+"      if (Date.now() - t0 >= timeout) { finish('unconfirmed'); return; }\n"
+"      setTimeout(tick, 90);\n"
+"    };\n"
+"    setTimeout(tick, 120);\n"
+"    return 'pending';\n"
+"  };\n"
+"  const actionState = (btn) => {\n"
+"    if (!btn) return '';\n"
+"    const inner = btn.querySelector &&\n"
+"      btn.querySelector('[data-e2e-state]');\n"
+"    return [\n"
+"      btn.getAttribute('aria-pressed') || '',\n"
+"      btn.getAttribute('data-e2e-state') ||\n"
+"        (inner && inner.getAttribute('data-e2e-state')) || '',\n"
+"      String(btn.className || ''),\n"
+"      norm(btn.textContent).slice(0, 40)\n"
+"    ].join('|');\n"
+"  };\n"
+"  const actionMarked = (btn) => {\n"
+"    if (!btn) return false;\n"
+"    return btn.getAttribute('aria-pressed') === 'true' ||\n"
+"      /(active|liked|collected|is-digged|is-collected|selected)/i\n"
+"        .test(actionState(btn));\n"
+"  };\n"
+"  /* 上传/草稿守卫:扫相关区域(主区/表单/弹窗/上传容器),\n"
+"     不全页乱扫;已选文件/进度条/草稿字段都算未发布草稿 */\n"
+"  const uploadBusy = () => {\n"
+"    const creator = location.hostname === 'creator.douyin.com';\n"
+"    const path = location.pathname || '';\n"
+"    if (!creator && !/upload|publish/.test(path)) return false;\n"
+"    const files = candidates(document, 'input[type=\"file\"]');\n"
+"    if (files.some((i) => i.files && i.files.length)) return true;\n"
+"    const bars = candidates(document, '[role=\"progressbar\"],progress');\n"
+"    if (bars.some((b) => visible(b, 4) &&\n"
+"        (b.value === undefined || b.max === undefined ||\n"
+"         b.value < b.max))) return true;\n"
+"    const scopes = candidates(document,\n"
+"      'main,[role=\"main\"],form,[role=\"dialog\"],' +\n"
+"      '[class*=\"upload\" i],[class*=\"publish\" i]').slice(0, 8);\n"
+"    const re = new RegExp(\n"
+"      '正在上传|上传中|上传进度|等待上传|正在发布|发布中|转码中|' +\n"
+"      '草稿未发布|未发布草稿|草稿未保存|已选文件|文件已选|' +\n"
+"      '已选择.{0,8}文件|上传失败|' +\n"
+"      '(上传|发布|视频|作品).{0,6}处理中|处理中.{0,6}(上传|发布)');\n"
+"    let scanned = 0;\n"
+"    for (const scope of scopes) {\n"
+"      const t = norm(scope.textContent).slice(0, 6000);\n"
+"      scanned += t.length;\n"
+"      if (re.test(t)) return true;\n"
+"      if (scanned > 24000) break;\n"
+"    }\n"
+"    if (/upload|publish/.test(path)) {\n"
+"      const fields = candidates(document,\n"
+"        'main input[type=\"text\"],main textarea,' +\n"
+"        '[role=\"main\"] input[type=\"text\"],[role=\"main\"] textarea')\n"
+"        .slice(0, 12);\n"
+"      const draft = fields.some((f) => {\n"
+"        const ph = (f.getAttribute('placeholder') || '') +\n"
+"          (f.getAttribute('aria-label') || '');\n"
+"        return visible(f, 20) && !/搜索|search/i.test(ph) &&\n"
+"          norm(f.value).length >= 2;\n"
+"      });\n"
+"      if (draft) return true;\n"
+"    }\n"
+"    return false;\n"
+"  };\n"
+"  let pendingLeave = null;\n"
+"  let leaveBypass = false;\n"
+"  const command = (name, gen, cb) => {\n"
+"    const video = activeVideo();\n"
+"    const item = feedItemOf(video);\n"
+"    if (name === 'refresh') {\n"
+"      chromeDirty = true;\n"
+"      loginCacheAt = 0;\n"
+"      schedule(true);\n"
+"      return 'ok';\n"
+"    }\n"
+"    if (name === 'pause') {\n"
+"      userPaused = true;\n"
+"      candidates(document, 'video').forEach((v) => {\n"
+"        try { v.pause(); } catch (e) {}\n"
+"      });\n"
+"      emitState(true);\n"
+"      return 'ok';\n"
+"    }\n"
+"    if (name === 'resume') {\n"
+"      userPaused = false;\n"
+"      if (video && mode === 'feed') {\n"
+"        const pr = video.play && video.play();\n"
+"        if (pr && pr.catch) pr.catch(() => {});\n"
+"      }\n"
+"      schedule(false);\n"
+"      return video ? 'ok' : 'missing';\n"
+"    }\n"
+"    if (name === 'like' || name === 'likeOnly' ||\n"
+"        name === 'favorite' || name === 'follow') {\n"
+"      const kind = name === 'likeOnly' ? 'like' : name;\n"
+"      if (name === 'likeOnly' && isLiked(item)) return 'already';\n"
+"      const btn = actionIn(item, kind);\n"
+"      if (!btn) return 'missing';\n"
+"      if (loginState() === 0 && kind !== 'like') return 'login';\n"
+"      const beforeLiked = isLiked(item);\n"
+"      const beforeState = actionState(btn);\n"
+"      const beforeMarked = actionMarked(btn);\n"
+"      if (!clickEl(btn)) return 'missing';\n"
+"      return verify(gen, name, () => {\n"
+"        if (kind === 'like') {\n"
+"          const d0 = findDialog();\n"
+"          if (d0 && dialogKind(d0) === 'login') return 'login';\n"
+"          const nowLiked = isLiked(item);\n"
+"          if (name === 'likeOnly') return nowLiked ? 'ok' : '';\n"
+"          return nowLiked !== beforeLiked ? 'ok' : '';\n"
+"        }\n"
+"        const nowBtn = actionIn(item, kind) || btn;\n"
+"        if (kind === 'follow' &&\n"
+"            /已关注|互相关注/.test(norm(nowBtn.textContent)) &&\n"
+"            !/已关注|互相关注/.test(beforeState)) return 'ok';\n"
+"        if (actionMarked(nowBtn) !== beforeMarked) return 'ok';\n"
+"        if (actionState(nowBtn) !== beforeState) return 'ok';\n"
+"        const d = findDialog();\n"
+"        if (d && dialogKind(d) === 'login') return 'login';\n"
+"        return '';\n"
+"      }, 900, cb);\n"
+"    }\n"
+"    if (name === 'comment' || name === 'share') {\n"
+"      const btn = actionIn(item, name);\n"
+"      if (!btn) return 'missing';\n"
+"      const beforeRoute = location.pathname;\n"
+"      if (!clickEl(btn)) return 'missing';\n"
+"      const want = name === 'comment' ? 'comments' : 'share';\n"
+"      return verify(gen, name, () => {\n"
+"        const d = findDialog();\n"
+"        if (d) {\n"
+"          const k = dialogKind(d);\n"
+"          if (k === want || k === 'generic') return 'ok';\n"
+"          if (k === 'login') return 'login';\n"
+"        }\n"
+"        if (panelKind === want) return 'ok';\n"
+"        if (location.pathname !== beforeRoute) return 'ok';\n"
+"        return '';\n"
+"      }, 1100, cb);\n"
+"    }\n"
+"    if (name === 'login' || name === 'message' ||\n"
+"        name === 'search' || name === 'profile' || name === 'publish') {\n"
+"      const btn = globalAction(name);\n"
+"      if (!btn) return 'missing';\n"
+"      const beforeRoute = location.pathname;\n"
+"      if (!clickEl(btn)) return 'missing';\n"
+"      return verify(gen, name, () => {\n"
+"        const d = findDialog();\n"
+"        if (name === 'login') {\n"
+"          if (d && dialogKind(d) === 'login') return 'ok';\n"
+"          if (/login|passport|signin|sign-in/.test(location.pathname)) {\n"
+"            return 'ok';\n"
+"          }\n"
+"          const pwd = candidates(document,\n"
+"            'input[type=\"password\"],input[type=\"tel\"]');\n"
+"          if (pwd.some((i) => visible(i, 40))) return 'ok';\n"
+"          return '';\n"
+"        }\n"
+"        if (location.pathname !== beforeRoute) return 'ok';\n"
+"        if (d) return dialogKind(d) === 'login' ? 'login' : 'ok';\n"
+"        if (name === 'profile' &&\n"
+"            /\\/user\\//.test(location.pathname)) return 'ok';\n"
+"        return '';\n"
+"      }, 1100, cb);\n"
+"    }\n"
+"    if (name === 'closePanel') {\n"
+"      const d = findDialog();\n"
+"      if (!d) return 'missing';\n"
+"      const close = semanticEl(d, ['关闭', 'close', '×', '✕']) ||\n"
+"        exactTextEl(d, ['×', '✕', '关闭']);\n"
+"      if (close && clickEl(clickableAncestor(close, d))) {\n"
+"        setTimeout(() => schedule(true), 300);\n"
+"        return 'ok';\n"
+"      }\n"
+"      document.dispatchEvent(new KeyboardEvent('keydown', {\n"
+"        key: 'Escape', code: 'Escape', bubbles: true\n"
+"      }));\n"
+"      setTimeout(() => schedule(true), 300);\n"
+"      return 'ok';\n"
+"    }\n"
+"    if (name === 'chatBack') {\n"
+"      if (chatPaneOpen) {\n"
+"        chatPaneOpen = false;\n"
+"        schedule(true);\n"
+"        return 'ok';\n"
+"      }\n"
+"      return 'missing';\n"
+"    }\n"
+"    if (name === 'official') {\n"
+"      official = true;\n"
+"      chromeDirty = true;\n"
+"      setMode('official');\n"
+"      schedule(true);\n"
+"      return 'ok';\n"
+"    }\n"
+"    if (name === 'immersive') {\n"
+"      official = false;\n"
+"      chromeDirty = true;\n"
+"      setMode(routeMode());\n"
+"      schedule(true);\n"
+"      return 'ok';\n"
+"    }\n"
+"    if (name === 'checkLeave') {\n"
+"      return uploadBusy() ? 'busy' : 'ok';\n"
+"    }\n"
+"    if (name === 'leaveProceed') {\n"
+"      const pending = pendingLeave;\n"
+"      pendingLeave = null;\n"
+"      if (!pending) return 'missing';\n"
+"      leaveBypass = true;\n"
+"      setTimeout(() => { leaveBypass = false; }, 800);\n"
+"      if (pending.href) location.href = pending.href;\n"
+"      else if (pending.el) clickEl(pending.el);\n"
+"      return 'ok';\n"
+"    }\n"
+"    if (name === 'leaveCancel') {\n"
+"      pendingLeave = null;\n"
+"      return 'ok';\n"
+"    }\n"
+"    if (name === 'state') {\n"
+"      emitState(true);\n"
+"      return 'ok';\n"
+"    }\n"
+"    return 'missing';\n"
+"  };\n"
+"\n"
+"  let touch = null;\n"
+"  let lastTap = null;\n"
+"  let singleTimer = 0;\n"
+"  let longTimer = 0;\n"
+"  const interactiveTarget = (el) => {\n"
+"    return !!(el && el.closest &&\n"
+"      el.closest('button,a,input,textarea,select,[role=\"button\"],' +\n"
+"        '[role=\"dialog\"],[contenteditable=\"true\"]'));\n"
+"  };\n"
+"  document.addEventListener('touchstart', (e) => {\n"
+"    if (mode !== 'feed' || panelKind || e.touches.length !== 1) return;\n"
+"    const t = e.touches[0];\n"
+"    touch = {\n"
+"      x: t.clientX, y: t.clientY, at: Date.now(),\n"
+"      target: e.target, moved: false\n"
+"    };\n"
+"    clearTimeout(longTimer);\n"
+"    longTimer = setTimeout(() => {\n"
+"      if (touch && !touch.moved && !interactiveTarget(touch.target)) {\n"
+"        post('panel', { kind: 'share' });\n"
+"        touch = null;\n"
+"      }\n"
+"    }, 560);\n"
+"  }, { passive: true, capture: true });\n"
+"  document.addEventListener('touchmove', (e) => {\n"
+"    if (!touch || e.touches.length !== 1) return;\n"
+"    const t = e.touches[0];\n"
+"    if (Math.hypot(t.clientX - touch.x, t.clientY - touch.y) > 14) {\n"
+"      touch.moved = true;\n"
+"      clearTimeout(longTimer);\n"
+"    }\n"
+"  }, { passive: true, capture: true });\n"
+"  document.addEventListener('touchend', (e) => {\n"
+"    clearTimeout(longTimer);\n"
+"    if (!touch || mode !== 'feed' || panelKind) { touch = null; return; }\n"
+"    const t = e.changedTouches[0];\n"
+"    const dx = t.clientX - touch.x;\n"
+"    const dy = t.clientY - touch.y;\n"
+"    const adx = Math.abs(dx), ady = Math.abs(dy);\n"
+"    const start = touch;\n"
+"    touch = null;\n"
+"    if (interactiveTarget(start.target)) return;\n"
+"    if (adx > 58 && adx > ady * 1.35) {\n"
+"      if (start.x < 34 && dx > 0) post('panel', { kind: 'message' });\n"
+"      else if (start.x > innerWidth - 34 && dx < 0) {\n"
+"        post('panel', { kind: 'comments' });\n"
+"      }\n"
+"      return;\n"
+"    }\n"
+"    if (ady > 58 && ady > adx * 1.35) {\n"
+"      if (start.y > innerHeight - 42 && dy < 0) {\n"
+"        post('panel', { kind: 'share' });\n"
+"      } else if (start.y < 42 && dy > 0) {\n"
+"        post('panel', { kind: 'create' });\n"
+"      }\n"
+"      return;\n"
+"    }\n"
+"    if (adx > 14 || ady > 14 || Date.now() - start.at > 420) return;\n"
+"    const now = Date.now();\n"
+"    if (lastTap && now - lastTap.at < 330 &&\n"
+"        Math.hypot(t.clientX - lastTap.x, t.clientY - lastTap.y) < 48) {\n"
+"      clearTimeout(singleTimer);\n"
+"      lastTap = null;\n"
+"      heart(t.clientX, t.clientY); /* 手势反馈,不是成功宣称 */\n"
+"      const result = command('likeOnly', 0, (r) => {\n"
+"        post('liked', { result: r }); /* 验证到已赞才报 ok */\n"
+"      });\n"
+"      if (result !== 'pending') post('liked', { result: result });\n"
+"      return;\n"
+"    }\n"
+"    lastTap = { x: t.clientX, y: t.clientY, at: now };\n"
+"    clearTimeout(singleTimer);\n"
+"    singleTimer = setTimeout(() => {\n"
+"      lastTap = null;\n"
+"      post('chromeToggle', {});\n"
+"    }, 340);\n"
+"  }, { passive: true, capture: true });\n"
+"  document.addEventListener('click', (e) => {\n"
+"    /* 创作者页内导航守卫:上传/草稿未发布时点侧栏导航先拦截\n"
+"       确认,确认后原生 leaveProceed 放行,不误拦正常浏览 */\n"
+"    if (location.hostname === 'creator.douyin.com' && !leaveBypass &&\n"
+"        e.target && e.target.closest) {\n"
+"      const nav = e.target.closest(\n"
+"        'aside,nav,header,[class*=\"sidebar\" i],[class*=\"menu\" i]');\n"
+"      const a = e.target.closest('a[href]');\n"
+"      if (nav && (a || e.target.closest(\n"
+"          'button,[role=\"button\"],li'))) {\n"
+"        const href = a ? a.href : '';\n"
+"        const samePage = href && href.split('#')[0] ===\n"
+"          location.href.split('#')[0];\n"
+"        if (!samePage && uploadBusy()) {\n"
+"          e.preventDefault();\n"
+"          e.stopPropagation();\n"
+"          e.stopImmediatePropagation();\n"
+"          pendingLeave = {\n"
+"            el: a || e.target.closest('button,[role=\"button\"],li'),\n"
+"            href: href\n"
+"          };\n"
+"          post('leaveGuard', { url: href });\n"
+"          return;\n"
+"        }\n"
+"      }\n"
+"    }\n"
+"    if (location.pathname.indexOf('/chat') === 0) {\n"
+"      const conv = e.target && e.target.closest &&\n"
+"        e.target.closest('[data-e2e=\"conversation-item\"]');\n"
+"      if (conv) {\n"
+"        chatPaneOpen = true;\n"
+"        setTimeout(() => schedule(true), 250);\n"
+"      }\n"
+"    }\n"
+"    setTimeout(() => schedule(false), 250);\n"
+"  }, { passive: false, capture: true });\n"
+"\n"
+"  const dyNodeRelevant = (node, added) => {\n"
+"    if (!node || node.nodeType !== 1) return false;\n"
+"    const tag = node.tagName || '';\n"
+"    if (tag === 'VIDEO') return true;\n"
+"    if (added && (tag === 'HEADER' || tag === 'NAV' ||\n"
+"        tag === 'ASIDE')) { chromeDirty = true; return true; }\n"
+"    const e2e = node.getAttribute &&\n"
+"      node.getAttribute('data-e2e');\n"
+"    if (e2e === 'feed-item' || e2e === 'im-dialog') return true;\n"
+"    if (node.getAttribute &&\n"
+"        (node.getAttribute('role') === 'dialog' ||\n"
+"         node.getAttribute('aria-modal') === 'true')) return true;\n"
+"    if (!node.childElementCount || !node.querySelector) return false;\n"
+"    return !!node.querySelector(\n"
+"      'video,[data-e2e=\"feed-item\"],[data-e2e=\"im-dialog\"],' +\n"
+"      '[role=\"dialog\"],[aria-modal=\"true\"]');\n"
+"  };\n"
+"  const observer = new MutationObserver((records) => {\n"
+"    /* 相关性过滤:只有视频/条目/面板/顶侧栏结构变化才全量\n"
+"       layout;播放中评论数/文案等 mutation 不触发全文档扫描 */\n"
+"    let relevant = false;\n"
+"    for (const rec of records) {\n"
+"      if (rec.target === styleEl) continue;\n"
+"      for (const node of rec.addedNodes || []) {\n"
+"        if (dyNodeRelevant(node, true)) { relevant = true; break; }\n"
+"      }\n"
+"      if (!relevant) {\n"
+"        for (const node of rec.removedNodes || []) {\n"
+"          if (dyNodeRelevant(node, false)) {\n"
+"            relevant = true; break;\n"
+"          }\n"
+"        }\n"
+"      }\n"
+"      if (relevant) break;\n"
+"    }\n"
+"    if (relevant) schedule(true);\n"
+"  });\n"
+"  const start = () => {\n"
+"    installStyle();\n"
+"    viewport();\n"
+"    setMode(routeMode());\n"
+"    try {\n"
+"      observer.observe(document.documentElement,\n"
+"        { childList: true, subtree: true });\n"
+"    } catch (e) {}\n"
+"    schedule(true);\n"
+"    setTimeout(() => { chromeDirty = true; schedule(true); }, 700);\n"
+"    setTimeout(() => { chromeDirty = true; schedule(true); }, 1800);\n"
+"  };\n"
+"  window.addEventListener('resize', () => {\n"
+"    chromeDirty = true;\n"
+"    schedule(true);\n"
+"  }, { passive: true });\n"
+"  window.addEventListener('orientationchange', () => {\n"
+"    chromeDirty = true;\n"
+"    schedule(true);\n"
+"  }, { passive: true });\n"
+"  window.addEventListener('popstate', () => {\n"
+"    recommendAttempts = 0;\n"
+"    chromeDirty = true;\n"
+"    loginCacheAt = 0;\n"
+"    schedule(true);\n"
+"  }, { passive: true });\n"
+"  document.addEventListener('visibilitychange',\n"
+"    () => schedule(false), { passive: true });\n"
+"  const wrapHistory = (name) => {\n"
+"    const orig = history[name];\n"
+"    if (!orig || orig.__idDyWrapped) return;\n"
+"    const wrapped = function () {\n"
+"      const r = orig.apply(this, arguments);\n"
+"      recommendAttempts = 0;\n"
+"      chromeDirty = true;\n"
+"      loginCacheAt = 0;\n"
+"      setTimeout(() => schedule(true), 60);\n"
+"      return r;\n"
+"    };\n"
+"    wrapped.__idDyWrapped = true;\n"
+"    history[name] = wrapped;\n"
+"  };\n"
+"  wrapHistory('pushState');\n"
+"  wrapHistory('replaceState');\n"
+"\n"
+"  window.__idDy = { refresh: () => schedule(true), command: command };\n"
+"  window.__idDyCmd = command;\n"
+"  if (document.readyState === 'loading') {\n"
+"    document.addEventListener('DOMContentLoaded', start, { once: true });\n"
+"  } else start();\n"
+"})();\n";
+static double wuiDySafeBottom(void) {
+    id_t views[2] = { ceKeyWindow(), g_rootView };
+    for (int i = 0; i < 2; i++) {
+        id_t v = views[i];
+        if (v && respondsTo(v, "safeAreaInsets")) {
+            UIEdgeInsets_t ins =
+                ((UIEdgeInsets_t (*)(id_t, SEL_T))objc_msgSend)(
+                    v, S("safeAreaInsets"));
+            if (ins.bottom > 0) return ins.bottom;
         }
     }
-    /* 不改 UA:用系统默认 UA,避免渲染与风控问题 */
-    v1(box,"addSubview:",web);v0(web,"release");
-    /* 唯一原生覆盖:左上返回切换 AI */
-    id_t backBtn=btnGhost("‹ AI",RECT(12,ceSafeTop()+10,64,36),15.0);
-    if(backBtn){
-        v1(backBtn,"setAccessibilityLabel:",ns("返回切换 AI"));
-        vTarget(backBtn,"addTarget:action:forControlEvents:",
-            g_wuiBridge,S("wuiDouyinBackTap:"),BTN_EVENT_TOUCH_UP);
-        v1(box,"addSubview:",backBtn);
-    }
-    v1(g_rootView,"addSubview:",box);
-    wuiDouyinShow();
-    id_t u=m1(K("NSURL"),"URLWithString:",
-              ns("https://www.douyin.com/?recommend=1"));
-    id_t req=u?m1(K("NSURLRequest"),"requestWithURL:",u):NULL;
-    if(req)v1(web,"loadRequest:",req);
-    crumbLog("webui douyin 打开 webui.douyin");
+    return 0;
 }
+static void wuiDyHaptic(void) {
+    id_t cls = K("UIImpactFeedbackGenerator");
+    if (!cls || !respondsTo(cls, "alloc")) return;
+    id_t gen = m0(cls, "alloc");
+    if (gen && respondsTo(gen, "initWithStyle:"))
+        gen = mLong(gen, "initWithStyle:", 1);
+    if (!gen) return;
+    if (respondsTo(gen, "prepare")) v0(gen, "prepare");
+    if (respondsTo(gen, "impactOccurred")) v0(gen, "impactOccurred");
+    v0(gen, "release");
+}
+static void wuiDySetText(id_t view, const char *text) {
+    if (view && respondsTo(view, "setText:"))
+        v1(view, "setText:", ns(text ? text : ""));
+}
+static id_t wuiDyLabel(id_t parent, CGRect_t r, const char *text,
+                       double fs, double weight, id_t color,
+                       long align, long lines) {
+    id_t l = initFrame(C("UILabel"), r);
+    if (!l) return NULL;
+    wuiDySetText(l, text);
+    v1(l, "setFont:", mDD(K("UIFont"), "systemFontOfSize:weight:",
+                          fs, weight));
+    v1(l, "setTextColor:", color ? color : ceWhite());
+    v1Long(l, "setTextAlignment:", align);
+    v1Long(l, "setNumberOfLines:", lines);
+    vBool(l, "setAdjustsFontSizeToFitWidth:", 1);
+    mD(l, "setMinimumScaleFactor:", 0.82);
+    vBool(l, "setUserInteractionEnabled:", 0);
+    if (parent) v1(parent, "addSubview:", l);
+    return l;
+}
+static id_t wuiDyButton(id_t parent, CGRect_t r, const char *symbol,
+                        const char *title, long tag, double fs,
+                        int glass, id_t fg) {
+    id_t b = initFrame(C("UIButton"), r);
+    if (!b) return NULL;
+    if (respondsTo(b, "setConfiguration:"))
+        v1(b, "setConfiguration:", NULL);
+    v1(b, "setBackgroundColor:", m0(K("UIColor"), "clearColor"));
+    vBool(b, "setOpaque:", 0);
+    if (glass) applyLiquidGlass(b, r.size.h / 2.0, NULL);
+    roundView(b, r.size.h / 2.0);
+    vBool(b, "setClipsToBounds:", 1);
+    if (title && title[0]) {
+        mCN(b, "setTitle:forState:", ns(title), 0);
+        mCN(b, "setTitleColor:forState:", fg ? fg : ceWhite(), 0);
+        id_t lbl = respondsTo(b, "titleLabel") ? m0(b, "titleLabel") : NULL;
+        if (lbl)
+            v1(lbl, "setFont:",
+               mDD(K("UIFont"), "systemFontOfSize:weight:", fs, 0.34));
+    }
+    if (symbol && symbol[0]) {
+        id_t img = sfSymbol(symbol, fs + 3.0);
+        if (img) mCN(b, "setImage:forState:", img, 0);
+        v1(b, "setTintColor:", fg ? fg : ceWhite());
+        id_t iv = respondsTo(b, "imageView") ? m0(b, "imageView") : NULL;
+        if (iv) v1(iv, "setTintColor:", fg ? fg : ceWhite());
+        if (title && title[0] && respondsTo(b, "setImageEdgeInsets:"))
+            vEdge(b, "setImageEdgeInsets:",
+                  (UIEdgeInsets_t){0, -4, 0, 4});
+    }
+    mLong(b, "setTag:", tag);
+    if (title && title[0])
+        v1(b, "setAccessibilityLabel:", ns(title));
+    id_t bridge = wuiDouyinBridgeEnsure();
+    if (bridge) {
+        vTarget(b, "addTarget:action:forControlEvents:", bridge,
+                S("wuiDouyinButton:"), BTN_EVENT_TOUCH_UP);
+        if (tag != DY_TAG_MENU_DIM) {
+            /* 按压 squash + 松手过冲回弹,与全 App 按钮同一手感 */
+            vTarget(b, "addTarget:action:forControlEvents:", bridge,
+                    S("wuiDouyinPressDown:"), 1UL);
+            vTarget(b, "addTarget:action:forControlEvents:", bridge,
+                    S("wuiDouyinPressUp:"), 64UL | 128UL | 256UL);
+        }
+    }
+    if (parent) v1(parent, "addSubview:", b);
+    return b;
+}
+static void wuiDouyinToast(const char *msg) {
+    if (!g_wuiDyToast || !msg || !msg[0]) return;
+    wuiDySetText(g_wuiDyToast, msg);
+    vBool(g_wuiDyToast, "setHidden:", 0);
+    if (g_wuiDyBox) v1(g_wuiDyBox, "bringSubviewToFront:", g_wuiDyToast);
+    int gen = ++g_wuiDyToastGen;
+    CGAffine_t from = {0.94, 0, 0, 0.94, 0, 14.0};
+    ((void (*)(id_t, SEL_T, CGAffine_t))objc_msgSend)(
+        g_wuiDyToast, S("setTransform:"), from);
+    mD(g_wuiDyToast, "setAlpha:", 0.0);
+    CGAffine_t to = {1, 0, 0, 1, 0, 0};
+    wuiAnimView(g_wuiDyToast, CE_ANIM_OPEN, CE_DAWN_DAMPING, to, 1.0, NULL);
+    dispatch_after(dispatch_time(0, 2200LL * 1000000LL),
+                   (void *)&_dispatch_main_q, ^{
+        if (gen != g_wuiDyToastGen || !g_wuiDyToast) return;
+        CGAffine_t tr = {0.96, 0, 0, 0.96, 0, 10.0};
+        wuiAnimView(g_wuiDyToast, CE_ANIM_CLOSE, 1.0, tr, 0.0, ^{
+            if (gen == g_wuiDyToastGen && g_wuiDyToast)
+                vBool(g_wuiDyToast, "setHidden:", 1);
+        });
+    });
+}
+static void wuiDyLoading(int on, const char *text, int retry) {
+    g_wuiDyLoadingOn = on ? 1 : 0;
+    if (!g_wuiDyLoading) return;
+    vBool(g_wuiDyLoading, "setHidden:", on ? 0 : 1);
+    vBool(g_wuiDyLoading, "setUserInteractionEnabled:", on ? 1 : 0);
+    if (text) wuiDySetText(g_wuiDyLoadingLabel, text);
+    if (g_wuiDyRetry) vBool(g_wuiDyRetry, "setHidden:", retry ? 0 : 1);
+    if (g_wuiDySpinner) {
+        if (on && !retry) ceSpinStart(g_wuiDySpinner);
+        else v0(g_wuiDySpinner, "stopAnimating");
+        vBool(g_wuiDySpinner, "setHidden:", retry ? 1 : 0);
+    }
+    if (on && g_wuiDyBox) {
+        v1(g_wuiDyBox, "bringSubviewToFront:", g_wuiDyLoading);
+        if (g_wuiDyLoadingCard) {
+            CGAffine_t from = {0.92, 0, 0, 0.92, 0, 18.0};
+            ((void (*)(id_t, SEL_T, CGAffine_t))objc_msgSend)(
+                g_wuiDyLoadingCard, S("setTransform:"), from);
+            mD(g_wuiDyLoadingCard, "setAlpha:", 0.0);
+            CGAffine_t to = {1, 0, 0, 1, 0, 0};
+            wuiAnimView(g_wuiDyLoadingCard, CE_ANIM_OPEN,
+                        CE_DAWN_DAMPING, to, 1.0, NULL);
+        }
+        if (g_wuiDyTopBack)
+            v1(g_wuiDyBox, "bringSubviewToFront:", g_wuiDyTopBack);
+        if (g_wuiDyTopGroup)
+            v1(g_wuiDyBox, "bringSubviewToFront:", g_wuiDyTopGroup);
+        if (g_wuiDyPageBar && !mBool0(g_wuiDyPageBar, "isHidden"))
+            v1(g_wuiDyBox, "bringSubviewToFront:", g_wuiDyPageBar);
+    }
+}
+static void wuiDouyinChrome(int show, int autoHide) {
+    g_wuiDyChromeOn = show ? 1 : 0;
+    int gen = ++g_wuiDyChromeGen;
+    int feedLike = g_wuiDyMode == DY_MODE_FEED;
+    /* 顶部组/状态丸自上滑入,悬浮栏/提示自下滑入,方向与位置一致 */
+    id_t views[4] = { g_wuiDyBottomBar, g_wuiDyHint,
+                      g_wuiDyTopGroup, g_wuiDyTopPill };
+    for (int i = 0; i < 4; i++) {
+        id_t v = views[i];
+        if (!v) continue;
+        int should = show && feedLike;
+        if (v == g_wuiDyHint && g_wuiDyHintShown) should = 0;
+        if (should) vBool(v, "setHidden:", 0);
+        /* 状态丸/提示纯展示,不挡视频点按显隐 */
+        int tappable = should && v != g_wuiDyTopPill &&
+                       v != g_wuiDyHint;
+        vBool(v, "setUserInteractionEnabled:", tappable ? 1 : 0);
+        double dy = (i < 2) ? 16.0 : -14.0;
+        CGAffine_t tr = should ? (CGAffine_t){1, 0, 0, 1, 0, 0}
+                               : (CGAffine_t){0.97, 0, 0, 0.97, 0, dy};
+        id_t viewCopy = v;
+        int genCopy = gen;
+        wuiAnimView(v, should ? CE_ANIM_OPEN : CE_ANIM_CLOSE,
+                    should ? CE_DAWN_DAMPING : 1.0, tr,
+                    should ? 1.0 : 0.0, ^{
+            if (!should && genCopy == g_wuiDyChromeGen)
+                vBool(viewCopy, "setHidden:", 1);
+        });
+    }
+    if (show && feedLike && g_wuiDyBottomBar) {
+        /* 栏内四钮依次升起落定,最近的先出来 */
+        id_t subs = respondsTo(g_wuiDyBottomBar, "subviews")
+                    ? m0(g_wuiDyBottomBar, "subviews") : NULL;
+        unsigned long n = subs ? countOf(subs) : 0;
+        int slot = 0;
+        for (unsigned long i = 0; i < n; i++) {
+            id_t b = atIndex(subs, i);
+            if (!b || !isKindOf(b, "UIButton")) continue;
+            CGAffine_t from = {0.9, 0, 0, 0.9, 0, 12.0};
+            ((void (*)(id_t, SEL_T, CGAffine_t))objc_msgSend)(
+                b, S("setTransform:"), from);
+            mD(b, "setAlpha:", 0.0);
+            id_t btnCopy = b;
+            int genCopy = gen;
+            long delayMs = slot * 45L;
+            dispatch_after(dispatch_time(0, delayMs * 1000000LL),
+                           (void *)&_dispatch_main_q, ^{
+                if (genCopy != g_wuiDyChromeGen) return;
+                CGAffine_t to = {1, 0, 0, 1, 0, 0};
+                wuiAnimView(btnCopy, 0.36, 0.58, to, 1.0, NULL);
+            });
+            slot++;
+        }
+    }
+    if (g_wuiDyTopBack) {
+        int should = g_wuiDyMode == DY_MODE_FEED ||
+                     g_wuiDyMode == DY_MODE_PANEL;
+        vBool(g_wuiDyTopBack, "setHidden:", should ? 0 : 1);
+    }
+    if (g_wuiDyTopClose)
+        vBool(g_wuiDyTopClose, "setHidden:",
+              g_wuiDyMode == DY_MODE_PANEL ? 0 : 1);
+    if (g_wuiDyPageBar)
+        vBool(g_wuiDyPageBar, "setHidden:",
+              (g_wuiDyMode == DY_MODE_PAGE ||
+               g_wuiDyMode == DY_MODE_OFFICIAL) ? 0 : 1);
+    if (show && autoHide && feedLike) {
+        dispatch_after(dispatch_time(0, 3400LL * 1000000LL),
+                       (void *)&_dispatch_main_q, ^{
+            if (gen == g_wuiDyChromeGen && g_wuiDyVisible &&
+                g_wuiDyMode == DY_MODE_FEED && !g_wuiDyMenuKind[0])
+                wuiDouyinChrome(0, 0);
+        });
+    }
+}
+static void wuiDyProgressLayout443(void) {
+    /* progress 只更新进度条,不再 500ms 全量 layout */
+    if (!g_wuiDyProgressTrack) return;
+    CGRect_t rf = g_rootView ? frameOf(g_rootView) : screenBounds();
+    if (rf.size.w <= 0 || rf.size.h <= 0) rf = screenBounds();
+    double W = rf.size.w, H = rf.size.h;
+    int showProgress = g_wuiDyMode == DY_MODE_FEED ||
+                       g_wuiDyMode == DY_MODE_PANEL;
+    vBool(g_wuiDyProgressTrack, "setHidden:", showProgress ? 0 : 1);
+    if (g_wuiDyProgressFill)
+        vBool(g_wuiDyProgressFill, "setHidden:", showProgress ? 0 : 1);
+    vR(g_wuiDyProgressTrack, "setFrame:", RECT(18, H - 5, W - 36, 3));
+    if (g_wuiDyProgressFill)
+        vR(g_wuiDyProgressFill, "setFrame:",
+           RECT(18, H - 5, (W - 36) * g_wuiDyProgress, 3));
+}
+static void wuiDouyinLayout(void) {
+    if (!g_wuiDyBox) return;
+    wuiDyLoginLoad443();
+    CGRect_t rf = g_rootView ? frameOf(g_rootView) : screenBounds();
+    if (rf.size.w <= 0 || rf.size.h <= 0) rf = screenBounds();
+    double W = rf.size.w, H = rf.size.h;
+    double safeTop = ceSafeTop();
+    if (safeTop < 20) safeTop = 20;
+    double safeBottom = wuiDySafeBottom();
+    vR(g_wuiDyBox, "setFrame:", RECT(0, 0, W, H));
+    if (g_wuiDyWeb) {
+        int pageLike = g_wuiDyMode == DY_MODE_PAGE ||
+                       g_wuiDyMode == DY_MODE_OFFICIAL;
+        double top = pageLike ? safeTop + 68.0 : 0;
+        vR(g_wuiDyWeb, "setFrame:", RECT(0, top, W, H - top));
+        id_t sv = respondsTo(g_wuiDyWeb, "scrollView")
+                  ? m0(g_wuiDyWeb, "scrollView") : NULL;
+        if (sv) {
+            vBool(sv, "setBounces:", pageLike ? 1 : 0);
+            vBool(sv, "setAlwaysBounceVertical:", pageLike ? 1 : 0);
+            vBool(sv, "setShowsVerticalScrollIndicator:", pageLike ? 1 : 0);
+            int creator = strstr(g_wuiDyRoute, "creator") != NULL;
+            if (creator != g_wuiDyZoomCreator443) {
+                g_wuiDyZoomCreator443 = creator;
+                mD(sv, "setMinimumZoomScale:", creator ? 0.35 : 1.0);
+                mD(sv, "setMaximumZoomScale:", creator ? 3.0 : 2.0);
+                /* 只在进入/路由变化时设 pageZoom;creator 页不重置
+                   用户缩放,非 creator 进入时才回 1.0 */
+                if (!creator && respondsTo(g_wuiDyWeb, "setPageZoom:"))
+                    mD(g_wuiDyWeb, "setPageZoom:", 1.0);
+            }
+        }
+        vBool(g_wuiDyWeb, "setAllowsBackForwardNavigationGestures:",
+              pageLike ? 1 : 0);
+    }
+    /* 顶部一排同高 44:左返回胶囊 / 中状态丸 / 右登录+更多玻璃组 */
+    if (g_wuiDyTopBack)
+        vR(g_wuiDyTopBack, "setFrame:",
+           RECT(14, safeTop + 10, 76, 44));
+    if (g_wuiDyTopPill)
+        vR(g_wuiDyTopPill, "setFrame:",
+           RECT((W - 92) / 2, safeTop + 14, 92, 36));
+    if (g_wuiDyTopGroup) {
+        int logged = g_wuiDyLogin == 1;
+        double gw = logged ? 44 : 112;
+        vR(g_wuiDyTopGroup, "setFrame:",
+           RECT(W - 14 - gw, safeTop + 10, gw, 44));
+        if (g_wuiDyTopLogin) {
+            vBool(g_wuiDyTopLogin, "setHidden:", logged ? 1 : 0);
+            vR(g_wuiDyTopLogin, "setFrame:", RECT(2, 2, 62, 40));
+        }
+        if (g_wuiDyTopDivider) {
+            vBool(g_wuiDyTopDivider, "setHidden:", logged ? 1 : 0);
+            vR(g_wuiDyTopDivider, "setFrame:", RECT(66, 11, 0.5, 22));
+        }
+        if (g_wuiDyTopMore)
+            vR(g_wuiDyTopMore, "setFrame:",
+               RECT(gw - 42, 2, 40, 40));
+    }
+    if (g_wuiDyTopClose)
+        vR(g_wuiDyTopClose, "setFrame:",
+           RECT(W - 58, safeTop + 10, 44, 44));
+    /* 底部居中悬浮栏:不贴边,四槽图标上文字下,发布为主题圆钮 */
+    double barW = W - 28 > 372 ? 372 : W - 28;
+    double barH = 70, barY = H - safeBottom - barH - 12;
+    if (g_wuiDyBottomBar) {
+        vR(g_wuiDyBottomBar, "setFrame:",
+           RECT((W - barW) / 2, barY, barW, barH));
+        id_t subs = respondsTo(g_wuiDyBottomBar, "subviews")
+                    ? m0(g_wuiDyBottomBar, "subviews") : NULL;
+        unsigned long n = subs ? countOf(subs) : 0;
+        int slot = 0;
+        for (unsigned long i = 0; i < n; i++) {
+            id_t b = atIndex(subs, i);
+            if (!b || !isKindOf(b, "UIButton")) continue;
+            double bw = barW / 4.0;
+            vR(b, "setFrame:", RECT(slot * bw + 3, 4, bw - 6, barH - 8));
+            id_t bsubs = respondsTo(b, "subviews")
+                         ? m0(b, "subviews") : NULL;
+            unsigned long bn = bsubs ? countOf(bsubs) : 0;
+            for (unsigned long k = 0; k < bn; k++) {
+                id_t sv2 = atIndex(bsubs, k);
+                if (!sv2 || !respondsTo(sv2, "tag")) continue;
+                long tg = (long)mLL(sv2, "tag");
+                if (tg == 7198)
+                    vR(sv2, "setFrame:",
+                       RECT(0, barH - 28, bw - 6, 16));
+                else if (tg == 7199)
+                    vR(sv2, "setFrame:",
+                       RECT((bw - 6 - 38) / 2, 2, 38, 38));
+            }
+            slot++;
+        }
+    }
+    if (g_wuiDyHint) {
+        double hw = W - 72 > 320 ? 320 : W - 72;
+        vR(g_wuiDyHint, "setFrame:",
+           RECT((W - hw) / 2, barY - 44, hw, 32));
+    }
+    wuiDyProgressLayout443();
+    if (g_wuiDyPageBar) {
+        /* 整页模式悬浮胶囊顶栏,与推荐流顶部同高同边距 */
+        vR(g_wuiDyPageBar, "setFrame:",
+           RECT(12, safeTop + 8, W - 24, 52));
+        id_t subs = respondsTo(g_wuiDyPageBar, "subviews")
+                    ? m0(g_wuiDyPageBar, "subviews") : NULL;
+        unsigned long n = subs ? countOf(subs) : 0;
+        for (unsigned long i = 0; i < n; i++) {
+            id_t v = atIndex(subs, i);
+            if (!v || !respondsTo(v, "tag")) continue;
+            long tag = (long)mLL(v, "tag");
+            if (tag == DY_TAG_PAGE_BACK)
+                vR(v, "setFrame:", RECT(6, 6, 74, 40));
+            else if (tag == DY_TAG_PAGE_REFRESH)
+                vR(v, "setFrame:", RECT(W - 24 - 92, 6, 40, 40));
+            else if (tag == DY_TAG_PAGE_SWITCH)
+                vR(v, "setFrame:", RECT(W - 24 - 48, 6, 42, 40));
+        }
+        if (g_wuiDyPageTitle)
+            vR(g_wuiDyPageTitle, "setFrame:",
+               RECT(86, 11, W - 24 - 186, 30));
+    }
+    if (g_wuiDyLoading) {
+        vR(g_wuiDyLoading, "setFrame:", RECT(0, 0, W, H));
+        double cw = 252, ch = 196;
+        if (g_wuiDyLoadingCard)
+            vR(g_wuiDyLoadingCard, "setFrame:",
+               RECT((W - cw) / 2, (H - ch) / 2, cw, ch));
+        if (g_wuiDySpinner)
+            vR(g_wuiDySpinner, "setFrame:",
+               RECT((cw - 44) / 2, 26, 44, 44));
+        if (g_wuiDyLoadingLabel)
+            vR(g_wuiDyLoadingLabel, "setFrame:",
+               RECT(20, 80, cw - 40, 52));
+        if (g_wuiDyRetry)
+            vR(g_wuiDyRetry, "setFrame:",
+               RECT((cw - 132) / 2, ch - 58, 132, 44));
+    }
+    if (g_wuiDyToast)
+        vR(g_wuiDyToast, "setFrame:",
+           RECT(52, barY - 92, W - 104, 44));
+    if (g_wuiDyMenuDim) vR(g_wuiDyMenuDim, "setFrame:", RECT(0, 0, W, H));
+    if (g_wuiDyMenuSheet && g_wuiDyMenuKind[0]) {
+        CGRect_t sf = frameOf(g_wuiDyMenuSheet);
+        double sh = sf.size.h > 0 ? sf.size.h : 400;
+        vR(g_wuiDyMenuSheet, "setFrame:",
+           RECT(12, H - safeBottom - sh - 12, W - 24, sh));
+        if (g_wuiDyMenuGrabber)
+            vR(g_wuiDyMenuGrabber, "setFrame:",
+               RECT((W - 24 - 38) / 2, 9, 38, 5));
+        if (g_wuiDyMenuTitle)
+            vR(g_wuiDyMenuTitle, "setFrame:", RECT(22, 22, W - 68, 28));
+        if (g_wuiDyMenuSub)
+            vR(g_wuiDyMenuSub, "setFrame:", RECT(22, 50, W - 68, 20));
+        id_t subs = respondsTo(g_wuiDyMenuSheet, "subviews")
+                    ? m0(g_wuiDyMenuSheet, "subviews") : NULL;
+        unsigned long n = subs ? countOf(subs) : 0;
+        int row = 0;
+        for (unsigned long i = 0; i < n; i++) {
+            id_t b = atIndex(subs, i);
+            if (!b || !isKindOf(b, "UIButton")) continue;
+            vR(b, "setFrame:",
+               RECT(14, 82 + row * 54, W - 52, 48));
+            row++;
+        }
+    }
+    g_wuiDyLayoutW443 = W;
+    g_wuiDyLayoutH443 = H;
+    g_wuiDyLayoutMode443 = g_wuiDyMode;
+    g_wuiDyLayoutLogin443 = g_wuiDyLogin;
+}
+static void wuiDyLayoutIfChanged443(void) {
+    if (!g_wuiDyBox) return;
+    CGRect_t rf = g_rootView ? frameOf(g_rootView) : screenBounds();
+    if (rf.size.w <= 0 || rf.size.h <= 0) rf = screenBounds();
+    if (rf.size.w == g_wuiDyLayoutW443 &&
+        rf.size.h == g_wuiDyLayoutH443 &&
+        g_wuiDyMode == g_wuiDyLayoutMode443 &&
+        g_wuiDyLogin == g_wuiDyLayoutLogin443)
+        return; /* 尺寸/mode/login 未变:tick 跳过全量 layout */
+    wuiDouyinLayout();
+}
+static void wuiDySetMode(int mode, const char *title) {
+    g_wuiDyMode = mode;
+    if (title && title[0]) {
+        snprintf(g_wuiDyPageTitleText, sizeof(g_wuiDyPageTitleText),
+                 "%s", title);
+        wuiDySetText(g_wuiDyPageTitle, title);
+    }
+    wuiDouyinLayout();
+    wuiDouyinChrome(mode == DY_MODE_FEED, mode == DY_MODE_FEED);
+}
+/* 点击验证异步结果:JS 派发后短时验证,pending 的等 cmdResult
+   回执(gen 关联),1.6s 未回执报 unconfirmed,不假报 ok */
+static void (^g_wuiDyCmdDone443[8])(const char *result);
+static int g_wuiDyCmdGen443[8];
+static int g_wuiDyCmdNext443;
+static void wuiDyCmdResolve443(int gen, const char *result) {
+    for (int i = 0; i < 8; i++) {
+        if (g_wuiDyCmdGen443[i] != gen || !g_wuiDyCmdDone443[i])
+            continue;
+        void (^done)(const char *) = g_wuiDyCmdDone443[i];
+        g_wuiDyCmdDone443[i] = NULL;
+        g_wuiDyCmdGen443[i] = 0;
+        done(result ? result : "unconfirmed");
+        _Block_release(done);
+        return;
+    }
+}
+static void wuiDouyinCommand(const char *cmd,
+                             void (^done)(const char *result)) {
+    if (!g_wuiDyWeb || !cmd) {
+        if (done) done("missing");
+        return;
+    }
+    int gen = ++g_wuiDyCmdNext443;
+    if (gen <= 0) gen = g_wuiDyCmdNext443 = 1;
+    int slot = gen % 8;
+    if (g_wuiDyCmdDone443[slot]) {
+        /* 槽位被占:旧命令按未确认了结,不丢回调 */
+        void (^old)(const char *) = g_wuiDyCmdDone443[slot];
+        g_wuiDyCmdDone443[slot] = NULL;
+        g_wuiDyCmdGen443[slot] = 0;
+        old("unconfirmed");
+        _Block_release(old);
+    }
+    if (done) {
+        g_wuiDyCmdDone443[slot] = _Block_copy(done);
+        g_wuiDyCmdGen443[slot] = gen;
+        dispatch_after(dispatch_time(0, 1600LL * 1000000LL),
+                       (void *)&_dispatch_main_q, ^{
+            wuiDyCmdResolve443(gen, "unconfirmed");
+        });
+    }
+    char js[192];
+    snprintf(js, sizeof(js),
+             "window.__idDyCmd?window.__idDyCmd('%s',%d):'missing'",
+             cmd, gen);
+    void (^h)(id_t, id_t) = ^(id_t res, id_t err) {
+        (void)err;
+        const char *r = utf8(res);
+        if (!r || !r[0]) r = "missing";
+        if (!strcmp(r, "pending")) return; /* 等 cmdResult 验证回执 */
+        wuiDyCmdResolve443(gen, r);
+    };
+    ((void (*)(id_t, SEL_T, id_t, void *))objc_msgSend)(
+        g_wuiDyWeb, S("evaluateJavaScript:completionHandler:"),
+        ns(js), _Block_copy(h));
+}
+static void wuiDyLoadURL(const char *url) {
+    if (!g_wuiDyWeb || !url || !url[0]) return;
+    id_t u = m1(K("NSURL"), "URLWithString:", ns(url));
+    id_t req = u ? m1(K("NSURLRequest"), "requestWithURL:", u) : NULL;
+    if (req) v1(g_wuiDyWeb, "loadRequest:", req);
+}
+static void wuiDyGuardLeave(void (^action)(void));
+static void wuiDouyinLoadNow(const char *url, int mode,
+                             const char *title) {
+    if (!url) return;
+    int creator = strstr(url, "creator.douyin.com") != NULL;
+    if (g_wuiDyWeb && respondsTo(g_wuiDyWeb, "setCustomUserAgent:"))
+        v1(g_wuiDyWeb, "setCustomUserAgent:", ns(creator
+            ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+              "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+              "Version/18.0 Safari/605.1.15"
+            : "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
+              "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+              "Version/18.0 Mobile/15E148 Safari/604.1"));
+    id_t cfgNow = g_wuiDyWeb && respondsTo(g_wuiDyWeb, "configuration")
+                  ? m0(g_wuiDyWeb, "configuration") : NULL;
+    id_t prefsNow = cfgNow &&
+        respondsTo(cfgNow, "defaultWebpagePreferences")
+        ? m0(cfgNow, "defaultWebpagePreferences") : NULL;
+    if (prefsNow && respondsTo(prefsNow, "setPreferredContentMode:"))
+        v1Long(prefsNow, "setPreferredContentMode:", creator ? 2 : 1);
+    snprintf(g_wuiDyRoute, sizeof(g_wuiDyRoute), "%s", url);
+    g_wuiDyPanel[0] = 0;
+    wuiDySetMode(mode, title);
+    if (mode == DY_MODE_PAGE || !g_wuiDyReady)
+        wuiDyLoading(1, mode == DY_MODE_PAGE ? "正在打开…" : "正在打开抖音…", 0);
+    int gen = ++g_wuiDyLoadGen;
+    dispatch_after(dispatch_time(0, 16000LL * 1000000LL),
+                   (void *)&_dispatch_main_q, ^{
+        if (gen == g_wuiDyLoadGen && g_wuiDyVisible &&
+            g_wuiDyLoadingOn &&
+            (g_wuiDyMode == DY_MODE_PAGE || !g_wuiDyReady))
+            wuiDyLoading(1, "抖音打开得有点慢，检查网络后重试。", 1);
+    });
+    wuiDyLoadURL(url);
+    crumbLog("webui douyin load mode=%d route=%s webui.douyin",
+             mode, url);
+}
+static void wuiDouyinLoad(const char *url, int mode, const char *title) {
+    if (!url) return;
+    if (strstr(g_wuiDyRoute, "creator") && strcmp(g_wuiDyRoute, url)) {
+        char *urlCopy = wuiDup(url);
+        char *titleCopy = wuiDup(title ? title : "");
+        wuiDyGuardLeave(^{
+            wuiDouyinLoadNow(urlCopy, mode, titleCopy);
+            free(urlCopy);
+            free(titleCopy);
+        });
+        return;
+    }
+    wuiDouyinLoadNow(url, mode, title);
+}
+static void wuiDyConfirmLeave443(int unknown, void (^action)(void),
+                                 void (^cancel)(void)) {
+    id_t host = wuiTopPresenter();
+    id_t cls = K("UIAlertController");
+    id_t actCls = K("UIAlertAction");
+    if (!host || !cls || !actCls || wuiPresenterBusy(host)) {
+        /* 确认框弹不出:留在原页不直接离开(fail-closed) */
+        wuiDouyinToast(unknown ? "没确认上传状态，先留在发布页"
+                               : "正在上传或发布，先等它完成");
+        if (cancel) cancel();
+        return;
+    }
+    id_t alert = ((id_t (*)(id_t, SEL_T, id_t, id_t, long))objc_msgSend)(
+        cls, S("alertControllerWithTitle:message:preferredStyle:"),
+        ns(unknown ? "没确认上传状态" : "正在上传或发布"),
+        ns(unknown ? "没能确认有没有未发布草稿，现在离开可能丢草稿，确定离开吗？"
+                   : "现在离开可能中断当前作品，确定离开吗？"), 1L);
+    void (^yesH)(id_t) = ^(id_t a) {
+        (void)a;
+        if (action) action();
+    };
+    void (^noH)(id_t) = ^(id_t a) {
+        (void)a;
+        if (cancel) cancel();
+    };
+    id_t yes = ((id_t (*)(id_t, SEL_T, id_t, long, void *))objc_msgSend)(
+        actCls, S("actionWithTitle:style:handler:"),
+        ns("离开"), 2L, _Block_copy(yesH));
+    id_t no = ((id_t (*)(id_t, SEL_T, id_t, long, void *))objc_msgSend)(
+        actCls, S("actionWithTitle:style:handler:"),
+        ns("继续发布"), 1L, _Block_copy(noH));
+    if (alert && yes && no) {
+        v1(alert, "addAction:", no);
+        v1(alert, "addAction:", yes);
+        vPresent(host, "presentViewController:animated:completion:",
+                 alert, 1);
+    } else {
+        wuiDouyinToast("没确认上传状态，先留在发布页");
+        if (cancel) cancel();
+    }
+}
+static void wuiDyGuardLeave(void (^action)(void)) {
+    if (!strstr(g_wuiDyRoute, "creator")) {
+        if (action) action(); /* 普通推荐页不拦 */
+        return;
+    }
+    wuiDouyinCommand("checkLeave", ^(const char *result) {
+        if (result && !strcmp(result, "ok")) {
+            if (action) action();
+            return;
+        }
+        /* busy 或桥无响应/未确认:创作者页 fail-closed 先确认 */
+        int unknown = !(result && !strcmp(result, "busy"));
+        wuiDyConfirmLeave443(unknown, action, NULL);
+    });
+}
+static void wuiDyReturnFeed(void) {
+    wuiDyGuardLeave(^{
+        g_wuiDyPanel[0] = 0;
+        if (g_wuiDyWeb && mBool0(g_wuiDyWeb, "canGoBack")) {
+            if (respondsTo(g_wuiDyWeb, "setCustomUserAgent:"))
+                v1(g_wuiDyWeb, "setCustomUserAgent:",
+                   ns("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
+                      "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                      "Version/18.0 Mobile/15E148 Safari/604.1"));
+            wuiDySetMode(DY_MODE_FEED, "推荐");
+            v0(g_wuiDyWeb, "goBack");
+            dispatch_after(dispatch_time(0, 700LL * 1000000LL),
+                           (void *)&_dispatch_main_q, ^{
+                wuiDouyinCommand("immersive", NULL);
+                wuiDouyinCommand("resume", NULL);
+            });
+        } else {
+            wuiDouyinLoad("https://www.douyin.com/?recommend=1",
+                          DY_MODE_FEED, "推荐");
+        }
+    });
+}
+static void wuiDyOfficial(int on) {
+    wuiDouyinCommand(on ? "official" : "immersive",
+                     ^(const char *result) {
+        (void)result;
+        wuiDySetMode(on ? DY_MODE_OFFICIAL : DY_MODE_FEED,
+                     on ? "官方界面" : "推荐");
+        if (!on) wuiDouyinCommand("resume", NULL);
+    });
+}
+static void wuiDySearchPrompt(void) {
+    id_t host = wuiTopPresenter();
+    id_t cls = K("UIAlertController");
+    id_t actCls = K("UIAlertAction");
+    if (!host || !cls || !actCls || wuiPresenterBusy(host)) {
+        wuiDouyinToast("搜索暂时打不开");
+        return;
+    }
+    id_t alert = ((id_t (*)(id_t, SEL_T, id_t, id_t, long))objc_msgSend)(
+        cls, S("alertControllerWithTitle:message:preferredStyle:"),
+        ns("搜索抖音"), ns("输入关键词"), 1L);
+    if (alert && respondsTo(alert, "addTextFieldWithConfigurationHandler:")) {
+        void (^cfg)(id_t) = ^(id_t tf) {
+            if (respondsTo(tf, "setPlaceholder:"))
+                v1(tf, "setPlaceholder:", ns("视频、用户或话题"));
+            if (respondsTo(tf, "setReturnKeyType:"))
+                v1Long(tf, "setReturnKeyType:", 9);
+        };
+        ((void (*)(id_t, SEL_T, void *))objc_msgSend)(
+            alert, S("addTextFieldWithConfigurationHandler:"),
+            _Block_copy(cfg));
+    }
+    void (^yesH)(id_t) = ^(id_t a) {
+        (void)a;
+        id_t fields = alert && respondsTo(alert, "textFields")
+                      ? m0(alert, "textFields") : NULL;
+        id_t tf = fields && countOf(fields) ? atIndex(fields, 0) : NULL;
+        const char *q = tf && respondsTo(tf, "text")
+                        ? utf8(m0(tf, "text")) : "";
+        if (!q || !q[0]) return;
+        id_t cs = m1(K("NSCharacterSet"),
+                     "characterSetWithCharactersInString:",
+                     ns("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                        "0123456789-._~"));
+        id_t enc = cs ? m1(ns(q),
+            "stringByAddingPercentEncodingWithAllowedCharacters:", cs) : NULL;
+        const char *e = utf8(enc);
+        if (!e || !e[0]) return;
+        char url[1024];
+        snprintf(url, sizeof(url), "https://www.douyin.com/search/%s", e);
+        wuiDouyinLoad(url, DY_MODE_PAGE, "搜索");
+    };
+    id_t yes = ((id_t (*)(id_t, SEL_T, id_t, long, void *))objc_msgSend)(
+        actCls, S("actionWithTitle:style:handler:"),
+        ns("搜索"), 0L, _Block_copy(yesH));
+    id_t no = ((id_t (*)(id_t, SEL_T, id_t, long, void *))objc_msgSend)(
+        actCls, S("actionWithTitle:style:handler:"),
+        ns("取消"), 1L, NULL);
+    if (alert && yes && no) {
+        v1(alert, "addAction:", no);
+        v1(alert, "addAction:", yes);
+        vPresent(host, "presentViewController:animated:completion:",
+                 alert, 1);
+    }
+}
+static void wuiDyCopyLink(void) {
+    const char *url = g_wuiDyVideoUrl[0] ? g_wuiDyVideoUrl
+                                         : "https://www.douyin.com/";
+    id_t pb = m0(K("UIPasteboard"), "generalPasteboard");
+    if (pb && respondsTo(pb, "setString:"))
+        v1(pb, "setString:", ns(url));
+    wuiDouyinToast("链接已复制");
+    wuiDyHaptic();
+}
+static void wuiDySystemShare(void) {
+    const char *urlText = g_wuiDyVideoUrl[0] ? g_wuiDyVideoUrl
+                                             : "https://www.douyin.com/";
+    id_t url = m1(K("NSURL"), "URLWithString:", ns(urlText));
+    id_t items = m0(K("NSMutableArray"), "array");
+    if (items && url) v1(items, "addObject:", url);
+    id_t cls = K("UIActivityViewController");
+    id_t host = wuiTopPresenter();
+    if (!cls || !host || !items || !countOf(items)) {
+        wuiDyCopyLink();
+        return;
+    }
+    id_t vc = m2(m0(cls, "alloc"),
+                 "initWithActivityItems:applicationActivities:",
+                 items, NULL);
+    if (!vc) { wuiDyCopyLink(); return; }
+    if (respondsTo(vc, "popoverPresentationController")) {
+        id_t pop = m0(vc, "popoverPresentationController");
+        if (pop && respondsTo(pop, "setSourceView:"))
+            v1(pop, "setSourceView:", g_wuiDyBox);
+    }
+    vPresent(host, "presentViewController:animated:completion:", vc, 1);
+}
+static void wuiDouyinOpenKind(const char *kind) {
+    if (!kind || !g_wuiDyWeb) return;
+    wuiDyHaptic();
+    if (!strcmp(kind, "comments") || !strcmp(kind, "comment")) {
+        wuiDouyinCommand("comment", ^(const char *result) {
+            if (!result || strcmp(result, "ok")) {
+                wuiDouyinToast(result &&
+                    !strcmp(result, "unconfirmed")
+                    ? "评论没打开，已恢复官方界面"
+                    : "评论入口没找到，已恢复官方界面");
+                wuiDyOfficial(1);
+            }
+        });
+    } else if (!strcmp(kind, "share")) {
+        wuiDouyinMenu("share");
+    } else if (!strcmp(kind, "message")) {
+        wuiDouyinLoad("https://www.douyin.com/chat",
+                      DY_MODE_PAGE, "私信");
+    } else if (!strcmp(kind, "create")) {
+        wuiDouyinLoad(
+            "https://creator.douyin.com/creator-micro/content/upload",
+            DY_MODE_PAGE, "发布视频");
+    } else if (!strcmp(kind, "createImage")) {
+        wuiDouyinLoad(
+            "https://creator.douyin.com/creator-micro/content/upload?default-tab=3",
+            DY_MODE_PAGE, "发布图文");
+    } else if (!strcmp(kind, "login")) {
+        if (g_wuiDyLogin == 1) {
+            wuiDouyinOpenKind("profile");
+            return;
+        }
+        wuiDouyinCommand("login", ^(const char *result) {
+            if (!result || strcmp(result, "ok")) {
+                wuiDouyinToast(result &&
+                    !strcmp(result, "unconfirmed")
+                    ? "登录没打开，已恢复官方界面"
+                    : "登录入口没找到，已恢复官方界面");
+                wuiDyOfficial(1);
+            }
+        });
+    } else if (!strcmp(kind, "profile")) {
+        snprintf(g_wuiDyPageTitleText, sizeof(g_wuiDyPageTitleText),
+                 "%s", "我的主页");
+        wuiDySetText(g_wuiDyPageTitle, "我的主页");
+        wuiDouyinCommand("profile", ^(const char *result) {
+            if (!result || strcmp(result, "ok")) wuiDyOfficial(1);
+        });
+    } else if (!strcmp(kind, "search")) {
+        wuiDySearchPrompt();
+    }
+}
+static void wuiDyMenuClose(void) {
+    int wasOpen = g_wuiDyMenuKind[0] != 0;
+    g_wuiDyMenuKind[0] = 0;
+    if (!wasOpen) {
+        if (g_wuiDyMenuDim) vBool(g_wuiDyMenuDim, "setHidden:", 1);
+        if (g_wuiDyMenuSheet) vBool(g_wuiDyMenuSheet, "setHidden:", 1);
+    } else {
+        if (g_wuiDyMenuDim)
+            wuiAnimView(g_wuiDyMenuDim, CE_ANIM_CLOSE, 1.0,
+                        (CGAffine_t){1, 0, 0, 1, 0, 0}, 0.0, ^{
+                if (!g_wuiDyMenuKind[0] && g_wuiDyMenuDim)
+                    vBool(g_wuiDyMenuDim, "setHidden:", 1);
+            });
+        if (g_wuiDyMenuSheet)
+            wuiAnimView(g_wuiDyMenuSheet, CE_ANIM_CLOSE, 1.0,
+                        (CGAffine_t){0.97, 0, 0, 0.97, 0, 40.0},
+                        0.0, ^{
+                if (!g_wuiDyMenuKind[0] && g_wuiDyMenuSheet)
+                    vBool(g_wuiDyMenuSheet, "setHidden:", 1);
+            });
+    }
+    if (g_wuiDyMode == DY_MODE_FEED) wuiDouyinChrome(1, 1);
+}
+static void wuiDouyinMenu(const char *kind) {
+    if (!kind || !g_wuiDyMenuSheet) return;
+    snprintf(g_wuiDyMenuKind, sizeof(g_wuiDyMenuKind), "%s", kind);
+    int share = !strcmp(kind, "share");
+    const char *titlesShare[] = {
+        "官方分享", "复制链接", "系统分享", "私信好友",
+        "打开官方视频页", "取消", NULL };
+    const char *iconsShare[] = {
+        "square.and.arrow.up", "link", "person.2",
+        "bubble.left.and.bubble.right", "play.rectangle", "xmark" };
+    const char *titlesMore[] = {
+        "搜索", "我的主页", "私信", "发布视频", "发布图文",
+        "创作者中心", "作品管理", "精选",
+        g_wuiDyMode == DY_MODE_OFFICIAL ? "沉浸模式" : "恢复官方界面",
+        "刷新推荐", "取消", NULL };
+    const char *iconsMore[] = {
+        "magnifyingglass", "person.crop.circle",
+        "bubble.left.and.bubble.right", "video.badge.plus",
+        "photo.badge.plus", "wand.and.stars", "rectangle.stack",
+        "sparkles", "rectangle.inset.filled", "arrow.clockwise",
+        "xmark" };
+    const char **titles = share ? titlesShare : titlesMore;
+    const char **icons = share ? iconsShare : iconsMore;
+    int n = 0;
+    while (titles[n]) n++;
+    wuiDySetText(g_wuiDyMenuTitle, share ? "分享这条视频" : "抖音");
+    wuiDySetText(g_wuiDyMenuSub,
+                 share ? "选一种方式发出去" : "推荐、私信、评论与发布都在这里");
+    id_t subs = respondsTo(g_wuiDyMenuSheet, "subviews")
+                ? m0(g_wuiDyMenuSheet, "subviews") : NULL;
+    unsigned long oldN = subs ? countOf(subs) : 0;
+    for (long i = (long)oldN - 1; i >= 0; i--) {
+        id_t v = atIndex(subs, (unsigned long)i);
+        if (v && isKindOf(v, "UIButton")) v0(v, "removeFromSuperview");
+    }
+    CGRect_t sf = frameOf(g_wuiDyMenuSheet);
+    double W = sf.size.w > 0 ? sf.size.w + 24 : screenBounds().size.w;
+    for (int i = 0; i < n; i++) {
+        int cancel = i == n - 1;
+        id_t b = initFrame(C("UIButton"),
+                           RECT(14, 82 + i * 54, W - 52, 48));
+        if (!b) continue;
+        v1(b, "setBackgroundColor:",
+           cancel ? m0(K("UIColor"), "clearColor") : ceSoft());
+        roundView(b, 16);
+        vBool(b, "setClipsToBounds:", 1);
+        /* 左图标圆 + 标题 + 右箭头,整行可点 */
+        id_t disc = initFrame(C("UIView"), RECT(10, 8, 32, 32));
+        if (disc) {
+            v1(disc, "setBackgroundColor:",
+               cancel ? ceSoft() : tinted(ceAccent(), 0.14));
+            roundView(disc, 16);
+            vBool(disc, "setUserInteractionEnabled:", 0);
+            v1(b, "addSubview:", disc);
+            id_t iv = initFrame(C("UIImageView"), RECT(7, 7, 18, 18));
+            if (iv) {
+                v1(iv, "setImage:", sfSymbol(icons[i], 15.0));
+                v1(iv, "setTintColor:",
+                   cancel ? ceMuted() : ceAccent());
+                v1Long(iv, "setContentMode:", 4);
+                vBool(iv, "setUserInteractionEnabled:", 0);
+                v1(disc, "addSubview:", iv);
+            }
+        }
+        id_t tl = wuiDyLabel(b, RECT(54, 0, W - 52 - 88, 48),
+                             titles[i], 15.5, 0.32,
+                             cancel ? ceMuted() : ceInk(), 0, 1);
+        (void)tl;
+        if (!cancel) {
+            id_t ch = initFrame(C("UIImageView"),
+                                RECT(W - 52 - 30, 16, 16, 16));
+            if (ch) {
+                v1(ch, "setImage:", sfSymbol("chevron.right", 12.0));
+                v1(ch, "setTintColor:", ceMuted());
+                v1Long(ch, "setContentMode:", 4);
+                vBool(ch, "setUserInteractionEnabled:", 0);
+                v1(b, "addSubview:", ch);
+            }
+        }
+        mLong(b, "setTag:", DY_TAG_MENU_ROW + i);
+        v1(b, "setAccessibilityLabel:", ns(titles[i]));
+        id_t bridge = wuiDouyinBridgeEnsure();
+        if (bridge) {
+            vTarget(b, "addTarget:action:forControlEvents:", bridge,
+                    S("wuiDouyinButton:"), BTN_EVENT_TOUCH_UP);
+            vTarget(b, "addTarget:action:forControlEvents:", bridge,
+                    S("wuiDouyinPressDown:"), 1UL);
+            vTarget(b, "addTarget:action:forControlEvents:", bridge,
+                    S("wuiDouyinPressUp:"), 64UL | 128UL | 256UL);
+        }
+        v1(g_wuiDyMenuSheet, "addSubview:", b);
+        /* 行依次升起,取消行最后落定 */
+        CGAffine_t rfrom = {0.97, 0, 0, 0.97, 0, 14.0};
+        ((void (*)(id_t, SEL_T, CGAffine_t))objc_msgSend)(
+            b, S("setTransform:"), rfrom);
+        mD(b, "setAlpha:", 0.0);
+        id_t rowCopy = b;
+        dispatch_after(dispatch_time(0, (30L + i * 35L) * 1000000LL),
+                       (void *)&_dispatch_main_q, ^{
+            CGAffine_t rto = {1, 0, 0, 1, 0, 0};
+            wuiAnimView(rowCopy, 0.36, 0.62, rto, 1.0, NULL);
+        });
+    }
+    double sh = 82 + n * 54 + 4;
+    vR(g_wuiDyMenuSheet, "setFrame:", RECT(12, 0, W - 24, sh));
+    vBool(g_wuiDyMenuDim, "setHidden:", 0);
+    mD(g_wuiDyMenuDim, "setAlpha:", 0.0);
+    wuiAnimView(g_wuiDyMenuDim, CE_ANIM_OPEN, 1.0,
+                (CGAffine_t){1, 0, 0, 1, 0, 0}, 1.0, NULL);
+    vBool(g_wuiDyMenuSheet, "setHidden:", 0);
+    wuiDouyinLayout();
+    if (g_wuiDyBox) {
+        v1(g_wuiDyBox, "bringSubviewToFront:", g_wuiDyMenuDim);
+        v1(g_wuiDyBox, "bringSubviewToFront:", g_wuiDyMenuSheet);
+    }
+    CGAffine_t from = {0.96, 0, 0, 0.96, 0, 36.0};
+    CGAffine_t to = {1, 0, 0, 1, 0, 0};
+    ((void (*)(id_t, SEL_T, CGAffine_t))objc_msgSend)(
+        g_wuiDyMenuSheet, S("setTransform:"), from);
+    mD(g_wuiDyMenuSheet, "setAlpha:", 0.0);
+    wuiAnimView(g_wuiDyMenuSheet, CE_ANIM_OPEN, CE_DAWN_DAMPING,
+                to, 1.0, NULL);
+}
+static void wuiDyMenuRow(long row) {
+    int share = !strcmp(g_wuiDyMenuKind, "share");
+    wuiDyMenuClose();
+    if (share) {
+        if (row == 0) {
+            wuiDouyinCommand("share", ^(const char *result) {
+                if (!result || strcmp(result, "ok")) {
+                    wuiDouyinToast("官方分享没打开，可复制链接分享");
+                    wuiDouyinMenu("share");
+                }
+            });
+        } else if (row == 1) wuiDyCopyLink();
+        else if (row == 2) wuiDySystemShare();
+        else if (row == 3) wuiDouyinOpenKind("message");
+        else if (row == 4 && g_wuiDyVideoUrl[0])
+            wuiDouyinLoad(g_wuiDyVideoUrl, DY_MODE_FEED, "推荐");
+        return;
+    }
+    if (row == 0) wuiDySearchPrompt();
+    else if (row == 1) wuiDouyinOpenKind("profile");
+    else if (row == 2) wuiDouyinOpenKind("message");
+    else if (row == 3) wuiDouyinOpenKind("create");
+    else if (row == 4) wuiDouyinOpenKind("createImage");
+    else if (row == 5)
+        wuiDouyinLoad("https://creator.douyin.com",
+                      DY_MODE_PAGE, "创作者中心");
+    else if (row == 6)
+        wuiDouyinLoad(
+            "https://creator.douyin.com/creator-micro/content/manage",
+            DY_MODE_PAGE, "作品管理");
+    else if (row == 7)
+        wuiDouyinLoad("https://www.douyin.com/jingxuan",
+                      DY_MODE_PAGE, "精选");
+    else if (row == 8)
+        wuiDyOfficial(g_wuiDyMode != DY_MODE_OFFICIAL);
+    else if (row == 9)
+        wuiDouyinLoad("https://www.douyin.com/?recommend=1",
+                      DY_MODE_FEED, "推荐");
+}
+static void wuiDyPause(int suspend) {
+    if (!g_wuiDyWeb) return;
+    wuiDouyinCommand("pause", NULL);
+    if (respondsTo(g_wuiDyWeb, "pauseAllMediaPlaybackWithCompletionHandler:"))
+        ((void (*)(id_t, SEL_T, void *))objc_msgSend)(
+            g_wuiDyWeb, S("pauseAllMediaPlaybackWithCompletionHandler:"),
+            NULL);
+    if (respondsTo(g_wuiDyWeb,
+                   "setAllMediaPlaybackSuspended:completionHandler:"))
+        ((void (*)(id_t, SEL_T, signed char, void *))objc_msgSend)(
+            g_wuiDyWeb,
+            S("setAllMediaPlaybackSuspended:completionHandler:"),
+            suspend ? 1 : 0, NULL);
+}
+static void wuiDouyinHideNow(void) {
+    if (!g_wuiDyBox) return;
+    wuiDyMenuClose();
+    wuiDyPause(1);
+    g_wuiDyVisible = 0;
+    int gen = ++g_wuiDyGen;
+    id_t box = g_wuiDyBox;
+    vBool(box, "setUserInteractionEnabled:", 0);
+    CGAffine_t tr = {0.97, 0, 0, 0.97, 0, 32.0};
+    wuiAnimView(box, CE_ANIM_CLOSE, 1.0, tr, 0.0, ^{
+        if (gen == g_wuiDyGen && box == g_wuiDyBox && !g_wuiDyVisible)
+            vBool(box, "setHidden:", 1);
+    });
+}
+static void wuiDouyinClose(void) {
+    wuiDyGuardLeave(^{ wuiDouyinHideNow(); });
+    crumbLog("webui douyin 收起 webui.douyin");
+}
+static void wuiDouyinSwitchAI(void) {
+    wuiDyGuardLeave(^{ wuiDouyinSwitchAINow(); });
+}
+static void wuiDouyinSwitchAINow(void) {
+    if (!g_wuiDyBox) return;
+    wuiDouyinHideNow();
+    int gen = g_wuiDyGen;
+    dispatch_after(dispatch_time(0, 200LL * 1000000LL),
+                   (void *)&_dispatch_main_q, ^{
+        if (gen != g_wuiDyGen || g_wuiDyVisible) return;
+        wuiEval("go('chat');openAISheet();");
+    });
+    crumbLog("webui douyin 返回切换AI webui.douyin");
+}
+static void wuiDyBack(void) {
+    if (g_wuiDyMenuKind[0]) { wuiDyMenuClose(); return; }
+    if (g_wuiDyMode == DY_MODE_PANEL) {
+        wuiDouyinCommand("closePanel", ^(const char *result) {
+            (void)result;
+            g_wuiDyPanel[0] = 0;
+            wuiDySetMode(DY_MODE_FEED, "推荐");
+            wuiDouyinCommand("resume", NULL);
+        });
+        return;
+    }
+    if (g_wuiDyMode == DY_MODE_PAGE ||
+        g_wuiDyMode == DY_MODE_OFFICIAL) {
+        if (strstr(g_wuiDyRoute, "/chat")) {
+            wuiDouyinCommand("chatBack", ^(const char *result) {
+                if (!result || strcmp(result, "ok")) wuiDyReturnFeed();
+            });
+        } else if (g_wuiDyMode == DY_MODE_OFFICIAL) {
+            wuiDyOfficial(0);
+        } else wuiDyReturnFeed();
+        return;
+    }
+    wuiDyGuardLeave(^{ wuiDouyinSwitchAINow(); });
+}
+static void wuiOnDouyinButton(id_t self, SEL_T cmd, id_t sender) {
+    (void)self; (void)cmd;
+    long tag = sender && respondsTo(sender, "tag")
+               ? (long)mLL(sender, "tag") : 0;
+    if (tag >= DY_TAG_MENU_ROW) {
+        wuiDyMenuRow(tag - DY_TAG_MENU_ROW);
+        return;
+    }
+    switch (tag) {
+        case DY_TAG_BACK:
+        case DY_TAG_PAGE_BACK:
+            wuiDyBack();
+            break;
+        case DY_TAG_LOGIN:
+            wuiDouyinOpenKind("login");
+            break;
+        case DY_TAG_MORE:
+            wuiDouyinMenu("more");
+            break;
+        case DY_TAG_CLOSE_PANEL:
+            wuiDyBack();
+            break;
+        case DY_TAG_MESSAGE:
+            wuiDouyinOpenKind("message");
+            break;
+        case DY_TAG_COMMENT:
+            wuiDouyinOpenKind("comments");
+            break;
+        case DY_TAG_SHARE:
+            wuiDouyinOpenKind("share");
+            break;
+        case DY_TAG_CREATE:
+            wuiDouyinOpenKind("create");
+            break;
+        case DY_TAG_RETRY:
+            g_wuiDyReady = 0;
+            wuiDouyinLoad(g_wuiDyRoute[0] ? g_wuiDyRoute
+                          : "https://www.douyin.com/?recommend=1",
+                          g_wuiDyMode, g_wuiDyPageTitleText);
+            break;
+        case DY_TAG_PAGE_REFRESH:
+            wuiDyGuardLeave(^{
+                if (g_wuiDyWeb && respondsTo(g_wuiDyWeb, "reload"))
+                    v0(g_wuiDyWeb, "reload");
+                wuiDyLoading(1, "正在刷新…", 0);
+            });
+            break;
+        case DY_TAG_PAGE_SWITCH:
+            wuiDyGuardLeave(^{ wuiDouyinSwitchAINow(); });
+            break;
+        case DY_TAG_MENU_DIM:
+            wuiDyMenuClose();
+            break;
+        default:
+            break;
+    }
+}
+static void wuiDyApplyState(id_t body) {
+    const char *modeK[1] = { "mode" };
+    const char *panelK[1] = { "panel" };
+    const char *routeK[1] = { "route" };
+    const char *idK[1] = { "videoId" };
+    const char *urlK[1] = { "videoUrl" };
+    const char *mode = wuiGetStr(body, modeK, 1);
+    const char *panel = wuiGetStr(body, panelK, 1);
+    const char *route = wuiGetStr(body, routeK, 1);
+    const char *vid = wuiGetStr(body, idK, 1);
+    const char *vurl = wuiGetStr(body, urlK, 1);
+    int ready = wuiGetBool(body, (const char *[]){"ready"}, 1, 0);
+    int login = wuiGetInt(body, (const char *[]){"login"}, 1, -1, NULL);
+    int playing = wuiGetBool(body, (const char *[]){"playing"}, 1, 0);
+    int wasReady = g_wuiDyReady;
+    int wasLogin = g_wuiDyLogin;
+    int wasConfirmed = g_wuiDyLoginConfirmed443;
+    if (ready) g_wuiDyReady = 1;
+    wuiDyLoginLoad443();
+    if (login == 0 || login == 1) {
+        /* 确定态才更新显示+落盘;未知不覆盖上次已知/已确认 */
+        if (g_wuiDyLogin != login || !g_wuiDyLoginConfirmed443)
+            wuiDyLoginPersist443(login);
+        g_wuiDyLogin = login;
+        g_wuiDyLoginConfirmed443 = 1;
+    }
+    g_wuiDyPlaying = playing;
+    snprintf(g_wuiDyPanel, sizeof(g_wuiDyPanel), "%s",
+             panel ? panel : "");
+    if (route && route[0] && !strstr(g_wuiDyRoute, "creator"))
+        snprintf(g_wuiDyRoute, sizeof(g_wuiDyRoute),
+                 "https://www.douyin.com%s", route);
+    if (vid) snprintf(g_wuiDyVideoId, sizeof(g_wuiDyVideoId), "%s", vid);
+    if (vurl && (!strncmp(vurl, "https://", 8) ||
+                 !strncmp(vurl, "http://", 7)))
+        snprintf(g_wuiDyVideoUrl, sizeof(g_wuiDyVideoUrl), "%s", vurl);
+    if (mode && !strcmp(mode, "panel") &&
+        g_wuiDyMode == DY_MODE_FEED)
+        wuiDySetMode(DY_MODE_PANEL, "抖音");
+    else if (mode && !strcmp(mode, "feed") &&
+             g_wuiDyMode == DY_MODE_PANEL)
+        wuiDySetMode(DY_MODE_FEED, "推荐");
+    else if (mode && !strcmp(mode, "page") &&
+             g_wuiDyMode == DY_MODE_FEED)
+        wuiDySetMode(DY_MODE_PAGE, g_wuiDyPageTitleText);
+    if (g_wuiDyReady) wuiDyLoading(0, NULL, 0);
+    if (!wasReady && g_wuiDyReady && !g_wuiDyHintShown) {
+        wuiDouyinChrome(1, 1);
+        dispatch_after(dispatch_time(0, 3400LL * 1000000LL),
+                       (void *)&_dispatch_main_q, ^{
+            g_wuiDyHintShown = 1;
+        });
+    } else if (wasLogin != g_wuiDyLogin &&
+               g_wuiDyMode == DY_MODE_FEED) {
+        wuiDouyinChrome(g_wuiDyChromeOn, g_wuiDyChromeOn);
+    }
+    if (wasConfirmed && wasLogin == 0 && login == 1)
+        wuiDouyinToast("抖音已登录"); /* 上次已知→1 不重复报 */
+    wuiDouyinLayout();
+    /* 状态低频日志:旧版只有打开/复用/返回,加载完成/登录态/
+       推荐或精选/播放状态全缺。元组(ready/login/feed/playing/
+       mode)变化才记;仅 playing 变化(刷视频 pause/play 连发)
+       5s 节流,节流期不更新已记元组,到期后下一状态补记现值 */
+    { const char *r = route ? route : "";
+      const char *feed = strstr(r, "jingxuan") ? "精选"
+          : (g_wuiDyMode == DY_MODE_FEED ? "推荐"
+          : (g_wuiDyMode == DY_MODE_PANEL ? "面板"
+          : (g_wuiDyMode == DY_MODE_OFFICIAL ? "官方" : "整页")));
+      static int logReady = -1, logLogin = -2, logPlaying = -1, logMode = -1;
+      static char logFeed[16]; static double logAt;
+      int keyChanged = g_wuiDyReady != logReady ||
+                       g_wuiDyLogin != logLogin ||
+                       g_wuiDyMode != logMode || strcmp(feed, logFeed);
+      int playChanged = playing != logPlaying;
+      double nowDy = caNow();
+      if (keyChanged || (playChanged && nowDy - logAt >= 5.0)) {
+          logReady = g_wuiDyReady; logLogin = g_wuiDyLogin;
+          logPlaying = playing; logMode = g_wuiDyMode; logAt = nowDy;
+          snprintf(logFeed, sizeof(logFeed), "%s", feed);
+          crumbLog("webui douyin 状态 ready=%d login=%d feed=%s playing=%d "
+                   "mode=%d route=%s webui.douyin",
+                   g_wuiDyReady, g_wuiDyLogin, feed, playing,
+                   g_wuiDyMode,
+                   r[0] ? r : "-");
+          if (g_wuiDyReady && !wasReady)
+              ceMemDiag("douyin就绪", 0);
+      } }
+}
+static void wuiOnDouyinMessage(id_t self, SEL_T cmd, id_t ucc, id_t msg) {
+    (void)self; (void)cmd; (void)ucc;
+    if (!msg || !respondsTo(msg, "name") ||
+        strcmp(utf8(m0(msg, "name")), "idDouyin")) return;
+    id_t frame = respondsTo(msg, "frameInfo") ? m0(msg, "frameInfo") : NULL;
+    if (!frame || !mBool0(frame, "isMainFrame")) return;
+    id_t req = respondsTo(frame, "request") ? m0(frame, "request") : NULL;
+    id_t url = req && respondsTo(req, "URL") ? m0(req, "URL") : NULL;
+    const char *host = url && respondsTo(url, "host")
+                       ? utf8(m0(url, "host")) : "";
+    if (!wuiDouyinHostAllowed(host)) return;
+    id_t body = respondsTo(msg, "body") ? m0(msg, "body") : NULL;
+    if (!body || !isKindOf(body, "NSDictionary")) return;
+    const char *typeK[1] = { "type" };
+    const char *type = wuiGetStr(body, typeK, 1);
+    if (!type) return;
+    if (!strcmp(type, "state")) {
+        wuiDyApplyState(body);
+    } else if (!strcmp(type, "progress")) {
+        id_t v = wuiGet(body, "value");
+        double p = v ? mDouble(v, "doubleValue") : 0;
+        if (p < 0) p = 0;
+        if (p > 1) p = 1;
+        g_wuiDyProgress = p;
+        wuiDyProgressLayout443(); /* 只更新进度,不全量 layout */
+    } else if (!strcmp(type, "cmdResult")) {
+        int gen = wuiGetInt(body, (const char *[]){"gen"}, 1, 0, NULL);
+        const char *resultK[1] = { "result" };
+        const char *result = wuiGetStr(body, resultK, 1);
+        if (gen > 0)
+            wuiDyCmdResolve443(gen, result ? result : "unconfirmed");
+    } else if (!strcmp(type, "leaveGuard")) {
+        /* 创作者页内导航被 JS 拦截:确认后放行原点击/跳转 */
+        wuiDyConfirmLeave443(0, ^{
+            wuiDouyinCommand("leaveProceed", NULL);
+        }, ^{
+            wuiDouyinCommand("leaveCancel", NULL);
+        });
+    } else if (!strcmp(type, "panel")) {
+        const char *kindK[1] = { "kind" };
+        const char *kind = wuiGetStr(body, kindK, 1);
+        if (kind && (!strcmp(kind, "comments") ||
+                     !strcmp(kind, "message") ||
+                     !strcmp(kind, "share") ||
+                     !strcmp(kind, "create")))
+            wuiDouyinOpenKind(kind);
+    } else if (!strcmp(type, "chromeToggle")) {
+        wuiDouyinChrome(!g_wuiDyChromeOn, !g_wuiDyChromeOn);
+    } else if (!strcmp(type, "liked")) {
+        const char *resultK[1] = { "result" };
+        const char *result = wuiGetStr(body, resultK, 1);
+        if (result && (!strcmp(result, "ok") ||
+                       !strcmp(result, "already"))) {
+            wuiDyHaptic();
+            if (!strcmp(result, "ok")) wuiDouyinToast("已点赞");
+        } else if (result && !strcmp(result, "unconfirmed"))
+            wuiDouyinToast("点赞没确认，再点一次看看");
+        else if (result && !strcmp(result, "login"))
+            wuiDouyinToast("先登录抖音再点赞");
+        else wuiDouyinToast("点赞入口没找到");
+    }
+}
+static id_t wuiOnDouyinCreateWebView(id_t self, SEL_T cmd, id_t web,
+                                     id_t cfg, id_t act, id_t features) {
+    (void)self; (void)cmd; (void)cfg; (void)features;
+    id_t req = act && respondsTo(act, "request") ? m0(act, "request") : NULL;
+    id_t url = req && respondsTo(req, "URL") ? m0(req, "URL") : NULL;
+    const char *scheme = url && respondsTo(url, "scheme")
+                         ? utf8(m0(url, "scheme")) : "";
+    const char *host = url && respondsTo(url, "host")
+                       ? utf8(m0(url, "host")) : "";
+    int httpOk = scheme && (!strcmp(scheme, "http") ||
+                            !strcmp(scheme, "https"));
+    if (httpOk && wuiDouyinHostAllowed(host)) {
+        if (web && req && respondsTo(web, "loadRequest:"))
+            v1(web, "loadRequest:", req);
+    } else if (scheme && strcmp(scheme, "about")) {
+        wuiDouyinToast("已拦截外部跳转，不跳出抖音");
+        crumbLog("webui douyin 拦截新窗口 host=%s webui.douyin",
+                 host ? host : "-");
+    }
+    return NULL;
+}
+static void wuiOnDouyinNavStart(id_t self, SEL_T cmd, id_t web, id_t nav) {
+    (void)self; (void)cmd; (void)nav;
+    if (web != g_wuiDyWeb) return;
+    if (g_wuiDyMode == DY_MODE_PAGE || !g_wuiDyReady)
+        wuiDyLoading(1, g_wuiDyMode == DY_MODE_PAGE
+                     ? "正在打开…" : "正在打开抖音…", 0);
+}
+static void wuiOnDouyinNavFinish(id_t self, SEL_T cmd, id_t web, id_t nav) {
+    (void)self; (void)cmd; (void)nav;
+    if (web != g_wuiDyWeb) return;
+    id_t url = respondsTo(web, "URL") ? m0(web, "URL") : NULL;
+    const char *u = url && respondsTo(url, "absoluteString")
+                    ? utf8(m0(url, "absoluteString")) : "";
+    if (u && u[0]) snprintf(g_wuiDyRoute, sizeof(g_wuiDyRoute), "%s", u);
+    if (g_wuiDyMode == DY_MODE_PAGE) wuiDyLoading(0, NULL, 0);
+    wuiDouyinCommand("refresh", NULL);
+    dispatch_after(dispatch_time(0, 900LL * 1000000LL),
+                   (void *)&_dispatch_main_q, ^{
+        if (g_wuiDyVisible) wuiDouyinCommand("state", NULL);
+    });
+    crumbLog("webui douyin 加载完成 route=%s mode=%d ready=%d login=%d "
+             "playing=%d webui.douyin",
+             g_wuiDyRoute, g_wuiDyMode, g_wuiDyReady, g_wuiDyLogin,
+             g_wuiDyPlaying);
+}
+static void wuiOnDouyinNavFail(id_t self, SEL_T cmd, id_t web,
+                               id_t nav, id_t err) {
+    (void)self; (void)cmd; (void)nav;
+    if (web != g_wuiDyWeb) return;
+    long code = err && respondsTo(err, "code")
+                ? (long)mLL(err, "code") : 0;
+    if (code == -999) return;
+    const char *d = err && respondsTo(err, "localizedDescription")
+                    ? utf8(m0(err, "localizedDescription")) : "";
+    crumbLog("webui douyin 加载失败 code=%ld err=%s webui.douyin",
+             code, d ? d : "-");
+    if (!g_wuiDyReady || g_wuiDyMode == DY_MODE_PAGE)
+        wuiDyLoading(1, "抖音没打开，检查网络后重试。", 1);
+    else wuiDouyinToast("页面加载失败");
+}
+static void wuiOnDouyinNavPolicy(id_t self, SEL_T cmd, id_t web,
+                                 id_t act, void *handler) {
+    (void)self; (void)cmd; (void)web;
+    int allow = 0;
+    id_t req = act && respondsTo(act, "request") ? m0(act, "request") : NULL;
+    id_t url = req && respondsTo(req, "URL") ? m0(req, "URL") : NULL;
+    const char *scheme = url && respondsTo(url, "scheme")
+                         ? utf8(m0(url, "scheme")) : "";
+    const char *host = url && respondsTo(url, "host")
+                       ? utf8(m0(url, "host")) : "";
+    id_t target = act && respondsTo(act, "targetFrame")
+                  ? m0(act, "targetFrame") : NULL;
+    int mainFrame = !target ||
+        (respondsTo(target, "isMainFrame") &&
+         mBool0(target, "isMainFrame"));
+    int httpOk = scheme && (!strcmp(scheme, "http") ||
+                            !strcmp(scheme, "https"));
+    if (!httpOk) {
+        if (scheme && (!strcmp(scheme, "about") ||
+                       !strcmp(scheme, "blob") ||
+                       !strcmp(scheme, "data")))
+            allow = 1;
+        else {
+            wuiDouyinToast("已拦截外部跳转，不跳出抖音");
+            crumbLog("webui douyin 拦截 scheme=%s host=%s webui.douyin",
+                     scheme ? scheme : "-", host ? host : "-");
+        }
+    } else if (mainFrame && !wuiDouyinHostAllowed(host)) {
+        wuiDouyinToast("已拦截外部链接，不跳出抖音");
+        crumbLog("webui douyin 拦截外链 host=%s webui.douyin",
+                 host ? host : "-");
+    } else allow = 1;
+    if (handler) ((void (^)(long))handler)(allow ? 1L : 0L);
+}
+static void wuiOnDouyinMediaCapture(id_t self, SEL_T cmd, id_t web,
+                                    id_t origin, id_t frame, long type,
+                                    void *handler) {
+    (void)self; (void)cmd; (void)web; (void)frame; (void)type;
+    const char *host = origin && respondsTo(origin, "host")
+                       ? utf8(m0(origin, "host")) : "";
+    long decision = 0; /* deny */
+    if (host && !strcmp(host, "creator.douyin.com") &&
+        g_wuiDyMode == DY_MODE_PAGE)
+        decision = 1; /* grant,系统仍弹相机/麦克风权限 */
+    if (handler) ((void (^)(long))handler)(decision);
+}
+static id_t wuiDouyinBridgeEnsure(void) {
+    if (g_wuiDyBridge) return g_wuiDyBridge;
+    void *cls = C("CEDouyinBridge");
+    if (!cls) {
+        cls = objc_allocateClassPair(C("NSObject"), "CEDouyinBridge", 0);
+        if (!cls) return NULL;
+        class_addMethod(cls,
+            S("userContentController:didReceiveScriptMessage:"),
+            (void *)wuiOnDouyinMessage, "v32@0:8@16@24");
+        class_addMethod(cls, S("wuiDouyinButton:"),
+                        (void *)wuiOnDouyinButton, "v24@0:8@16");
+        class_addMethod(cls, S("wuiDouyinPressDown:"),
+                        (void *)wuiOnMusicWebPressDown, "v24@0:8@16");
+        class_addMethod(cls, S("wuiDouyinPressUp:"),
+                        (void *)wuiOnMusicWebPressUp, "v24@0:8@16");
+        class_addMethod(cls, S("webView:didStartProvisionalNavigation:"),
+                        (void *)wuiOnDouyinNavStart, "v32@0:8@16@24");
+        class_addMethod(cls, S("webView:didFinishNavigation:"),
+                        (void *)wuiOnDouyinNavFinish, "v32@0:8@16@24");
+        class_addMethod(cls,
+            S("webView:didFailNavigation:withError:"),
+            (void *)wuiOnDouyinNavFail, "v40@0:8@16@24@32");
+        class_addMethod(cls,
+            S("webView:didFailProvisionalNavigation:withError:"),
+            (void *)wuiOnDouyinNavFail, "v40@0:8@16@24@32");
+        class_addMethod(cls,
+            S("webView:decidePolicyForNavigationAction:decisionHandler:"),
+            (void *)wuiOnDouyinNavPolicy, "v40@0:8@16@24@32");
+        class_addMethod(cls,
+            S("webView:createWebViewWithConfiguration:"
+              "forNavigationAction:windowFeatures:"),
+            (void *)wuiOnDouyinCreateWebView, "@48@0:8@16@24@32@40");
+        class_addMethod(cls,
+            S("webView:runJavaScriptAlertPanelWithMessage:"
+              "initiatedByFrame:completionHandler:"),
+            (void *)wuiOnJSAlert, "v48@0:8@16@24@32@40");
+        class_addMethod(cls,
+            S("webView:runJavaScriptConfirmPanelWithMessage:"
+              "initiatedByFrame:completionHandler:"),
+            (void *)wuiOnJSConfirm, "v48@0:8@16@24@32@40");
+        class_addMethod(cls,
+            S("webView:runJavaScriptTextInputPanelWithPrompt:"
+              "defaultText:initiatedByFrame:completionHandler:"),
+            (void *)wuiOnJSPrompt, "v56@0:8@16@24@32@40@48");
+        class_addMethod(cls,
+            S("webView:runOpenPanelWithParameters:"
+              "initiatedByFrame:completionHandler:"),
+            (void *)wuiOnOpenPanel, "v48@0:8@16@24@32@40");
+        class_addMethod(cls,
+            S("webView:requestMediaCapturePermissionForOrigin:"
+              "initiatedByFrame:type:decisionHandler:"),
+            (void *)wuiOnDouyinMediaCapture, "v56@0:8@16@24@32q40@48");
+        objc_registerClassPair(cls);
+    }
+    g_wuiDyBridge = m0(m0((id_t)cls, "alloc"), "init");
+    if (g_wuiDyBridge) v0(g_wuiDyBridge, "retain");
+    return g_wuiDyBridge;
+}
+static void wuiDyShow(void) {
+    if (!g_wuiDyBox || !g_rootView) return;
+    g_wuiDyVisible = 1;
+    g_wuiDyGen++;
+    if (g_wuiDyWeb && respondsTo(g_wuiDyWeb,
+            "setAllMediaPlaybackSuspended:completionHandler:"))
+        ((void (*)(id_t, SEL_T, signed char, void *))objc_msgSend)(
+            g_wuiDyWeb,
+            S("setAllMediaPlaybackSuspended:completionHandler:"),
+            0, NULL);
+    if (g_dockBar) vBool(g_dockBar, "setHidden:", 1);
+    if (g_dbTitleAvatar) mD(g_dbTitleAvatar, "setAlpha:", 0.01);
+    vBool(g_wuiDyBox, "setHidden:", 0);
+    vBool(g_wuiDyBox, "setUserInteractionEnabled:", 1);
+    v1(g_rootView, "bringSubviewToFront:", g_wuiDyBox);
+    wuiDouyinLayout();
+    CGAffine_t from = {0.96, 0, 0, 0.96, 0, 32.0};
+    CGAffine_t to = {1, 0, 0, 1, 0, 0};
+    ((void (*)(id_t, SEL_T, CGAffine_t))objc_msgSend)(
+        g_wuiDyBox, S("setTransform:"), from);
+    mD(g_wuiDyBox, "setAlpha:", 0.0);
+    wuiAnimView(g_wuiDyBox, CE_ANIM_OPEN, CE_DAWN_DAMPING, to, 1.0, NULL);
+    wuiDouyinChrome(g_wuiDyMode == DY_MODE_FEED,
+                    g_wuiDyMode == DY_MODE_FEED);
+    if (g_wuiDyMode == DY_MODE_FEED)
+        wuiDouyinCommand("resume", NULL);
+    wuiDouyinCommand("state", NULL);
+}
+static id_t wuiDyDockButton(id_t bar, const char *symbol,
+                            const char *title, long tag, int primary) {
+    id_t b = wuiDyButton(bar, RECT(0, 0, 80, 62), symbol, NULL,
+                         tag, primary ? 17 : 15, 0, ceWhite());
+    if (!b) return NULL;
+    v1(b, "setAccessibilityLabel:", ns(title));
+    if (respondsTo(b, "setImageEdgeInsets:"))
+        vEdge(b, "setImageEdgeInsets:",
+              (UIEdgeInsets_t){-20, 0, 0, 0});
+    if (primary) {
+        id_t disc = initFrame(C("UIView"), RECT(21, 2, 38, 38));
+        if (disc) {
+            mLong(disc, "setTag:", 7199);
+            v1(disc, "setBackgroundColor:", ceAccent());
+            roundView(disc, 19);
+            vBool(disc, "setUserInteractionEnabled:", 0);
+            if (respondsTo(b, "insertSubview:atIndex:"))
+                mCN(b, "insertSubview:atIndex:", disc, 0L);
+            else v1(b, "addSubview:", disc);
+        }
+    }
+    id_t tl = wuiDyLabel(b, RECT(0, 42, 80, 16), title,
+                         11, 0.32, ceWhite(), 1, 1);
+    if (tl) mLong(tl, "setTag:", 7198);
+    return b;
+}
+static int wuiDyBuildUI(id_t box, double W, double H) {
+    /* 顶部:左返回胶囊 / 中状态丸 / 右登录+更多同组玻璃 */
+    g_wuiDyTopBack = wuiDyButton(box, RECT(14, 70, 76, 44),
+                                 "chevron.left", "AI",
+                                 DY_TAG_BACK, 15, 1, ceWhite());
+    g_wuiDyTopPill = wuiDyLabel(box, RECT((W - 92) / 2, 74, 92, 36),
+                                "● 推荐", 13.5, 0.36, ceWhite(), 1, 1);
+    if (g_wuiDyTopPill) {
+        v1(g_wuiDyTopPill, "setBackgroundColor:",
+           rgbd(0, 0, 0, 0.30));
+        applyLiquidGlass(g_wuiDyTopPill, 18, NULL);
+        roundView(g_wuiDyTopPill, 18);
+        vBool(g_wuiDyTopPill, "setClipsToBounds:", 1);
+    }
+    g_wuiDyTopGroup = initFrame(C("UIView"), RECT(W - 126, 70, 112, 44));
+    if (!g_wuiDyTopGroup) return 0;
+    v1(g_wuiDyTopGroup, "setBackgroundColor:",
+       m0(K("UIColor"), "clearColor"));
+    applyLiquidGlass(g_wuiDyTopGroup, 22, NULL);
+    roundView(g_wuiDyTopGroup, 22);
+    vBool(g_wuiDyTopGroup, "setClipsToBounds:", 1);
+    v1(box, "addSubview:", g_wuiDyTopGroup);
+    g_wuiDyTopLogin = wuiDyButton(g_wuiDyTopGroup, RECT(2, 2, 62, 40),
+                                  NULL, "登录",
+                                  DY_TAG_LOGIN, 14.5, 0, ceWhite());
+    g_wuiDyTopDivider = initFrame(C("UIView"), RECT(66, 11, 0.5, 22));
+    if (g_wuiDyTopDivider) {
+        v1(g_wuiDyTopDivider, "setBackgroundColor:",
+           rgbd(1, 1, 1, 0.35));
+        vBool(g_wuiDyTopDivider, "setUserInteractionEnabled:", 0);
+        v1(g_wuiDyTopGroup, "addSubview:", g_wuiDyTopDivider);
+    }
+    g_wuiDyTopMore = wuiDyButton(g_wuiDyTopGroup, RECT(70, 2, 40, 40),
+                                 "ellipsis", NULL,
+                                 DY_TAG_MORE, 16, 0, ceWhite());
+    if (g_wuiDyTopMore)
+        v1(g_wuiDyTopMore, "setAccessibilityLabel:", ns("更多"));
+    g_wuiDyTopClose = wuiDyButton(box, RECT(W - 58, 70, 44, 44),
+                                  "xmark", NULL,
+                                  DY_TAG_CLOSE_PANEL, 16, 1, ceWhite());
+    if (g_wuiDyTopClose) {
+        v1(g_wuiDyTopClose, "setAccessibilityLabel:", ns("关闭面板"));
+        vBool(g_wuiDyTopClose, "setHidden:", 1);
+    }
+    g_wuiDyHint = wuiDyLabel(box, RECT(28, H - 156, W - 56, 32),
+                             "左滑私信 · 右滑评论 · 上滑分享 · 下滑发布",
+                             12.5, 0.30, ceWhite(), 1, 1);
+    if (g_wuiDyHint) {
+        v1(g_wuiDyHint, "setBackgroundColor:",
+           rgbd(0, 0, 0, 0.30));
+        applyLiquidGlass(g_wuiDyHint, 16, NULL);
+        roundView(g_wuiDyHint, 16);
+        vBool(g_wuiDyHint, "setClipsToBounds:", 1);
+    }
+    /* 底部居中悬浮栏 */
+    g_wuiDyBottomBar = initFrame(C("UIView"),
+                                 RECT(14, H - 112, W - 28, 70));
+    if (!g_wuiDyBottomBar) return 0;
+    v1(g_wuiDyBottomBar, "setBackgroundColor:",
+       m0(K("UIColor"), "clearColor"));
+    applyLiquidGlass(g_wuiDyBottomBar, 35, NULL);
+    roundView(g_wuiDyBottomBar, 35);
+    vBool(g_wuiDyBottomBar, "setClipsToBounds:", 1);
+    v1(box, "addSubview:", g_wuiDyBottomBar);
+    wuiDyDockButton(g_wuiDyBottomBar,
+                    "bubble.left.and.bubble.right", "私信",
+                    DY_TAG_MESSAGE, 0);
+    wuiDyDockButton(g_wuiDyBottomBar, "text.bubble", "评论",
+                    DY_TAG_COMMENT, 0);
+    wuiDyDockButton(g_wuiDyBottomBar, "square.and.arrow.up", "分享",
+                    DY_TAG_SHARE, 0);
+    wuiDyDockButton(g_wuiDyBottomBar, "plus", "发布",
+                    DY_TAG_CREATE, 1);
+    g_wuiDyProgressTrack = initFrame(C("UIView"), RECT(18, H - 5, W - 36, 3));
+    if (g_wuiDyProgressTrack) {
+        v1(g_wuiDyProgressTrack, "setBackgroundColor:",
+           rgbd(1, 1, 1, 0.20));
+        roundView(g_wuiDyProgressTrack, 1.5);
+        vBool(g_wuiDyProgressTrack, "setClipsToBounds:", 1);
+        vBool(g_wuiDyProgressTrack, "setUserInteractionEnabled:", 0);
+        v1(box, "addSubview:", g_wuiDyProgressTrack);
+    }
+    g_wuiDyProgressFill = initFrame(C("UIView"), RECT(18, H - 5, 0, 3));
+    if (g_wuiDyProgressFill) {
+        v1(g_wuiDyProgressFill, "setBackgroundColor:", ceAccent());
+        roundView(g_wuiDyProgressFill, 1.5);
+        vBool(g_wuiDyProgressFill, "setClipsToBounds:", 1);
+        vBool(g_wuiDyProgressFill, "setUserInteractionEnabled:", 0);
+        v1(box, "addSubview:", g_wuiDyProgressFill);
+    }
+    /* 整页模式悬浮胶囊顶栏 */
+    g_wuiDyPageBar = initFrame(C("UIView"), RECT(12, 68, W - 24, 52));
+    if (!g_wuiDyPageBar) return 0;
+    v1(g_wuiDyPageBar, "setBackgroundColor:",
+       m0(K("UIColor"), "clearColor"));
+    applyGlassUnified(g_wuiDyPageBar, 26);
+    roundView(g_wuiDyPageBar, 26);
+    vBool(g_wuiDyPageBar, "setClipsToBounds:", 1);
+    v1(box, "addSubview:", g_wuiDyPageBar);
+    wuiDyButton(g_wuiDyPageBar, RECT(6, 6, 74, 40),
+                "chevron.left", "返回", DY_TAG_PAGE_BACK,
+                14.5, 0, ceInk());
+    g_wuiDyPageTitle = wuiDyLabel(g_wuiDyPageBar,
+                                  RECT(86, 11, W - 210, 30),
+                                  "抖音", 16.5, 0.36, ceInk(), 1, 1);
+    id_t refresh = wuiDyButton(g_wuiDyPageBar,
+                               RECT(W - 116, 6, 40, 40),
+                               "arrow.clockwise", NULL,
+                               DY_TAG_PAGE_REFRESH, 15, 0, ceInk());
+    if (refresh)
+        v1(refresh, "setAccessibilityLabel:", ns("刷新"));
+    id_t sw = wuiDyButton(g_wuiDyPageBar, RECT(W - 72, 6, 42, 40),
+                          NULL, "AI", DY_TAG_PAGE_SWITCH,
+                          14.5, 0, ceAccent());
+    if (sw)
+        v1(sw, "setAccessibilityLabel:", ns("返回切换 AI"));
+    vBool(g_wuiDyPageBar, "setHidden:", 1);
+    g_wuiDyToast = wuiDyLabel(box, RECT(52, H - 204, W - 104, 44),
+                              "", 14, 0.32, ceWhite(), 1, 2);
+    if (g_wuiDyToast) {
+        v1(g_wuiDyToast, "setBackgroundColor:", rgbd(0, 0, 0, 0.48));
+        applyLiquidGlass(g_wuiDyToast, 22, NULL);
+        roundView(g_wuiDyToast, 22);
+        vBool(g_wuiDyToast, "setClipsToBounds:", 1);
+        vBool(g_wuiDyToast, "setHidden:", 1);
+        mD(g_wuiDyToast, "setAlpha:", 0);
+    }
+    g_wuiDyMenuDim = wuiDyButton(box, RECT(0, 0, W, H),
+                                 NULL, NULL, DY_TAG_MENU_DIM,
+                                 14, 0, ceWhite());
+    if (g_wuiDyMenuDim) {
+        v1(g_wuiDyMenuDim, "setBackgroundColor:", rgbd(0, 0, 0, 0.36));
+        roundView(g_wuiDyMenuDim, 0);
+        vBool(g_wuiDyMenuDim, "setHidden:", 1);
+        v1(g_wuiDyMenuDim, "setAccessibilityLabel:", ns("关闭菜单"));
+    }
+    g_wuiDyMenuSheet = initFrame(C("UIView"), RECT(12, H - 420, W - 24, 400));
+    if (!g_wuiDyMenuSheet) return 0;
+    v1(g_wuiDyMenuSheet, "setBackgroundColor:", ceCard());
+    applyGlassUnified(g_wuiDyMenuSheet, 32);
+    roundView(g_wuiDyMenuSheet, 32);
+    vBool(g_wuiDyMenuSheet, "setClipsToBounds:", 1);
+    v1(box, "addSubview:", g_wuiDyMenuSheet);
+    g_wuiDyMenuGrabber = initFrame(C("UIView"),
+                                   RECT((W - 62) / 2, 9, 38, 5));
+    if (g_wuiDyMenuGrabber) {
+        v1(g_wuiDyMenuGrabber, "setBackgroundColor:",
+           tinted(ceMuted(), 0.45));
+        roundView(g_wuiDyMenuGrabber, 2.5);
+        vBool(g_wuiDyMenuGrabber, "setUserInteractionEnabled:", 0);
+        v1(g_wuiDyMenuSheet, "addSubview:", g_wuiDyMenuGrabber);
+    }
+    g_wuiDyMenuTitle = wuiDyLabel(g_wuiDyMenuSheet,
+                                  RECT(22, 22, W - 68, 28),
+                                  "抖音", 19, 0.40, ceInk(), 0, 1);
+    g_wuiDyMenuSub = wuiDyLabel(g_wuiDyMenuSheet,
+                                RECT(22, 50, W - 68, 20),
+                                "", 12.5, 0.28, ceMuted(), 0, 1);
+    vBool(g_wuiDyMenuSheet, "setHidden:", 1);
+    /* 加载:轻遮罩 + 居中玻璃卡,不再整屏黑 */
+    g_wuiDyLoading = initFrame(C("UIView"), RECT(0, 0, W, H));
+    if (!g_wuiDyLoading) return 0;
+    v1(g_wuiDyLoading, "setBackgroundColor:", rgbd(0, 0, 0, 0.36));
+    v1(box, "addSubview:", g_wuiDyLoading);
+    g_wuiDyLoadingCard = initFrame(C("UIView"),
+                                   RECT((W - 252) / 2, (H - 196) / 2,
+                                        252, 196));
+    if (!g_wuiDyLoadingCard) return 0;
+    v1(g_wuiDyLoadingCard, "setBackgroundColor:", ceCard());
+    applyGlassUnified(g_wuiDyLoadingCard, 30);
+    roundView(g_wuiDyLoadingCard, 30);
+    vBool(g_wuiDyLoadingCard, "setClipsToBounds:", 1);
+    v1(g_wuiDyLoading, "addSubview:", g_wuiDyLoadingCard);
+    id_t spinCls = K("UIActivityIndicatorView");
+    g_wuiDySpinner = spinCls
+        ? mLong(m0(spinCls, "alloc"),
+                "initWithActivityIndicatorStyle:", 101)
+        : NULL;
+    if (g_wuiDySpinner) {
+        if (respondsTo(g_wuiDySpinner, "autorelease"))
+            g_wuiDySpinner = m0(g_wuiDySpinner, "autorelease");
+        vR(g_wuiDySpinner, "setFrame:", RECT(104, 26, 44, 44));
+        v1(g_wuiDySpinner, "setColor:", ceAccent());
+        v1(g_wuiDyLoadingCard, "addSubview:", g_wuiDySpinner);
+    }
+    g_wuiDyLoadingLabel = wuiDyLabel(g_wuiDyLoadingCard,
+                                     RECT(20, 80, 212, 52),
+                                     "正在打开抖音…", 15.5, 0.32,
+                                     ceInk(), 1, 2);
+    g_wuiDyRetry = wuiDyButton(g_wuiDyLoadingCard,
+                               RECT(60, 138, 132, 44),
+                               "arrow.clockwise", "重试",
+                               DY_TAG_RETRY, 15, 1, ceAccent());
+    if (g_wuiDyRetry) vBool(g_wuiDyRetry, "setHidden:", 1);
+    return g_wuiDyTopBack && g_wuiDyBottomBar && g_wuiDyWeb;
+}
+static void wuiDouyin(id_t body) {
+    (void)body;
+    if (!g_rootView) {
+        wuiToast("界面还没就绪，稍后再试");
+        return;
+    }
+    if (g_wuiDyBox && g_wuiDyWeb) {
+        wuiDyShow();
+        crumbLog("webui douyin 复用 ready=%d login=%d playing=%d mode=%d webui.douyin",
+                 g_wuiDyReady, g_wuiDyLogin, g_wuiDyPlaying, g_wuiDyMode);
+        return;
+    }
+    if (!wuiDouyinBridgeEnsure()) {
+        wuiToast("抖音层没能打开");
+        return;
+    }
+    CGRect_t sb = screenBounds();
+    double W = sb.size.w, H = sb.size.h;
+    id_t box = initFrame(C("UIView"), RECT(0, 0, W, H));
+    if (!box) { wuiToast("抖音层没能打开"); return; }
+    v1(box, "setBackgroundColor:", m0(K("UIColor"), "blackColor"));
+    v1Long(box, "setAutoresizingMask:", 18);
+    vBool(box, "setClipsToBounds:", 1);
+    v0(box, "retain");
+    g_wuiDyBox = box;
+    dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", 2);
+    id_t cfg = m0(m0(K("WKWebViewConfiguration"), "alloc"), "init");
+    if (!cfg) {
+        v0(box, "release");
+        g_wuiDyBox = NULL;
+        wuiToast("抖音层没能打开");
+        return;
+    }
+    if (respondsTo(cfg, "setWebsiteDataStore:") &&
+        K("WKWebsiteDataStore"))
+        v1(cfg, "setWebsiteDataStore:",
+           m0(K("WKWebsiteDataStore"), "defaultDataStore"));
+    if (respondsTo(cfg, "setAllowsInlineMediaPlayback:"))
+        vBool(cfg, "setAllowsInlineMediaPlayback:", 1);
+    if (respondsTo(cfg, "setMediaTypesRequiringUserActionForPlayback:"))
+        ((void (*)(id_t, SEL_T, unsigned long))objc_msgSend)(
+            cfg, S("setMediaTypesRequiringUserActionForPlayback:"), 0UL);
+    if (respondsTo(cfg, "setAllowsPictureInPictureMediaPlayback:"))
+        vBool(cfg, "setAllowsPictureInPictureMediaPlayback:", 1);
+    id_t prefs = respondsTo(cfg, "preferences")
+                 ? m0(cfg, "preferences") : NULL;
+    if (prefs && respondsTo(prefs, "setJavaScriptEnabled:"))
+        vBool(prefs, "setJavaScriptEnabled:", 1);
+    id_t webPrefs = respondsTo(cfg, "defaultWebpagePreferences")
+                    ? m0(cfg, "defaultWebpagePreferences") : NULL;
+    if (webPrefs && respondsTo(webPrefs, "setAllowsContentJavaScript:"))
+        vBool(webPrefs, "setAllowsContentJavaScript:", 1);
+    if (webPrefs && respondsTo(webPrefs, "setPreferredContentMode:"))
+        v1Long(webPrefs, "setPreferredContentMode:", 1);
+    id_t ucc = respondsTo(cfg, "userContentController")
+               ? m0(cfg, "userContentController") : NULL;
+    if (ucc && respondsTo(ucc, "addScriptMessageHandler:name:"))
+        m2(ucc, "addScriptMessageHandler:name:",
+           g_wuiDyBridge, ns("idDouyin"));
+    if (ucc && respondsTo(ucc, "addUserScript:") && K("WKUserScript")) {
+        id_t script = ((id_t (*)(id_t, SEL_T, id_t, long, long))objc_msgSend)(
+            m0(K("WKUserScript"), "alloc"),
+            S("initWithSource:injectionTime:forMainFrameOnly:"),
+            ns(kWuiDouyinJS), 0L, 1L);
+        if (script) {
+            v1(ucc, "addUserScript:", script);
+            v0(script, "release");
+        }
+    }
+    id_t web = ((id_t (*)(id_t, SEL_T, CGRect_t, id_t))objc_msgSend)(
+        m0(K("WKWebView"), "alloc"), S("initWithFrame:configuration:"),
+        RECT(0, 0, W, H), cfg);
+    v0(cfg, "release");
+    if (!web) {
+        v0(box, "release");
+        g_wuiDyBox = NULL;
+        wuiToast("抖音层没能打开");
+        return;
+    }
+    g_wuiDyWeb = web;
+    v1Long(web, "setAutoresizingMask:", 18);
+    vBool(web, "setOpaque:", 1);
+    v1(web, "setBackgroundColor:", m0(K("UIColor"), "blackColor"));
+    if (respondsTo(web, "setUnderPageBackgroundColor:"))
+        v1(web, "setUnderPageBackgroundColor:",
+           m0(K("UIColor"), "blackColor"));
+    if (respondsTo(web, "setCustomUserAgent:"))
+        v1(web, "setCustomUserAgent:",
+           ns("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
+              "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+              "Version/18.0 Mobile/15E148 Safari/604.1"));
+    if (respondsTo(web, "setNavigationDelegate:"))
+        v1(web, "setNavigationDelegate:", g_wuiDyBridge);
+    if (respondsTo(web, "setUIDelegate:"))
+        v1(web, "setUIDelegate:", g_wuiDyBridge);
+    id_t sv = respondsTo(web, "scrollView") ? m0(web, "scrollView") : NULL;
+    if (sv) {
+        if (respondsTo(sv, "setContentInsetAdjustmentBehavior:"))
+            v1Long(sv, "setContentInsetAdjustmentBehavior:", 2);
+        vBool(sv, "setBounces:", 0);
+        vBool(sv, "setAlwaysBounceVertical:", 0);
+        vBool(sv, "setShowsVerticalScrollIndicator:", 0);
+        vBool(sv, "setShowsHorizontalScrollIndicator:", 0);
+        mD(sv, "setMinimumZoomScale:", 1.0);
+        mD(sv, "setMaximumZoomScale:", 2.0);
+    }
+    v1(box, "addSubview:", web);
+    v0(web, "release");
+    if (!wuiDyBuildUI(box, W, H)) {
+        v0(box, "release");
+        g_wuiDyBox = NULL;
+        g_wuiDyWeb = NULL;
+        wuiToast("抖音层没能打开");
+        return;
+    }
+    v1(g_rootView, "addSubview:", box);
+    g_wuiDyMode = DY_MODE_FEED;
+    g_wuiDyReady = 0;
+    g_wuiDyLoginConfirmed443 = 0;
+    wuiDyLoginLoad443(); /* 先显示上次已知,确认后更新 */
+    g_wuiDyPanel[0] = 0;
+    wuiDyShow();
+    wuiDouyinLoad("https://www.douyin.com/?recommend=1",
+                  DY_MODE_FEED, "推荐");
+    crumbLog("webui douyin 打开 webui.douyin");
+    ceMemDiag("douyin打开", 0);
+}
+
 /* ---------- tool / mine 按 name 真分发 ---------- */
 static void wuiResetAll(id_t body);
 static void wuiTool(id_t body) {
@@ -4423,7 +8624,7 @@ static void wuiMine(id_t body) {
     else if (!strcmp(nameCopy, "about")) showAboutPanel();
     else wuiUnavailable(nameCopy);
 }
-/* ---------- saveImage / scanQR / 订阅 / 日志(build399 追加) ---------- */
+/* ---------- saveImage / scanQR / 日志(build399 追加) ---------- */
 static void wuiSaveImage(id_t body) {
     const char *dk[3] = { "dataUrl", "data", "base64" };
     const char *nk[2] = { "name", "fileName" };
@@ -4494,8 +8695,8 @@ static int wuiSaveMediaKind(const char *kind, const char *url) {
         if (!strcmp(kind, "file") || !strcmp(kind, "link") ||
             !strcmp(kind, "audio")) return 2;
     }
-    if (!strncmp(url, "data:image/", 11)) return 1;
-    if (!strncmp(url, "data:video/", 11)) return 3;
+    if (!strncasecmp(url, "data:image/", 11)) return 1;
+    if (!strncasecmp(url, "data:video/", 11)) return 3;
     char ext[16]; wuiSaveMediaUrlExt(url, ext, sizeof(ext));
     const char *imgExts[] = { "png", "jpg", "jpeg", "gif", "webp",
                               "heic", "heif", "bmp", "svg" };
@@ -4509,7 +8710,7 @@ static int wuiSaveMediaKind(const char *kind, const char *url) {
 /* 从 URL 路径取扩展名(去 query/fragment);取不到返回空串 */
 static void wuiSaveMediaUrlExt(const char *url, char *out, size_t cap) {
     out[0] = 0;
-    if (!strncmp(url, "data:", 5)) {
+    if (!strncasecmp(url, "data:", 5)) {
         const char *mime = url + 5;
         const char *slash = strchr(mime, '/');
         if (!slash) return;
@@ -4523,6 +8724,16 @@ static void wuiSaveMediaUrlExt(const char *url, char *out, size_t cap) {
         else if (!strcmp(out, "x-m4v")) snprintf(out, cap, "m4v");
         else if (!strcmp(out, "svg+xml")) snprintf(out, cap, "svg");
         else if (!strcmp(out, "mpeg")) snprintf(out, cap, "mp3");
+        else if (!strcmp(out, "plain")) snprintf(out, cap, "txt");
+        else if (!strcmp(out, "octet-stream")) out[0] = 0;
+        else if (!strcmp(out, "x-zip-compressed"))
+            snprintf(out, cap, "zip");
+        else if (strchr(out, '+') || strchr(out, '-')) {
+            /* vnd 复合子类型不硬凑扩展名,靠文件名 */
+            if (strstr(out, "+json")) snprintf(out, cap, "json");
+            else if (strstr(out, "+xml")) snprintf(out, cap, "xml");
+            else out[0] = 0;
+        }
         return;
     }
     const char *pathEnd = url + strcspn(url, "?#");
@@ -4557,11 +8768,11 @@ static void wuiSaveMedia(id_t body) {
         kind = "image";
     }
     if (!url || !url[0]) { wuiToast("这个附件地址还没就绪,没有下载"); return; }
-    if (!strncmp(url, "blob:", 5)) {
+    if (!strncasecmp(url, "blob:", 5)) {
         wuiToast("这个附件还没转换好,暂时不能下载");
         return;
     }
-    if (!strncmp(url, "idmedia://", 10)) {
+    if (!strncasecmp(url, "idmedia://", 10)) {
         /* build427 已发附件长按保存:本地副本直存相册/拷下载目录 */
         char lpath[MAX_PATH];
         if (!wuiIdMediaPath(url, lpath, sizeof(lpath)) ||
@@ -4588,6 +8799,14 @@ static void wuiSaveMedia(id_t body) {
                                 (unsigned char)*q < 32) ? '_' : *q;
             safe2[si2] = 0;
             if (!safe2[0]) snprintf(safe2, sizeof(safe2), "%s", bn);
+            if (!strrchr(safe2, '.')) {
+                const char *lext = strrchr(bn, '.');
+                if (lext && lext[1] && strlen(lext) <= 9) {
+                    size_t sl2 = strlen(safe2);
+                    snprintf(safe2 + sl2, sizeof(safe2) - sl2,
+                             "%s", lext);
+                }
+            }
             snprintf(dst, sizeof(dst), "%s/%s", dir, safe2);
             if (access(dst, F_OK) == 0) {
                 char ts[32]; dbTimeStamp(ts, sizeof(ts));
@@ -4597,18 +8816,34 @@ static void wuiSaveMedia(id_t body) {
                              (int)(dot - safe2), safe2, ts, dot);
                 else snprintf(dst, sizeof(dst), "%s/%s-%s", dir, safe2, ts);
             }
-            if (copyFileBytes(lpath, dst) > 0) {
-                dlRecOnDone(dst, safe2);
+            if (copyFileBytes(lpath, dst) > 0 &&
+                dbFileSize(dst) == dbFileSize(lpath)) {
+                const char *dbn = strrchr(dst, '/');
+                dlRecOnDone(dst, dbn ? dbn + 1 : safe2);
                 wuiToast("已下载,完成后在下载管理里查看");
-            } else wuiToast("保存失败,没有下载");
+            } else { unlink(dst); wuiToast("保存失败,没有下载"); }
         }
         return;
     }
-    int isHttp = !strncmp(url, "http://", 7) || !strncmp(url, "https://", 8);
-    int isData = !strncmp(url, "data:image/", 11) ||
-                 !strncmp(url, "data:video/", 11) ||
-                 !strncmp(url, "data:audio/", 11);
+    int isHttp = !strncasecmp(url, "http://", 7) ||
+                 !strncasecmp(url, "https://", 8);
+    /* data: 文件类(pdf/zip/txt 等)同媒体类可下载落盘;
+       旧版只认 image/video/audio,文件附件长按恒报不能下载 */
+    int isData = !strncasecmp(url, "data:", 5) &&
+                 strchr(url, ',') && strchr(url, '/') &&
+                 strchr(url, '/') < strchr(url, ',');
     if (!isHttp && !isData) { wuiToast("这个链接不能下载"); return; }
+    if (isHttp && (strchr(url, ' ') || strchr(url, '\t') ||
+                   strchr(url, '\r') || strchr(url, '\n'))) {
+        wuiToast("这个链接格式不对,没有下载"); return;
+    }
+    if (isHttp) {
+        char uext[16]; wuiSaveMediaUrlExt(url, uext, sizeof(uext));
+        if (strEqNoCase(uext, "m3u8")) {
+            wuiToast("这是流媒体链接,不能直接保存,可复制链接");
+            return;
+        }
+    }
     /* http 链接进后台 job(url 缓冲 4096);data: 同步解码落盘不进 job,
        直传指针不截断。超长链接如实拒绝,不下半截地址。 */
     if (isHttp && strlen(url) > 4000) {
@@ -4906,204 +9141,6 @@ static void wuiScanQR(void) {
     crumbLog("webui scanQR 无相机权限 auth=%ld webui.scan", auth);
     wuiToast("相机权限没开。去系统设置里允许本应用使用相机后再扫码");
 }
-/* 订阅:链接存 NSUserDefaults(ce.sub.urls 数组)只是中转,
-   subAdd/subUpdate 保存后立刻触发原生网络中心导入解析
-   (IDNetworkHubBridge.importWebSubscriptions,紫序原版资料库);
-   后台拉取校验只作连通提示,节点以原生网络中心为准。
-   日志环只记事件不记完整链接。 */
-static void wuiSubImportNative(void) {
-    id_t bridgeCls = objc_getClass("IDNetworkHubBridge");
-    if (bridgeCls && respondsTo(bridgeCls, "importWebSubscriptions"))
-        v0(bridgeCls, "importWebSubscriptions");
-}
-#define WUI_SUB_KEY "ce.sub.urls"
-static void wuiSubLogAdd(const char *msg) {
-    for (int i = 5; i > 0; i--)
-        snprintf(g_wuiSubLog[i], sizeof(g_wuiSubLog[0]), "%s",
-                 g_wuiSubLog[i - 1]);
-    snprintf(g_wuiSubLog[0], sizeof(g_wuiSubLog[0]), "%s",
-             msg ? msg : "");
-}
-static id_t wuiSubUrls(void) {
-    id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
-    id_t arr = ud ? m1(ud, "objectForKey:", ns(WUI_SUB_KEY)) : NULL;
-    id_t out = m0(K("NSMutableArray"), "array");
-    if (arr && isKindOf(arr, "NSArray")) {
-        unsigned long n = countOf(arr);
-        for (unsigned long i = 0; i < n && i < 20; i++) {
-            id_t v = atIndex(arr, i);
-            if (v && isKindOf(v, "NSString") && utf8(v)[0])
-                v1(out, "addObject:", v);
-        }
-    }
-    return out;
-}
-static void wuiEmitSub(const char *note) {
-    id_t urls = wuiSubUrls();
-    unsigned long n = urls ? countOf(urls) : 0;
-    char *js = NULL; size_t len = 0, cap = 0;
-    long nodeCount = vpnNodeCount();
-    char head[160];
-    snprintf(head, sizeof(head),
-        "window.__onNativeSub&&window.__onNativeSub({nodes:%ld,subs:[",
-        nodeCount);
-    int ok = wuiBufAdd(&js, &len, &cap, head);
-    for (unsigned long i = 0; ok && i < n; i++) {
-        char eu[4096];
-        wuiJsonEscape(eu, sizeof(eu), utf8(atIndex(urls, i)));
-        ok = wuiBufAdd(&js, &len, &cap, i ? "\"" : "\"") &&
-             wuiBufAdd(&js, &len, &cap, eu) &&
-             wuiBufAdd(&js, &len, &cap, "\"");
-        if (ok && i + 1 < n) ok = wuiBufAdd(&js, &len, &cap, ",");
-    }
-    if (ok && note && note[0]) {
-        /* message 供网页 toast 更新结果;普通 subInfo 不带 note,
-           不会反复弹旧结果。 */
-        char em[1400];
-        wuiJsonEscape(em, sizeof(em), note);
-        ok = wuiBufAdd(&js, &len, &cap, "],message:\"") &&
-             wuiBufAdd(&js, &len, &cap, em) &&
-             wuiBufAdd(&js, &len, &cap, "\",rules:[");
-    } else if (ok) ok = wuiBufAdd(&js, &len, &cap, "],rules:[");
-    if (ok) ok = wuiBufAdd(&js, &len, &cap,
-        "\"Muse / Gemini / ChatGPT 走线路\","
-        "\"豆包 / DeepSeek / Kimi / 千问 直连\","
-        "\"节点与规则以网络中心为准\"],logs:[");
-    int first = 1;
-    if (ok && note && note[0]) {
-        char en[1400];
-        wuiJsonEscape(en, sizeof(en), note);
-        ok = wuiBufAdd(&js, &len, &cap, "\"") &&
-             wuiBufAdd(&js, &len, &cap, en) &&
-             wuiBufAdd(&js, &len, &cap, "\"");
-        first = 0;
-    }
-    for (int i = 0; ok && i < 6; i++) {
-        if (!g_wuiSubLog[i][0]) continue;
-        char en[1400];
-        wuiJsonEscape(en, sizeof(en), g_wuiSubLog[i]);
-        ok = wuiBufAdd(&js, &len, &cap, first ? "\"" : ",\"") &&
-             wuiBufAdd(&js, &len, &cap, en) &&
-             wuiBufAdd(&js, &len, &cap, "\"");
-        first = 0;
-    }
-    if (ok) ok = wuiBufAdd(&js, &len, &cap, "]});");
-    if (ok && js) wuiEval(js);
-    free(js);
-}
-/* 后台拉取校验一条订阅:ceHttpSync(01,主线程误调自拒)须后台。
-   结果回主队列:记日志环+emit+toast 如实报。 */
-static void wuiSubFetchCheck(char *urlCopy) {
-    id_t pool = m0(m0(K("NSAutoreleasePool"), "alloc"), "init");
-    id_t url = m1(K("NSURL"), "URLWithString:", ns(urlCopy));
-    id_t req = url ? m1(K("NSMutableURLRequest"), "requestWithURL:", url)
-                   : NULL;
-    if (req && respondsTo(req, "setTimeoutInterval:"))
-        mD(req, "setTimeoutInterval:", 15.0);
-    if (req && respondsTo(req, "setValue:forHTTPHeaderField:"))
-        m2(req, "setValue:forHTTPHeaderField:",
-           ns("IDIconStudio/1.0"), ns("User-Agent"));
-    id_t resp = NULL;
-    id_t data = req ? ceHttpSync(req, &resp, 20.0) : NULL;
-    long code = resp && respondsTo(resp, "statusCode")
-              ? (long)mLL(resp, "statusCode") : 0;
-    unsigned long bytes = data ? lengthOf(data) : 0;
-    char note[300];
-    if (data && bytes > 0 && (code == 0 || (code >= 200 && code < 400)))
-        snprintf(note, sizeof(note),
-                 "订阅拉取成功:%lu 字节(HTTP %ld),已交网络中心解析",
-                 bytes, code);
-    else if (code > 0)
-        snprintf(note, sizeof(note),
-                 "订阅拉取失败:HTTP %ld,链接已保存可稍后更新", code);
-    else
-        snprintf(note, sizeof(note),
-                 "订阅拉取失败:连不上或超时,链接已保存可稍后更新");
-    if (data) v0(data, "release");
-    if (resp) v0(resp, "release");
-    char *noteCopy = wuiDup(note);
-    dispatch_after(dispatch_time(0, 0), (void *)&_dispatch_main_q, ^{
-        g_wuiSubBusy = 0;
-        wuiSubLogAdd(noteCopy);
-        crumbLog("webui sub 拉取校验 %s webui.sub", noteCopy);
-        wuiToast(noteCopy);
-        wuiEmitSub(NULL);
-        free(noteCopy);
-        free(urlCopy);
-    });
-    if (pool) v0(pool, "release");
-}
-static void wuiSubKickFetch(const char *url) {
-    if (g_wuiSubBusy) {
-        wuiToast("订阅正在拉取校验,稍等");
-        wuiEmitSub("订阅正在拉取校验");
-        return;
-    }
-    g_wuiSubBusy = 1;
-    char *copy = wuiDup(url);
-    id_t queue = m0(m0(K("NSOperationQueue"), "alloc"), "init");
-    void (^work)(void) = ^(void) { wuiSubFetchCheck(copy); };
-    if (queue && respondsTo(queue, "addOperationWithBlock:"))
-        ((void (*)(id_t, SEL_T, void *))objc_msgSend)(
-            queue, S("addOperationWithBlock:"), _Block_copy(work));
-    else { g_wuiSubBusy = 0; free(copy); wuiToast("拉取没能启动,稍后再试"); }
-}
-/* 轮询原生更新结果(idhub.subUpdateResult.v1,NetworkHubModel
-   刷新完落盘):拿到就记日志+回网页 toast+刷统计;90 秒没结果
-   明说超时,不让用户对着节点 0 猜。只记计数/脱敏文案。 */
-static double g_wuiSubStartAt;
-static void wuiSubPollResult(int tries) {
-    dispatch_after(dispatch_time(0, 2000000000LL),
-                   (void *)&_dispatch_main_q, ^{
-        id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
-        id_t r = ud ? m1(ud, "objectForKey:",
-                         ns("idhub.subUpdateResult.v1")) : NULL;
-        double at = 0; const char *msg = "";
-        if (r && isKindOf(r, "NSDictionary")) {
-            id_t atV = m1(r, "objectForKey:", ns("at"));
-            if (atV && respondsTo(atV, "doubleValue"))
-                at = mDouble(atV, "doubleValue");
-            msg = utf8(m1(r, "objectForKey:", ns("message")));
-        }
-        if (at > g_wuiSubStartAt && msg && msg[0]) {
-            char copy[400];
-            snprintf(copy, sizeof(copy), "%s", msg);
-            wuiSubLogAdd(copy);
-            crumbLog("webui sub 更新结果 %s webui.sub", copy);
-            wuiEmitSub(copy);
-            wuiInjectStats();
-            wuiEval("window.__onNativeData&&window.__onNativeData();");
-            return;
-        }
-        if (tries >= 45) {
-            const char *note = "订阅更新超时:原生网络中心未回结果,请打开网络中心看订阅状态";
-            wuiSubLogAdd(note);
-            crumbLog("webui sub 更新超时 webui.sub");
-            wuiEmitSub(note);
-            return;
-        }
-        wuiSubPollResult(tries + 1);
-    });
-}
-static void wuiSubUpdate(void) {
-    id_t urls = wuiSubUrls();
-    unsigned long n = countOf(urls);
-    /* 内置订阅只在原生资料库里、不在 ce.sub.urls:旧版 n==0
-       直接返回,更新按钮点了等于没点,节点永远 0。无论旧库
-       有没有链接都触发原生真刷新(含内置)。 */
-    g_wuiSubStartAt = (double)time(NULL);
-    wuiSubLogAdd("开始更新订阅");
-    crumbLog("webui sub 开始更新 webui.sub");
-    wuiEmitSub(NULL);
-    wuiSubImportNative();
-    wuiSubPollResult(0);
-    if (n > 0) {
-        /* 旧库链接另做拉取校验提示(解析以原生为准) */
-        const char *last = utf8(atIndex(urls, n - 1));
-        if (last && last[0]) wuiSubKickFetch(last);
-    }
-}
-
 /* ===== build406 音乐播放器(DawnUI vinyl-scrub/scrub-wave/squash-play/
    transcript-sync 真组件机制在网页层;原生 AVAudioPlayer 真播放) =====
    曲库 Documents/Music,导入复制进沙盒(音频+同名 .lrc 歌词);
@@ -5119,6 +9156,7 @@ static double wuiCMTimeSec(WuiCMTime t){
     double v=(double)t.value/(double)t.timescale;
     return (v>0&&v<1e9)?v:0;}
 static char g_musFiles[300][256]; static int g_musN;
+static int g_musTotal;   /* 曲库音频总数(>300 时列表截断明示) */
 static void wuiMusicDir(char *out,size_t cap){
     if(!g_root[0]) preparePaths();
     snprintf(out,cap,"%s/Documents/Music",g_root); mkdir(out,0755);
@@ -5135,10 +9173,14 @@ static void wuiMusicScan(void){
     id_t fm=m0(K("NSFileManager"),"defaultManager");
     id_t list=fm?m2(fm,"contentsOfDirectoryAtPath:error:",ns(dir),NULL):NULL;
     unsigned long n=list?countOf(list):0;
-    for(unsigned long i=0;i<n&&g_musN<300;i++){
+    g_musTotal=0;
+    for(unsigned long i=0;i<n;i++){
         const char *name=utf8(atIndex(list,i));
-        if(name&&wuiMusIsAudio(name))
-            snprintf(g_musFiles[g_musN++],256,"%s",name);
+        if(name&&wuiMusIsAudio(name)){
+            g_musTotal++;
+            if(g_musN<300)
+                snprintf(g_musFiles[g_musN++],256,"%s",name);
+        }
     }
     /* 简单排序(文件名) */
     for(int i=0;i<g_musN;i++)for(int j=i+1;j<g_musN;j++)
@@ -5148,33 +9190,99 @@ static void wuiMusicScan(void){
             snprintf(g_musFiles[j],256,"%s",t);}
     if(g_musIdx>=g_musN) g_musIdx=g_musN?0:-1;
 }
+/* 内嵌封面小图:原图数据封顶 12MB,重绘最长边 160px JPEG,
+   成品超 120KB 再降 96px;读不到回 NULL 明示无封面不假图。
+   返回 malloc 的 data URI,调用方 free。结果按 文件名+大小
+   缓存(空串=确认无封面),列表反复 emit 不重复解码。 */
+static id_t g_musArtCache443;
+static char *wuiMusicArtThumb443(id_t data){
+    if(!data||!lengthOf(data)||lengthOf(data)>12UL*1024*1024) return NULL;
+    id_t img=m1(K("UIImage"),"imageWithData:",data);
+    if(!img) return NULL;
+    CGSize_t is=sizeOf(img);
+    if(is.w<=0||is.h<=0) return NULL;
+    const double edges[2]={160.0,96.0};
+    const double quals[2]={0.72,0.60};
+    for(int pass=0;pass<2;pass++){
+        double k=edges[pass]/(is.w>is.h?is.w:is.h);
+        if(k>1)k=1;
+        double dw=is.w*k,dh=is.h*k;
+        if(dw<1)dw=1; if(dh<1)dh=1;
+        void *ctx=ceBitmapBegin((CGSize_t){dw,dh},0,1.0);
+        if(!ctx) return NULL;
+        mRect(img,"drawInRect:",RECT(0,0,dw,dh));
+        id_t out=ceBitmapEnd(ctx,1.0);
+        id_t jpg=out?UIImageJPEGRepresentation(out,quals[pass]):NULL;
+        if(!jpg||!lengthOf(jpg)) return NULL;
+        if(lengthOf(jpg)>120UL*1024&&pass==0) continue;
+        if(lengthOf(jpg)>160UL*1024) return NULL;
+        id_t b64=((id_t(*)(id_t,SEL_T,unsigned long))objc_msgSend)(
+            jpg,S("base64EncodedStringWithOptions:"),0UL);
+        const char *bs=b64?utf8(b64):"";
+        if(!bs||!bs[0]) return NULL;
+        size_t need=strlen(bs)+32;
+        char *uri=(char*)malloc(need);
+        if(uri) snprintf(uri,need,"data:image/jpeg;base64,%s",bs);
+        return uri;
+    }
+    return NULL;
+}
 static void wuiMusicMeta(const char *file,char *title,size_t tc,
-                         char *artist,size_t ac,double *dur){
+                         char *artist,size_t ac,double *dur,
+                         char **artOut){
     snprintf(title,tc,"%s",file);
     char *dot=strrchr(title,'.'); if(dot)*dot=0;
     snprintf(artist,ac,"本地音乐"); *dur=0;
+    if(artOut)*artOut=NULL;
     char dir[MAX_PATH],path[MAX_PATH];
     wuiMusicDir(dir,sizeof(dir));
     snprintf(path,sizeof(path),"%s/%s",dir,file);
+    /* 封面缓存命中(空串=无封面)仍要读时长/标题,只跳解码 */
+    char cacheKey[400];
+    snprintf(cacheKey,sizeof(cacheKey),"%s|%lld",file,dbFileSize(path));
+    int artCached=0;
+    if(artOut){
+        if(!g_musArtCache443){
+            g_musArtCache443=m0(m0(K("NSMutableDictionary"),"alloc"),"init");
+        }
+        id_t hit=g_musArtCache443
+            ? m1(g_musArtCache443,"objectForKey:",ns(cacheKey)) : NULL;
+        if(hit){ artCached=1;
+            const char *hv=utf8(hit);
+            if(hv&&hv[0]) *artOut=wuiDup(hv);
+        }
+    }
     dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation",2);
     id_t assetCls=K("AVURLAsset"); if(!assetCls) return;
     id_t url=m1(K("NSURL"),"fileURLWithPath:",ns(path));
     id_t asset=url?m2(assetCls,"URLAssetWithURL:options:",url,NULL):NULL;
     if(!asset) return;
-    if(respondsTo(asset,"duration")){
-        /* CMTime{value,timescale} 经 NSValue 不便读;用 player 时长兜底,
-           这里以 commonMetadata 为主 */
-    }
+    if(respondsTo(asset,"duration"))
+        *dur=wuiCMTimeSec(((WuiCMTime(*)(id_t,SEL_T))objc_msgSend)(
+            asset,S("duration")));
     id_t items=respondsTo(asset,"commonMetadata")?m0(asset,"commonMetadata"):NULL;
     unsigned long n=items?countOf(items):0;
     for(unsigned long i=0;i<n;i++){
         id_t it=atIndex(items,i);
         const char *key=respondsTo(it,"commonKey")?utf8(m0(it,"commonKey")):"";
+        if(artOut&&!artCached&&!strcmp(key,"artwork")){
+            id_t dv=respondsTo(it,"dataValue")?m0(it,"dataValue"):NULL;
+            char *uri=wuiMusicArtThumb443(dv);
+            if(uri) *artOut=uri;
+            continue;
+        }
         id_t val=respondsTo(it,"stringValue")?m0(it,"stringValue"):NULL;
         const char *v=val?utf8(val):"";
         if(!v||!v[0]) continue;
         if(!strcmp(key,"title")) snprintf(title,tc,"%s",v);
         else if(!strcmp(key,"artist")) snprintf(artist,ac,"%s",v);
+    }
+    if(artOut&&!artCached&&g_musArtCache443){
+        if(countOf(g_musArtCache443)>64){
+            ceMemDiag("musicArt缓存清", 0);
+            v0(g_musArtCache443,"removeAllObjects");}
+        m2(g_musArtCache443,"setObject:forKey:",
+           ns(*artOut?*artOut:""),ns(cacheKey));
     }
 }
 static char *wuiMusicLyrics(const char *file){
@@ -5204,8 +9312,9 @@ static void wuiMusicEmit(int withList){
     }
     char *js=NULL;size_t len=0,cap=0; char tmp[512];
     snprintf(tmp,sizeof(tmp),
-      "window.__onNativeMusic&&window.__onNativeMusic({index:%d,playing:%d,pos:%.2f,dur:%.2f,mode:%d,isStream:%d",
-      g_musIdx,playing,pos,dur,g_musMode,g_musIsStream);
+      "window.__onNativeMusic&&window.__onNativeMusic({index:%d,playing:%d,pos:%.2f,dur:%.2f,mode:%d,isStream:%d,total:%d,truncated:%s",
+      g_musIdx,playing,pos,dur,g_musMode,g_musIsStream,
+      g_musTotal,g_musTotal>g_musN?"true":"false");
     int ok=wuiBufAdd(&js,&len,&cap,tmp);
     if(ok&&g_musIsStream){
         char et[1600],ea[1000],eu[9000],row[12000];
@@ -5218,14 +9327,22 @@ static void wuiMusicEmit(int withList){
         ok=wuiBufAdd(&js,&len,&cap,",list:[");
         for(int i=0;ok&&i<g_musN;i++){
             char title[256],artist[160],et[1600],ea[1000],ef[1600];double d=0;
-            wuiMusicMeta(g_musFiles[i],title,sizeof(title),artist,sizeof(artist),&d);
+            char *art=NULL;
+            wuiMusicMeta(g_musFiles[i],title,sizeof(title),artist,sizeof(artist),&d,&art);
             wuiJsonEscape(et,sizeof(et),title);
             wuiJsonEscape(ea,sizeof(ea),artist);
             wuiJsonEscape(ef,sizeof(ef),g_musFiles[i]);
+            /* duration/artwork/hasArtwork 可选字段:无封面 artwork
+               空串+hasArtwork:false 明示,不给假图;旧网页忽略 */
             char row[4400];
-            snprintf(row,sizeof(row),"%s{\"file\":\"%s\",\"title\":\"%s\",\"artist\":\"%s\"}",
-                     i?",":"",ef,et,ea);
-            ok=wuiBufAdd(&js,&len,&cap,row);
+            snprintf(row,sizeof(row),
+                     "%s{\"file\":\"%s\",\"title\":\"%s\",\"artist\":\"%s\","
+                     "\"duration\":%.1f,\"hasArtwork\":%s,\"artwork\":\"",
+                     i?",":"",ef,et,ea,d,art?"true":"false");
+            ok=wuiBufAdd(&js,&len,&cap,row)
+              &&(!art||wuiBufAdd(&js,&len,&cap,art))
+              &&wuiBufAdd(&js,&len,&cap,"\"}");
+            free(art);
         }
         if(ok)ok=wuiBufAdd(&js,&len,&cap,"]");
         char *lyr=(g_musIdx>=0&&g_musIdx<g_musN)?wuiMusicLyrics(g_musFiles[g_musIdx]):NULL;
@@ -5313,21 +9430,43 @@ static void wuiCodaTick(void){
 }
 static void wuiCodaControl(const char *sel){
     id_t bridge=K("IDCodaBridge");
-    if(bridge&&ceSafeSel(bridge,sel)) v0(bridge,sel);
+    if(bridge&&ceSafeSel(bridge,sel)){ v0(bridge,sel); return; }
+    /* 桥缺失不静默:明示播放器未就绪,不假装已切歌/暂停 */
+    wuiToast("播放器未就绪，稍后再试");
+    crumbLog("webui codaControl 桥缺失 sel=%s webui.music",sel?sel:"-");
+}
+/* 搜歌错误态:回 {error} 对象+toast 明示,不拿空数组冒充无结果;
+   网页侧认数组渲染,错误对象走空结果文案时 toast 已明示原因 */
+static void wuiCodaSearchError(const char *msg){
+    wuiToast(msg);
+    char js[320],em[200];
+    wuiJsonEscape(em,sizeof(em),msg);
+    snprintf(js,sizeof(js),
+        "window.__onNativeSongSearch&&window.__onNativeSongSearch("
+        "{error:\"%s\",list:[]});",em);
+    wuiEval(js);
 }
 /* build421 简单搜歌:Coda 全平台合并搜索,结果 JSON 回网页层渲染,
-   点歌按下标直接播放(顶部胶囊跟随);本地包无桥时回空数组。 */
+   点歌按下标直接播放(顶部胶囊跟随);桥缺失明示错误不回空数组。 */
 static void wuiCodaSearch(id_t body){
     const char *qk[2]={"query","q"};
     const char *q=wuiGetStr(body,qk,2);
     id_t bridge=K("IDCodaBridge");
-    if(!q||!bridge||!ceSafeSel(bridge,"search:completion:")){
+    if(!q||!q[0]){
         wuiEval("window.__onNativeSongSearch&&window.__onNativeSongSearch([]);");
+        return;
+    }
+    if(!bridge||!ceSafeSel(bridge,"search:completion:")){
+        wuiCodaSearchError("播放器未就绪，搜歌暂时用不了");
+        crumbLog("webui codaSearch 桥缺失 webui.music");
         return;
     }
     void (^done)(id_t)=^(id_t json){
         const char *s=json?utf8(json):NULL;
-        if(!s||!s[0])s="[]";
+        if(!s||!s[0]){
+            wuiCodaSearchError("搜歌失败，播放器未就绪或网络异常");
+            return;
+        }
         size_t cap=strlen(s)+96;
         char *js=(char*)malloc(cap);
         if(!js)return;
@@ -5345,6 +9484,7 @@ static void wuiCodaPlaySearch(id_t body){
     id_t bridge=K("IDCodaBridge");
     if(idx>=0&&bridge&&ceSafeSel(bridge,"playSearch:"))
         ((void(*)(id_t,SEL_T,long))objc_msgSend)(bridge,S("playSearch:"),(long)idx);
+    else wuiToast("播放器未就绪，稍后再试");
     crumbLog("webui codaPlaySearch idx=%d webui.music",idx);
 }
 static void wuiMusicTick(void){
@@ -5410,27 +9550,64 @@ static void wuiMusicImport(void){
 }
 static void wuiOnMusicPick(id_t self,SEL_T cmd,id_t picker,id_t urls){
     (void)self;(void)cmd;
+    if(picker&&picker==g_wuiPanelPicker){
+        /* 套壳网页文件选择:URL 原样回网页上传,不进音乐导入 */
+        void (^cb)(id_t)=(void (^)(id_t))g_wuiPanelDone;
+        g_wuiPanelPicker=NULL; g_wuiPanelDone=NULL;
+        vDismiss(picker); v0(picker,"release");
+        if(cb)cb(urls);
+        return;
+    }
     vDismiss(picker);
     char dir[MAX_PATH]; wuiMusicDir(dir,sizeof(dir));
-    unsigned long n=urls?countOf(urls):0; int added=0;
+    unsigned long n=urls?countOf(urls):0;
+    int added=0,failed=0;
+    char *js=NULL;size_t len=0,cap=0;
+    int ok=wuiBufAdd(&js,&len,&cap,
+        "window.__onNativeMusicImport&&window.__onNativeMusicImport("
+        "{files:[");
+    int emitted=0;
     for(unsigned long i=0;i<n;i++){
         id_t url=atIndex(urls,i);
         const char *path=respondsTo(url,"path")?utf8(m0(url,"path")):"";
-        if(!path||!path[0])continue;
+        if(!path||!path[0]){failed++;continue;}
         const char *base=strrchr(path,'/'); base=base?base+1:path;
         int isLrc=0; const char *e=strrchr(base,'.');
         if(e&&!strcasecmp(e+1,"lrc"))isLrc=1;
-        if(!isLrc&&!wuiMusIsAudio(base))continue;
+        if(!isLrc&&!wuiMusIsAudio(base)){failed++;continue;}
         char dst[MAX_PATH]; snprintf(dst,sizeof(dst),"%s/%s",dir,base);
-        FILE *in=fopen(path,"rb"); if(!in)continue;
-        FILE *out=fopen(dst,"wb");
-        if(out){char buf[65536];size_t r;while((r=fread(buf,1,sizeof(buf),in))>0)fwrite(buf,1,r,out);fclose(out);added++;}
-        fclose(in);
+        /* 原子拷贝(copyFileBytes 临时件+rename):失败不截断曲库
+           已有同名文件,半截文件不计导入成功 */
+        int copied=copyFileBytes(path,dst)>0;
+        if(copied)added++; else failed++;
+        if(ok&&emitted<100){
+            char en[1600],item[1900];
+            wuiJsonEscape(en,sizeof(en),base);
+            snprintf(item,sizeof(item),"%s{\"file\":\"%s\",\"ok\":%s}",
+                     emitted?",":"",en,copied?"true":"false");
+            ok=wuiBufAdd(&js,&len,&cap,item);
+            if(ok)emitted++;
+        }
     }
-    crumbLog("webui music import added=%d webui.music",added);
+    crumbLog("webui music import added=%d failed=%d webui.music",
+             added,failed);
     wuiMusicScan();
     if(g_musIdx<0&&g_musN>0)g_musIdx=0;
-    wuiToast(added?"已导入到曲库":"没导入成功，选音频或 .lrc 歌词文件");
+    if(ok){
+        char tail[320];
+        snprintf(tail,sizeof(tail),
+                 "],ok:%s,partial:%s,added:%d,failed:%d,total:%d,"
+                 "error:\"%s\"});",
+                 failed==0&&added>0?"true":"false",
+                 added>0&&failed>0?"true":"false",
+                 added,failed,g_musTotal,
+                 added?"":"没导入成功，选音频或 .lrc 歌词文件");
+        ok=wuiBufAdd(&js,&len,&cap,tail);
+    }
+    if(ok&&js)wuiEval(js);
+    free(js);
+    wuiToast(added?(failed?"部分导入成功，失败的已明示":"已导入到曲库")
+                  :"没导入成功，选音频或 .lrc 歌词文件");
     wuiMusicEmit(1);
 }
 static void wuiMusic(id_t body){
@@ -5452,7 +9629,8 @@ static void wuiMusic(id_t body){
         if(found>=0)wuiMusicPlayIdx(found,1);
         else{wuiToast("本地音乐里没找到这首,先导入");wuiMusicEmit(1);}
     }
-    else if(!strcmp(op,"import"))wuiMusicImport();
+    else if(!strcmp(op,"import")||!strcmp(op,"importFile")||
+            !strcmp(op,"addLocal")||!strcmp(op,"pick"))wuiMusicImport();
     else if(!strcmp(op,"stream")){
         const char *uk[1]={"url"};const char *tk[1]={"title"};const char *ak[1]={"artist"};
         wuiMusicPlayStream(wuiGetStr(body,uk,1),wuiGetStr(body,tk,1),wuiGetStr(body,ak,1));
@@ -5500,13 +9678,136 @@ static void wuiMusic(id_t body){
             wuiMusicDir(dir,sizeof(dir));
             snprintf(path,sizeof(path),"%s/%s",dir,g_musFiles[idx]);
             if(idx==g_musIdx&&g_musPlayer){v0(g_musPlayer,"stop");v0(g_musPlayer,"release");g_musPlayer=NULL;g_musIdx=-1;}
-            unlink(path);
+            if(unlink(path)!=0)wuiToast("这首歌没删掉,文件还在");
             wuiMusicScan(); if(g_musIdx<0&&g_musN)g_musIdx=0;
         }
         wuiMusicEmit(1);
     }
 }
 
+/* 自定义壁纸文件存储:网页 localStorage 配额小,大图存文件
+   Documents/wallpaper-custom.<ext>,回 __onNativeWallpaper。
+   wallpaperSave{dataUrl|base64} / wallpaperGet / wallpaperClear,
+   回 {ok,exists,dataUrl,bytes,error}。上限 20MB,原子写。 */
+static void wuiWallpaperPath(char *out,size_t cap,const char *ext){
+    if(!g_root[0])preparePaths();
+    snprintf(out,cap,"%s/Documents/wallpaper-custom.%s",g_root,ext);
+}
+static const char *wuiWallpaperFind(char *out,size_t cap){
+    static const char *const exts[]={"jpg","png","webp","heic",NULL};
+    for(int i=0;exts[i];i++){
+        wuiWallpaperPath(out,cap,exts[i]);
+        if(access(out,F_OK)==0)return exts[i];
+    }
+    out[0]=0;
+    return NULL;
+}
+static void wuiEmitWallpaper(int ok,const char *err,int withData){
+    char path[MAX_PATH];
+    const char *ext=wuiWallpaperFind(path,sizeof(path));
+    long bytes=0;
+    if(ext){
+        FILE *fp=fopen(path,"rb");
+        if(fp){fseek(fp,0,SEEK_END);bytes=ftell(fp);fclose(fp);}
+    }
+    char ee[700];
+    wuiJsonEscape(ee,sizeof(ee),err?err:"");
+    if(!withData||!ext||bytes<=0||bytes>20L*1024*1024){
+        char js[1100];
+        snprintf(js,sizeof(js),
+                 "window.__onNativeWallpaper&&window.__onNativeWallpaper("
+                 "{ok:%s,exists:%s,dataUrl:\"\",bytes:%ld,error:\"%s\"});",
+                 ok?"true":"false",ext?"true":"false",bytes,ee);
+        wuiEval(js);
+        return;
+    }
+    id_t data=m1(K("NSData"),"dataWithContentsOfFile:",ns(path));
+    id_t b64=data&&respondsTo(data,"base64EncodedStringWithOptions:")
+        ?((id_t(*)(id_t,SEL_T,unsigned long))objc_msgSend)(
+            data,S("base64EncodedStringWithOptions:"),0UL):NULL;
+    const char *b64s=b64?utf8(b64):"";
+    const char *mime=!strcmp(ext,"png")?"image/png":
+                     !strcmp(ext,"webp")?"image/webp":
+                     !strcmp(ext,"heic")?"image/heic":"image/jpeg";
+    size_t cap2=strlen(b64s)+512;
+    char *js=(char*)malloc(cap2);
+    if(!js)return;
+    snprintf(js,cap2,
+             "window.__onNativeWallpaper&&window.__onNativeWallpaper("
+             "{ok:%s,exists:true,dataUrl:\"data:%s;base64,%s\","
+             "bytes:%ld,error:\"%s\"});",
+             ok?"true":"false",mime,b64s,bytes,ee);
+    wuiEval(js);
+    free(js);
+}
+static void wuiWallpaperAction(const char *action,id_t body){
+    if(!strcmp(action,"wallpaperGet")){
+        wuiEmitWallpaper(1,"",1);
+        return;
+    }
+    if(!strcmp(action,"wallpaperClear")){
+        static const char *const exts[]={"jpg","png","webp","heic",NULL};
+        int fail=0;
+        for(int i=0;exts[i];i++){
+            char path[MAX_PATH];
+            wuiWallpaperPath(path,sizeof(path),exts[i]);
+            if(access(path,F_OK)==0&&unlink(path)!=0)fail=1;
+        }
+        wuiEmitWallpaper(!fail,fail?"壁纸文件没删干净":"",0);
+        return;
+    }
+    /* wallpaperSave */
+    const char *dk[3]={"dataUrl","base64","data"};
+    const char *v=wuiGetStr(body,dk,3);
+    if(!v||!v[0]){
+        wuiEmitWallpaper(0,"没有壁纸图片数据",0);
+        return;
+    }
+    const char *ext="jpg";
+    const char *b64=v;
+    if(!strncmp(v,"data:",5)){
+        if(strstr(v,"image/png"))ext="png";
+        else if(strstr(v,"image/webp"))ext="webp";
+        else if(strstr(v,"image/heic"))ext="heic";
+        const char *comma=strchr(v,',');
+        if(!comma){wuiEmitWallpaper(0,"壁纸数据格式不对",0);return;}
+        b64=comma+1;
+    }
+    if(strlen(b64)>28UL*1024*1024){
+        wuiEmitWallpaper(0,"壁纸太大了(上限约20MB),换一张小一点的",0);
+        return;
+    }
+    id_t data=((id_t(*)(id_t,SEL_T,id_t,unsigned long))objc_msgSend)(
+        m0(K("NSData"),"alloc"),
+        S("initWithBase64EncodedString:options:"),ns(b64),1UL);
+    if(!data||lengthOf(data)==0||lengthOf(data)>20UL*1024*1024){
+        if(data)v0(data,"release");
+        wuiEmitWallpaper(0,"壁纸数据解不开,没有保存",0);
+        return;
+    }
+    char dst[MAX_PATH],tmp[MAX_PATH+16];
+    wuiWallpaperPath(dst,sizeof(dst),ext);
+    snprintf(tmp,sizeof(tmp),"%s.tmp",dst);
+    int wrote=respondsTo(data,"writeToFile:atomically:")&&
+        ((signed char(*)(id_t,SEL_T,id_t,signed char))objc_msgSend)(
+            data,S("writeToFile:atomically:"),ns(tmp),0);
+    v0(data,"release");
+    if(!wrote||rename(tmp,dst)!=0){
+        unlink(tmp);
+        wuiEmitWallpaper(0,"壁纸保存失败",0);
+        return;
+    }
+    /* 清其他扩展名旧壁纸,只留一份 */
+    static const char *const exts[]={"jpg","png","webp","heic",NULL};
+    for(int i=0;exts[i];i++){
+        if(!strcmp(exts[i],ext))continue;
+        char p2[MAX_PATH];
+        wuiWallpaperPath(p2,sizeof(p2),exts[i]);
+        unlink(p2);
+    }
+    crumbLog("webui wallpaper 已存文件 ext=%s webui.wallpaper",ext);
+    wuiEmitWallpaper(1,"",0);
+}
 static void wuiExportLog(id_t body);
 
 /* Muse实时头像 build421 DawnUI设计:原源码双浏览器逻辑——第二个
@@ -5626,6 +9927,7 @@ static void wuiMusePosterTick(void){
  wuiEval(js); free(js);
  lastMt=mt425; lastSz=sz425;
  crumbLog("build425 Muse头像poster同步网页 size=%lld",sz425);
+ ceMemDiag("avatarPoster", (double)sz425 / 1048576.0);
 }
 static void wuiMuseAvatarHeal(void){
  wuiMusePosterTick();
@@ -5634,7 +9936,7 @@ static void wuiMuseAvatarHeal(void){
   return; }
  if(!g_wuiAvatarOn||!g_wuiAvatarVisible||g_splash)return;
  /* build425 未ready节流重载:旧版重载只挂在静态刷新里,rect不变网页
-    不重报就永不重试(节点恢复/登录后头像仍蓝M)。tick里25s一试。 */
+    不重报就永不重试(网络恢复/登录后头像仍蓝M)。tick里25s一试。 */
  if(g_dbAvatarWeb&&!g_dbAvatarWebReady){
   static double lastReload425; double now425=dbNow();
   if(now425-lastReload425>25.0){lastReload425=now425;
@@ -5704,6 +10006,7 @@ extern void CFNotificationCenterAddObserver(void *center, const void *observer,
     void (*callback)(void *, void *, const void *, const void *, const void *),
     const void *name, const void *object, long suspensionBehavior);
 static int g_wuiGlassFollow = 1;      /* 网页告知:1跟随系统 0手动 */
+static int g_wuiGlassDirtyBg;         /* 后台期玻璃强度变化待回前台补发网页 */
 static int g_wuiGlassObsOn;
 static double wuiSystemGlassTint(int *known, int *explicit_) {
     *known = 0; *explicit_ = 0;
@@ -5758,9 +10061,17 @@ static void wuiEmitGlassTint(void) {
              amount, known, explicit_,
              UIAccessibilityIsReduceTransparencyEnabled() ? 1 : 0,
              glassToneVal());
+    if (g_ceInBackground) { g_wuiGlassDirtyBg = 1; return; }   /* 后台不 eval/记日志,回前台 tick 补发 */
     wuiEval(js);
-    crumbLog("液态玻璃系统强度 amount=%.2f known=%d explicit=%d follow=%d glass.tint",
-             amount, known, explicit_, g_wuiGlassFollow);
+    /* 高频幂等:值未变不逐条进环日志,只记变化(动作照常执行) */
+    static double lastAmt = -1; static int lastKnown = -1, lastExpl = -1, lastFollow = -1;
+    if (amount != lastAmt || known != lastKnown ||
+        explicit_ != lastExpl || g_wuiGlassFollow != lastFollow) {
+        lastAmt = amount; lastKnown = known;
+        lastExpl = explicit_; lastFollow = g_wuiGlassFollow;
+        crumbLog("液态玻璃系统强度 amount=%.2f known=%d explicit=%d follow=%d glass.tint",
+                 amount, known, explicit_, g_wuiGlassFollow);
+    }
 }
 static void wuiGlassDarwinCb(void *center, void *observer, const void *name,
                              const void *object, const void *info) {
@@ -5817,8 +10128,7 @@ static void wuiGlassTintAction(id_t body) {
      (只导已匹配)保留不变。
    downloadList -> __onNativeDownloads({list:[{id,source,kind,
      name,got,total,percent,state}],total});percent 未知=-1;
-     source=attach(附件)/bg(每日推荐/网盘)/swift(软件源抓取/
-     签名安装下载)。downloadCancel{id} ->
+     source=attach(附件)/bg(每日推荐/网盘)。downloadCancel{id} ->
      __onNativeDownloadCancel({ok,id,error}) + 刷新下载列表。
    chatDeleteAll{ai,gen?} 真 delete-all 通道(daDelAllStart346
      -> hostDeleteAllConversations,主聊天除外,串行异步删):
@@ -5978,14 +10288,21 @@ static void wuiDbDelete(id_t body) {
     wuiJsonEscape(eb, sizeof(eb), bidCopy);
     wuiJsonEscape(er, sizeof(er), regionCopy);
     wuiJsonEscape(ee, sizeof(ee), err);
+    /* 条目删了但绑定清理失败=partial,不报全成功 */
+    int partial = (removed > 0 && err[0]) ? 1 : 0;
     snprintf(js, sizeof(js),
              "window.__onNativeDbDelete&&window.__onNativeDbDelete("
-             "{ok:%s,removed:%d,bid:\"%s\",region:\"%s\",error:\"%s\"});",
-             removed > 0 ? "true" : "false",
+             "{ok:%s,partial:%s,removed:%d,bid:\"%s\",region:\"%s\","
+             "error:\"%s\"});",
+             (removed > 0 && !partial) ? "true" : "false",
+             partial ? "true" : "false",
              removed > 0 ? removed : 0, eb, er, ee);
     wuiEval(js);
-    if (removed > 0) { wuiToast("已删除这条 ID"); wuiInjectStats(); }
-    else wuiToast(err);
+    if (removed > 0 && !partial) {
+        wuiToast("已删除这条 ID"); wuiInjectStats();
+    } else if (partial) {
+        wuiToast(err); wuiInjectStats();
+    } else wuiToast(err);
     crumbLog("webui dbDelete bid=%s region=%s removed=%d webui.db",
              bidCopy, regionCopy[0] ? regionCopy : "-", removed);
 }
@@ -6627,7 +10944,7 @@ static void wuiCancelTasksByKey(id_t session, char keys[][64], int nKeys) {
         session, S("getAllTasksWithCompletionHandler:"),
         _Block_copy(done));
 }
-static void wuiEmitDownloadsWithSwift(const char *swiftJsonArray) {
+static void wuiEmitDownloads(void) {
     char *js = NULL; size_t len = 0, cap = 0;
     int ok = wuiBufAdd(&js, &len, &cap,
                        "window.__onNativeDownloads&&"
@@ -6682,54 +10999,18 @@ static void wuiEmitDownloadsWithSwift(const char *swiftJsonArray) {
         ok = wuiBufAdd(&js, &len, &cap, item);
         if (ok) emitted++;
     }
-    /* Swift 侧:软件源抓取/签名安装下载(IDSignBridge 注册表) */
-    int swiftN = 0;
-    if (ok && swiftJsonArray && swiftJsonArray[0] == '[' &&
-        swiftJsonArray[1] != ']') {
-        size_t sl = strlen(swiftJsonArray);
-        if (sl > 2) {
-            char *inner = (char *)malloc(sl);
-            if (inner) {
-                memcpy(inner, swiftJsonArray + 1, sl - 2);
-                inner[sl - 2] = 0;
-                ok = wuiBufAdd(&js, &len, &cap, emitted ? "," : "") &&
-                     wuiBufAdd(&js, &len, &cap, inner);
-                if (ok) {
-                    emitted++;
-                    /* total 按条目数计,不按批 */
-                    const char *scan = inner;
-                    while ((scan = strstr(scan, "\"swift:")) != NULL) {
-                        swiftN++; scan += 7;
-                    }
-                    if (swiftN == 0) swiftN = 1;
-                }
-                free(inner);
-            }
-        }
-    }
     if (ok) {
         char tail[160];
-        snprintf(tail, sizeof(tail), "],total:%d});",
-                 attN + bgN + swiftN);
+        snprintf(tail, sizeof(tail), "],total:%d});", attN + bgN);
         ok = wuiBufAdd(&js, &len, &cap, tail);
     }
     if (ok && js) wuiEval(js);
     else wuiEval("window.__onNativeDownloads&&"
                  "window.__onNativeDownloads({list:[],total:0});");
     free(js);
-    crumbLog("webui downloadList att=%d bg=%d swift=%d webui.dl",
-             attN, bgN, swiftN);
+    crumbLog("webui downloadList att=%d bg=%d webui.dl", attN, bgN);
 }
-static void wuiDownloadList(void) {
-    id_t cls = wuiSignBridgeCls("downloadsJSONWithCompletion:");
-    if (!cls) { wuiEmitDownloadsWithSwift(NULL); return; }
-    void (^done)(id_t) = ^(id_t json) {
-        const char *j = json ? utf8(json) : "[]";
-        wuiEmitDownloadsWithSwift(j[0] == '[' ? j : "[]");
-    };
-    ((void (*)(id_t, SEL_T, void *))objc_msgSend)(
-        cls, S("downloadsJSONWithCompletion:"), (void *)done);
-}
+static void wuiDownloadList(void) { wuiEmitDownloads(); }
 static void wuiEmitDownloadCancel(const char *idStr, int ok,
                                   const char *err) {
     char ei[700], ee[700], js[1800];
@@ -6810,30 +11091,6 @@ static void wuiDownloadCancel(id_t body) {
                  key, nKeys);
         return;
     }
-    if (!strncmp(idCopy, "swift:", 6)) {
-        id_t cls = wuiSignBridgeCls("downloadCancelWithId:completion:");
-        if (!cls) {
-            wuiEmitDownloadCancel(idCopy, 0,
-                                  "此安装包不含软件源/签名下载模块");
-            return;
-        }
-        char *idBuf = wuiDup(idCopy);   /* block 不能捕获数组 */
-        void (^done)(id_t) = ^(id_t json) {
-            const char *j = json ? utf8(json) : "";
-            int ok = strstr(j, "\"ok\":true") != NULL ||
-                     strstr(j, "\"ok\": true") != NULL;
-            wuiEmitDownloadCancel(idBuf, ok,
-                                  ok ? "" : "这个下载已不在进行中");
-            if (ok) wuiToast("已取消下载");
-            free(idBuf);
-            wuiDownloadList();
-        };
-        ((void (*)(id_t, SEL_T, id_t, void *))objc_msgSend)(
-            cls, S("downloadCancelWithId:completion:"),
-            ns(idCopy + 6), (void *)done);
-        crumbLog("webui downloadCancel swift id=%s webui.dl", idCopy);
-        return;
-    }
     wuiEmitDownloadCancel(idCopy, 0, "下载 id 不对");
 }
 /* ---------- 清除全部历史(真 delete-all)/重置全部 ---------- */
@@ -6849,9 +11106,14 @@ static void wuiChatDeleteAll(id_t body) {
         return;
     }
     wuiChatClearPoll(idx);
-    daDelAllStart346();   /* 真通道:墓碑+hostDeleteAllConversations 串行删 */
     const char *gk[1] = { "gen" };
     int gen = body ? wuiGetInt(body, gk, 1, 0, NULL) : 0;
+    /* 先登记终态账本再下发:终态经 daHostClearAllProgress 钩子回
+       __onNativeChatDeleteAll stage done/partial,不只报 started */
+    g_wuiDelAllPend[idx].used = 1;
+    g_wuiDelAllPend[idx].gen = gen;
+    g_wuiDelAllPend[idx].at = caNow();
+    daDelAllStart346();   /* 真通道:墓碑+hostDeleteAllConversations 串行删 */
     char js[256];
     snprintf(js, sizeof(js),
              "window.__onNativeChatDeleteAll&&"
@@ -6956,20 +11218,6 @@ static void wuiHandleAction(const char *action, id_t body) {
         crumbLog("webui importPack 弹系统选择器 webui.import");
         onIconPick(NULL, 0, NULL);
     }
-    else if (!strcmp(action, "tunnel") || !strcmp(action, "networkHub") ||
-             !strcmp(action, "vpn")) {
-        wuiPrepNativePanel("tunnel");
-        /* 网络中心:点入口直接打开原生网络中心页(云编译版);
-           本地包无 Swift 桥时回退旧面板。 */
-        {
-            id_t bridgeCls = objc_getClass("IDNetworkHubBridge");
-            if (bridgeCls && respondsTo(bridgeCls, "present"))
-                v0(bridgeCls, "present");
-            else
-                vpnShowPanelAnchor(NULL);
-        }
-        crumbLog("webui tunnel 网络中心 webui.tunnel");
-    }
     else if (!strcmp(action, "museAvatar")) wuiMuseAvatar(body);
     else if (!strcmp(action, "restore")) { /* build422 网页导入名单直发action:restore,此前无分发落未知动作;同tool/restore入口 */
         wuiPrepNativePanel("restore");
@@ -6981,7 +11229,7 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "mine") || !strcmp(action, "me"))
         wuiMine(body);
     else if (!strcmp(action, "exportPack")) wuiExportPack(body);
-    else if (!strcmp(action, "pendingList")) wuiEmitPendingList();
+    else if (!strcmp(action, "pendingList")) wuiEmitPendingListBody(body);
     else if (!strcmp(action, "pendingCommit")) wuiPendingCommit(body);
     else if (!strcmp(action, "pendingDelete")) wuiPendingDelete(body);
     else if (!strcmp(action, "clearPending")) wuiClearPending();
@@ -7026,6 +11274,8 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "exportLog")) wuiExportLog(body);
     else if (!strcmp(action, "music") ||
              !strcmp(action, "localMusic")) wuiMusic(body);
+    else if (!strcmp(action, "musicImport") ||
+             !strcmp(action, "localMusicImport")) wuiMusicImport();
     else if (!strcmp(action, "musicWeb")) wuiMusicWeb(body);
     else if (!strcmp(action, "musicWebRestore")) wuiMusicWebRestore();
     else if (!strcmp(action, "douyinOpen")) wuiDouyin(body);
@@ -7048,6 +11298,11 @@ static void wuiHandleAction(const char *action, id_t body) {
                 (codaBridge,S("presentWithX:y:w:h:"),px,py,pw,ph);
         } else if (codaBridge && ceSafeSel(codaBridge, "present"))
             v0(codaBridge, "present");
+        else {
+            /* 桥缺失不静默:明示播放器未就绪 */
+            wuiToast("播放器未就绪，稍后再试");
+            crumbLog("webui codaOpen 桥缺失 webui.music");
+        }
         crumbLog("webui codaOpen webui.music");
     }
     else if (!strcmp(action, "codaOpenCancel")) {
@@ -7056,8 +11311,6 @@ static void wuiHandleAction(const char *action, id_t body) {
         if (codaBridge && ceSafeSel(codaBridge, "cancelPendingPresent"))
             v0(codaBridge, "cancelPendingPresent");
     }
-    else if (!strcmp(action, "subInfo")) wuiEmitSub(NULL);
-    else if (!strcmp(action, "subUpdate")) wuiSubUpdate();
     else if (!strcmp(action, "openURL")) {
         const char *uk[2] = { "url", "link" };
         const char *url = wuiGetStr(body, uk, 2);
@@ -7095,19 +11348,62 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "addPending")) wuiAddPending(body);
     else if (!strcmp(action, "theme")) wuiTheme(body);
     else if (!strcmp(action, "glassTint")) wuiGlassTintAction(body);
+    else if (!strcmp(action, "glassPersist443")) {
+        /* 液态玻璃开关落盘 ce.theme.glass(播放器侧读此键):
+           写后回读真值确认,网页开关失败可回滚 */
+        const char *ok443[3] = { "on", "enabled", "value" };
+        int want = wuiGetBool(body, ok443, 3, -1);
+        id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
+        int cur = -1;
+        if (ud && want >= 0 && respondsTo(ud, "setBool:forKey:"))
+            ((void (*)(id_t, SEL_T, int, id_t))objc_msgSend)(
+                ud, S("setBool:forKey:"), want ? 1 : 0,
+                ns("ce.theme.glass"));
+        if (ud) {
+            id_t v = m1(ud, "objectForKey:", ns("ce.theme.glass"));
+            if (v) cur = mBool0(v, "boolValue") ? 1 : 0;
+        }
+        int okv = want >= 0 && cur == want;
+        char js443[220];
+        snprintf(js443, sizeof(js443),
+                 "window.__onNativeGlassPersist443&&"
+                 "window.__onNativeGlassPersist443({ok:%s,on:%s});",
+                 okv ? "true" : "false",
+                 cur == 1 ? "true" : "false");
+        wuiEval(js443);
+        crumbLog("webui glassPersist443 want=%d cur=%d ok=%d webui.theme",
+                 want, cur, okv);
+    }
     else if (!strcmp(action, "chatSound")) {
         const char *ok[2] = { "on", "enabled" };
-        dbChatSoundSetEnabled435(wuiGetBool(body, ok, 2, 1));
+        int want = wuiGetBool(body, ok, 2, 1);
+        dbChatSoundSetEnabled435(want);
+        /* 回读落盘真值回终态,网页开关失败可回滚 */
+        id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
+        id_t v = ud ? m1(ud, "objectForKey:", ns("ceChatSound435")) : NULL;
+        int cur = v ? (mBool0(v, "boolValue") ? 1 : 0) : 1;
+        char js[220];
+        snprintf(js, sizeof(js),
+                 "window.__onNativeChatSound&&window.__onNativeChatSound("
+                 "{ok:%s,on:%s});",
+                 cur == want ? "true" : "false",
+                 cur ? "true" : "false");
+        wuiEval(js);
     }
-    else if (!strcmp(action, "sourceFetch")) wuiSourceFetch(body);
-    else if (!strcmp(action, "certImport") ||
-             !strcmp(action, "certInfo") ||
-             !strcmp(action, "certDelete")) wuiCertAction(action, body);
-    else if (!strcmp(action, "signInstall")) wuiSignInstall(body);
+    else if (!strcmp(action, "wallpaperSave") ||
+             !strcmp(action, "wallpaperGet") ||
+             !strcmp(action, "wallpaperClear"))
+        wuiWallpaperAction(action, body);
     else if (!strcmp(action, "avatarPick") ||
              !strcmp(action, "avatarGet") ||
              !strcmp(action, "avatarClear")) wuiAvatarAction(action);
     else if (!strcmp(action, "getPacks")) wuiRefreshPacksStats(1);
+    else if (!strcmp(action, "getPacksForce")) {
+        /* packs 探针:页面 __PACKS__ 缺失(新上下文)无条件真注入 */
+        wuiInjectPacks(2); wuiInjectStats();
+        wuiEval("window.__onNativeData&&window.__onNativeData();");
+    }
+    else if (!strcmp(action, "seedForce")) wuiInjectSeedForce();
     else if (!strcmp(action, "getStats")) {
         wuiInjectPacks(0);
         wuiInjectStats();
@@ -7135,7 +11431,42 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "log")) {
         const char *lk[2] = { "msg", "message" };
         const char *m = wuiGetStr(body, lk, 2);
-        crumbLog("webui page log: %s", m ? m : "-");
+        /* 页面日志 8 槽表去重(A/B 交替也压得住):5s 内同文只
+           计数,过期再来时日志带合并次数;首条照常进环 */
+        static struct {
+            char text[256]; int dup, used; double at;
+        } pageLogTab[8];
+        char mm[256];
+        snprintf(mm, sizeof(mm), "%s", m ? m : "-");
+        double nowLog = caNow();
+        int slot = -1, empty = -1, oldest = 0;
+        for (int i = 0; i < 8; i++) {
+            if (pageLogTab[i].used &&
+                !strcmp(mm, pageLogTab[i].text)) { slot = i; break; }
+            if (!pageLogTab[i].used && empty < 0) empty = i;
+            if (pageLogTab[i].at < pageLogTab[oldest].at) oldest = i;
+        }
+        if (slot < 0) slot = empty >= 0 ? empty : oldest;
+        if (pageLogTab[slot].used &&
+            !strcmp(mm, pageLogTab[slot].text) &&
+            nowLog - pageLogTab[slot].at < 5.0) {
+            pageLogTab[slot].dup++;
+            pageLogTab[slot].at = nowLog;
+        } else {
+            int dup = (pageLogTab[slot].used &&
+                       !strcmp(mm, pageLogTab[slot].text))
+                      ? pageLogTab[slot].dup : 0;
+            pageLogTab[slot].used = 1;
+            pageLogTab[slot].dup = 0;
+            pageLogTab[slot].at = nowLog;
+            snprintf(pageLogTab[slot].text,
+                     sizeof(pageLogTab[slot].text), "%s", mm);
+            if (dup)
+                crumbLog("webui page log: %s (同文重复 x%d 已合并)",
+                         mm, dup);
+            else
+                crumbLog("webui page log: %s", mm);
+        }
     }
     else {
         crumbLog("webui 未知动作 %s webui.unknown", action);
@@ -7155,7 +11486,62 @@ static void wuiOnScriptMessage(id_t self, SEL_T cmd, id_t ucc, id_t msg) {
         const char *ak[4] = { "action", "type", "name", "cmd" };
         const char *a = wuiGetStr(body, ak, 4);
         if (a) snprintf(action, sizeof(action), "%s", a);
-        crumbLog("桥接动作 action=%s webui.bridge", action);
+        /* 高频幂等动作(glassTint 滑杆/museAvatar 逐帧上报/
+           getStats/getData/ready 切页/iconArt 批量)逐条进 1024
+           环日志会冲掉真错误:只压日志采样(首条+每50条/60s
+           汇总 suppressed),动作本身照常全量执行 */
+        static const char *hiFreq[6] = { "glassTint", "museAvatar",
+            "getStats", "getData", "ready", "iconArt" };
+        static int hiSeen[6], hiSupp[6]; static double hiAt[6];
+        int hi = -1;
+        for (int i = 0; i < 6; i++)
+            if (!strcmp(action, hiFreq[i])) { hi = i; break; }
+        if (hi < 0) {
+            /* 非高频动作 16 槽表按 action 去重(A/B 交替也压):
+               2s 内同 action 只计数,过期下一次带 xN 汇总;
+               只压日志,动作照常全量执行 */
+            static struct {
+                char name[64]; int dup, used; double at;
+            } bridgeLogTab[16];
+            double nowA = caNow();
+            int slot = -1, empty = -1, oldest = 0;
+            for (int i = 0; i < 16; i++) {
+                if (bridgeLogTab[i].used &&
+                    !strcmp(action, bridgeLogTab[i].name)) {
+                    slot = i; break;
+                }
+                if (!bridgeLogTab[i].used && empty < 0) empty = i;
+                if (bridgeLogTab[i].at < bridgeLogTab[oldest].at)
+                    oldest = i;
+            }
+            if (slot >= 0 && nowA - bridgeLogTab[slot].at < 2.0) {
+                bridgeLogTab[slot].dup++;
+                bridgeLogTab[slot].at = nowA;
+            } else {
+                int dup = slot >= 0 ? bridgeLogTab[slot].dup : 0;
+                if (slot < 0) slot = empty >= 0 ? empty : oldest;
+                bridgeLogTab[slot].used = 1;
+                bridgeLogTab[slot].dup = 0;
+                bridgeLogTab[slot].at = nowA;
+                snprintf(bridgeLogTab[slot].name,
+                         sizeof(bridgeLogTab[slot].name), "%s", action);
+                if (dup)
+                    crumbLog("桥接动作 action=%s x%d(含本次,重复已合并) webui.bridge",
+                             action, dup + 1);
+                else
+                    crumbLog("桥接动作 action=%s webui.bridge", action);
+            }
+        } else {
+            double nowB = caNow();
+            if (!hiSeen[hi]) {
+                hiSeen[hi] = 1; hiAt[hi] = nowB;
+                crumbLog("桥接动作 action=%s webui.bridge", action);
+            } else if (++hiSupp[hi] >= 50 || nowB - hiAt[hi] >= 60.0) {
+                crumbLog("桥接动作 action=%s x%d(采样合并) webui.bridge",
+                         action, hiSupp[hi] + 1);
+                hiSupp[hi] = 0; hiAt[hi] = nowB;
+            }
+        }
         wuiHandleAction(action, body);
     }
 }
@@ -7218,18 +11604,95 @@ static void wuiOnNavFail(id_t self, SEL_T cmd, id_t web, id_t nav, id_t err) {
 }
 static void wuiOnNavPolicy(id_t self, SEL_T cmd, id_t web, id_t act,
                            void *handler) {
-    (void)self; (void)cmd; (void)web;
+    (void)self; (void)cmd;
     int allow = 0;
     id_t req = act && respondsTo(act, "request") ? m0(act, "request") : NULL;
     id_t url = req && respondsTo(req, "URL") ? m0(req, "URL") : NULL;
     const char *scheme = url && respondsTo(url, "scheme")
                        ? utf8(m0(url, "scheme")) : "";
-    if (scheme && (!strcmp(scheme, "file") || !strcmp(scheme, "about") ||
-                   !strcmp(scheme, "blob") || !strcmp(scheme, "data")))
+    const char *host = url && respondsTo(url, "host")
+                       ? utf8(m0(url, "host")) : "";
+    if (web == g_wuiWeb) {
+        /* 主界面:主框架只放行本地页;子框架是媒体预览 iframe
+           (文件/链接/idmedia 本地附件),放行 http/https/idmedia
+           在界面内展开。旧版一律拦 https/idmedia,预览恒空白。
+           主框架外跳/App scheme 仍拦,不跳 Safari/其它 App。 */
+        id_t tgt = act && respondsTo(act, "targetFrame")
+                 ? m0(act, "targetFrame") : NULL;
+        int mainFr = !tgt || (respondsTo(tgt, "isMainFrame") &&
+                              mBool0(tgt, "isMainFrame"));
+        if (scheme && (!strcmp(scheme, "file") || !strcmp(scheme, "about") ||
+                       !strcmp(scheme, "blob") || !strcmp(scheme, "data")))
+            allow = 1;
+        else if (!mainFr && scheme &&
+                 (!strcmp(scheme, "http") || !strcmp(scheme, "https") ||
+                  !strcmp(scheme, "idmedia")))
+            allow = 1;
+        else {
+            crumbLog("webui 拦截外跳 scheme=%s main=%d webui.navblock",
+                     scheme ? scheme : "-", mainFr);
+            if (mainFr && scheme && strcmp(scheme, "about"))
+                wuiToast("已拦截外部跳转，在界面内预览");
+        }
+    } else if (web == g_wuiDyWeb || web == g_wuiMusicWeb) {
+        int httpOk = scheme && (!strcmp(scheme, "http") ||
+                                !strcmp(scheme, "https"));
+        id_t target = act && respondsTo(act, "targetFrame")
+                      ? m0(act, "targetFrame") : NULL;
+        int mainFrame = !target ||
+            (respondsTo(target, "isMainFrame") &&
+             mBool0(target, "isMainFrame"));
+        if (!httpOk) {
+            if (scheme && (!strcmp(scheme, "about") ||
+                           !strcmp(scheme, "blob") ||
+                           !strcmp(scheme, "data")))
+                allow = 1;
+            else {
+                /* App 跳转 scheme(snssdk1128:// 等)不带出 App */
+                wuiToast("已拦截外部跳转,不跳出应用");
+                crumbLog("webui 套壳拦截 scheme=%s host=%s webui.navblock",
+                         scheme ? scheme : "-", host ? host : "-");
+            }
+        } else if (wuiWebIsDouyinShell(web) && mainFrame &&
+                   !wuiDouyinHostAllowed(host)) {
+            wuiToast("已拦截外部链接,不跳出抖音");
+            crumbLog("webui douyin 拦截外链 host=%s webui.douyin",
+                     host ? host : "-");
+        } else {
+            allow = 1;   /* 抖音/登录域名、子框架、其他音乐官方页 */
+        }
+    } else {
         allow = 1;
-    else crumbLog("webui 拦截外跳 scheme=%s webui.navblock",
-                  scheme ? scheme : "-");
+    }
     if (handler) ((void (^)(long))handler)(allow ? 1L : 0L);
+}
+static id_t wuiOnCreateWebView(id_t self, SEL_T cmd, id_t web, id_t cfg,
+                               id_t act, id_t feats) {
+    (void)self; (void)cmd; (void)cfg; (void)feats;
+    id_t req = act && respondsTo(act, "request") ? m0(act, "request") : NULL;
+    id_t url = req && respondsTo(req, "URL") ? m0(req, "URL") : NULL;
+    const char *u = url ? utf8(m0(url, "absoluteString")) : NULL;
+    if (web == g_wuiWeb && u &&
+        (!strncmp(u, "http://", 7) || !strncmp(u, "https://", 8) ||
+         !strncmp(u, "idmedia://", 10))) {
+        size_t cap = strlen(u) * 6 + 220;
+        char *js = (char *)malloc(cap);
+        if (js) {
+            size_t o = (size_t)snprintf(js, cap,
+                "(function(){var f=document.querySelector("
+                "'#mediaView iframe');if(f){f.src=\"");
+            o += wuiJsonEscape(js + o, cap - o, u);
+            snprintf(js + o, cap - o,
+                     "\";return 1;}return 0;})();");
+            wuiEval(js);
+            free(js);
+        }
+        crumbLog("webui 新窗口链接载入预览 iframe webui.navblock");
+    } else if (web == g_wuiWeb) {
+        wuiToast("已拦截外部跳转，在界面内预览");
+        crumbLog("webui 拦截新窗口 scheme 外跳 webui.navblock");
+    }
+    return NULL;   /* 不建新窗,系统不接管去 Safari */
 }
 static void wuiOnRetryLoad(id_t self, SEL_T cmd, id_t sender) {
     (void)self; (void)cmd; (void)sender;
@@ -7348,9 +11811,12 @@ static void wuiObserveKeyboard(void) {
     if (g_wuiKbObserved || !g_wuiBridge) return;
     id_t center = m0(K("NSNotificationCenter"), "defaultCenter");
     if (!center) return;
-    const char *names[2] = {"UIKeyboardWillChangeFrameNotification",
-                            "UIKeyboardWillHideNotification"};
-    for (int i = 0; i < 2; i++)
+    /* DidHide 兜底:第三方键盘/焦点被原生层抢走时 WillHide 可能不来,
+       kb-open 卡住底下露白块;DidHide 帧在屏外,kb 换算为 0 恢复 */
+    const char *names[3] = {"UIKeyboardWillChangeFrameNotification",
+                            "UIKeyboardWillHideNotification",
+                            "UIKeyboardDidHideNotification"};
+    for (int i = 0; i < 3; i++)
         ((void (*)(id_t, SEL_T, id_t, SEL_T, id_t, id_t))objc_msgSend)(
             center, S("addObserver:selector:name:object:"),
             g_wuiBridge, S("wuiKeyboard:"), ns(names[i]), NULL);
@@ -7372,6 +11838,9 @@ static id_t wuiBridgeEnsure(void) {
                         (void *)wuiOnNavFail, "v40@0:8@16@24@32");
         class_addMethod(cls, S("webView:decidePolicyForNavigationAction:decisionHandler:"),
                         (void *)wuiOnNavPolicy, "v40@0:8@16@24@32");
+        class_addMethod(cls, S("webView:createWebViewWithConfiguration:"
+                               "forNavigationAction:windowFeatures:"),
+                        (void *)wuiOnCreateWebView, "@48@0:8@16@24@32@40");
         class_addMethod(cls, S("wuiTick:"), (void *)wuiOnTick, "v24@0:8@16");
         class_addMethod(cls, S("wuiKeyboard:"), (void *)wuiOnKeyboard, "v24@0:8@16");
         class_addMethod(cls, S("wuiRetryLoad:"), (void *)wuiOnRetryLoad, "v24@0:8@16");
@@ -7387,11 +11856,18 @@ static id_t wuiBridgeEnsure(void) {
         class_addMethod(cls, S("wuiMusicWebBackTap:"), (void *)wuiOnMusicWebBackTap, "v24@0:8@16");
         class_addMethod(cls, S("wuiMusicWebPressDown:"), (void *)wuiOnMusicWebPressDown, "v24@0:8@16");
         class_addMethod(cls, S("wuiMusicWebPressUp:"), (void *)wuiOnMusicWebPressUp, "v24@0:8@16");
-        class_addMethod(cls, S("wuiDouyinBackTap:"), (void *)wuiOnDouyinBackTap, "v24@0:8@16");
-        class_addMethod(cls, S("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:"),
-                        (void *)wuiOnDouyinCreateWebView, "@48@0:8@16@24@32@40");
         class_addMethod(cls, S("documentPicker:didPickDocumentsAtURLs:"),
                         (void *)wuiOnMusicPick, "v32@0:8@16@24");
+        class_addMethod(cls, S("documentPickerWasCancelled:"),
+                        (void *)wuiOnDocPickerCancel, "v24@0:8@16");
+        class_addMethod(cls, S("webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:"),
+                        (void *)wuiOnJSAlert, "v48@0:8@16@24@32@40");
+        class_addMethod(cls, S("webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:"),
+                        (void *)wuiOnJSConfirm, "v48@0:8@16@24@32@40");
+        class_addMethod(cls, S("webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:"),
+                        (void *)wuiOnJSPrompt, "v56@0:8@16@24@32@40@48");
+        class_addMethod(cls, S("webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:"),
+                        (void *)wuiOnOpenPanel, "v48@0:8@16@24@32@40");
         class_addMethod(cls, S("webView:startURLSchemeTask:"),
                         (void *)wuiOnIdMediaStart, "v32@0:8@16@24");
         class_addMethod(cls, S("webView:stopURLSchemeTask:"),
@@ -7443,6 +11919,8 @@ static id_t wuiWebEnsure(void) {
     v0(web, "retain");
     if (respondsTo(web, "setNavigationDelegate:"))
         v1(web, "setNavigationDelegate:", g_wuiBridge);
+    if (respondsTo(web, "setUIDelegate:"))
+        v1(web, "setUIDelegate:", g_wuiBridge);
     v1Long(web, "setAutoresizingMask:", 18);
     v1(web, "setBackgroundColor:", ceSoft()); /* build421 不透明防底层聊天页透出重影 DawnUI */
     vBool(web, "setOpaque:", 1);
@@ -7520,8 +11998,19 @@ static void wuiOnTick(id_t self, SEL_T cmd, id_t sender) {
         wuiAttach();   /* dock 重建间隙也不让网页掉线 */
     else if (g_wuiWeb)
         wuiZOrder();
-    wuiMuseAvatarHeal(); /* build422 实时头像alpha/父视图被旧逻辑写坏时复位 */
+    if (!g_ceInBackground) {
+        wuiMuseAvatarHeal(); /* build422 实时头像alpha/父视图被旧逻辑写坏时复位;真后台不做 UI 自愈/poster 读盘 */
+        if (g_wuiPacksDirtyBg && g_wuiLoaded && !g_wuiErrPage) {
+            g_wuiPacksDirtyBg = 0;
+            wuiRefreshPacksStats(1);   /* 后台延后的包刷新回前台补一次 */
+        }
+        if (g_wuiGlassDirtyBg && g_wuiLoaded && !g_wuiErrPage) {
+            g_wuiGlassDirtyBg = 0;
+            wuiEmitGlassTint();   /* 后台延后的玻璃强度回前台补发 */
+        }
+    }
     wuiChatPollTick();   /* Chat 后台回复轮询(0.4s) */
+    wuiChatDeleteTimeoutTick();   /* 删除终态超时兜底 */
     if (g_wuiLoaded && !g_wuiErrPage) wuiMusicTick(); /* build406 播放进度 */
     if (g_wuiLoaded && !g_wuiErrPage) wuiCodaTick(); /* build419 胶囊跟随 Coda */
     if (g_wuiLoaded && !g_wuiErrPage) wuiMusicWebPoll(); /* build408 网页播放态 */
@@ -7541,6 +12030,7 @@ static void wuiOnTick(id_t self, SEL_T cmd, id_t sender) {
     /* build399 托盘监视:签名(n+names)变化才注入 __onNativeTray,
        覆盖 chatAttach 选件/原生删件/发送清托盘各路径 */
     if (g_wuiLoaded && !g_wuiErrPage) {
+        wuiTrayRestore443(); /* 重启恢复托盘后再比签名注入网页 */
         char sig[1200];
         wuiTraySig(sig, sizeof(sig));
         if (!g_wuiTraySigInit || strcmp(sig, g_wuiTraySig))
@@ -7553,7 +12043,28 @@ static void wuiOnTick(id_t self, SEL_T cmd, id_t sender) {
         else if (g_wuiPendMaskSeen) {
             g_wuiPendWatch = 0;
             g_wuiPendMaskSeen = 0;
-            if (g_wuiLoaded && !g_wuiErrPage) wuiEmitPendingAndStats();
+            if (g_wuiLoaded && !g_wuiErrPage) {
+                /* 确认弹窗关闭=终态:按未确认真数差报删了几条,
+                   取消则 deleted=0/ok=false,不假报已删除 */
+                pendLoad();
+                int nowN = g_pendN < 0 ? 0 : g_pendN;
+                int deleted = g_wuiPendDelBefore - nowN;
+                if (deleted < 0) deleted = 0;
+                char js[340];
+                snprintf(js, sizeof(js),
+                         "window.__onNativePendingDelete&&"
+                         "window.__onNativePendingDelete("
+                         "{stage:\"%s\",ok:%s,partial:%s,matched:%d,"
+                         "deleted:%d,pendN:%d});",
+                         deleted > 0 ? "done" : "cancelled",
+                         deleted > 0 ? "true" : "false",
+                         (deleted > 0 &&
+                          deleted < g_wuiPendDelMatched)
+                             ? "true" : "false",
+                         g_wuiPendDelMatched, deleted, nowN);
+                wuiEval(js);
+                wuiEmitPendingAndStats();
+            }
         }
     }
     wuiPinWebScroll(); /* build411 */
@@ -7563,6 +12074,10 @@ static void wuiOnTick(id_t self, SEL_T cmd, id_t sender) {
 static void wuiStart(void) {
     if (g_wuiTickOn || g_wuiDead) return;
     if (!wuiBridgeEnsure()) return;
+    {   /* 软件源/证书已删:清旧证书/签名缓存/钥匙串密码(幂等) */
+        id_t cls = wuiAvatarBridgeCls("purgeLegacySignData");
+        if (cls) v0(cls, "purgeLegacySignData");
+    }
     g_wuiTickOn = 1;
     wuiScheduleTick(0.05);
     crumbLog("webui 壳启动,等 root/dock 就绪 webui.start");

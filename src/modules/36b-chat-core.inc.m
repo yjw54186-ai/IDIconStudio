@@ -69,9 +69,28 @@ static const char *aiCurName(void) {
 static int aiAnyBusy(void) {
     double now = caNow();
     for (int i = 0; i < 7; i++) if (g_aiStateGen[i]) {
-        if (g_aiStateGenAt253[i] > 0 && now - g_aiStateGenAt253[i] > 180.0) {
-            g_aiStateGen[i] = 0; /* build253 卡死生成态超时自清,防后台续命误触发 */
-            crumbLog("build253 生成忙超时自清 ai=%d", i);
+        double genAge = g_aiStateGenAt253[i] > 0
+                      ? now - g_aiStateGenAt253[i] : 0;
+        /* 按进展判不按总时长硬杀:VC 转发桥 lastProgressAt443/
+           bridgeGenerating443,还在出字/心跳的长回复不自清;
+           无进展 60s 自清(生成心跳在但正文静默放宽 120s 同附件
+           期待口径),绝对上限 30 分钟防卡死。无进展证据时以
+           生成起点为最近进展代理。 */
+        double progAge = genAge;
+        int bridgeGen = 0;
+        id_t vc = g_daVC[i];
+        if (vc && ceSafeSel(vc, "hostProgressAge443")) {
+            double a = mDouble(vc, "hostProgressAge443");
+            if (a >= 0) progAge = a;
+            bridgeGen = ceSafeSel(vc, "hostBridgeGenerating443") &&
+                        mBool0(vc, "hostBridgeGenerating443");
+        }
+        double limit = bridgeGen ? 120.0 : 60.0;
+        if (genAge > 1800.0 || progAge > limit) {
+            g_aiStateGen[i] = 0;
+            g_aiStateGenAt253[i] = 0;
+            crumbLog("生成忙无进展自清 ai=%d progAge=%.0f genAge=%.0f",
+                     i, progAge, genAge);
             continue;
         }
         return 1;
@@ -519,14 +538,13 @@ void daHostStatus(int aiIdx, const char *text, int kind) {
 /* build331 发送成功音效 + build435 接收音效:iOS 系统消息音,
    发送 1004(SentMessage)/接收 1003(ReceivedMessage),经
    AudioServicesPlaySystemSound 播放:尊重静音开关,不打断音乐
-   (系统音混音),不占包体积;后台不响。发送:下桥后武装,该 AI
-   生成态 0->1(网页已接受发送开始生成)才响,已在生成中连发即响;
-   发送失败/未登录/附件准备失败不武装不响。接收:只在回复真定稿
+   (系统音混音),不占包体积;后台不响。接收:只在回复真定稿
    done 时响一次(38 轮询 done 分支),流式中/停止/报错不响。
    开关:我的页「消息音效」行,NSUserDefaults ceChatSound435,
-   无记录默认开。 */
+   无记录默认开。发送音只挂桥真接受事件 daHostSendAccepted443
+   (VC 转发 bridgeSendAccepted443,每轮至多一次):没登录/发送
+   失败/排队丢弃不响,不再下桥武装等生成态 0->1 猜。 */
 extern void *dlsym(void *handle, const char *symbol);
-static double g_dbSendSoundArmAt331[7];
 static int dbChatSoundEnabled435(void) {
     id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
     id_t v = ud ? m1(ud, "objectForKey:", ns("ceChatSound435")) : NULL;
@@ -565,22 +583,13 @@ static void dbSendSoundPlay331(int aiIdx) {
 void dbRecvSoundPlay435(int aiIdx) {
     dbChatSoundPlay435(aiIdx, 1003, "接收");
 }
-/* 发送下桥后统一武装(原生输入/网页 chatSend 同口径):
-   已在生成中连发即响,否则等生成态 0->1 确认成功 */
-void dbSendSoundArm435(int aiIdx) {
+/* 发送真被网页接受(桥证据确认,每轮至多一次)才响发送音 */
+void daHostSendAccepted443(int aiIdx) {
     if (aiIdx < 0 || aiIdx >= 7) return;
-    if (g_aiStateGen[aiIdx]) dbSendSoundPlay331(aiIdx);
-    else g_dbSendSoundArmAt331[aiIdx] = caNow();
+    dbSendSoundPlay331(aiIdx);
 }
 void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
     if (aiIdx < 0 || aiIdx >= 7) return;
-    if (generating && !g_aiStateGen[aiIdx] &&
-        g_dbSendSoundArmAt331[aiIdx] > 0) {
-        double armAge331 = caNow() - g_dbSendSoundArmAt331[aiIdx];
-        g_dbSendSoundArmAt331[aiIdx] = 0;
-        if (armAge331 >= 0 && armAge331 < 30.0)
-            dbSendSoundPlay331(aiIdx);
-    }
     g_aiStateGen[aiIdx] = generating; if (generating && !g_aiStateGenAt253[aiIdx]) g_aiStateGenAt253[aiIdx] = caNow(); if (!generating) g_aiStateGenAt253[aiIdx] = 0;
     /* build286 登录态:未知(-1)不覆盖已确认态。旧版每次notifyState
        (发送/生成/切换)都带-1把已登录冲回确认中,面板永远确认不完 */
@@ -597,11 +606,20 @@ void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
         /* build282 登录态落盘:重启/未建VC的AI面板不再默认未登录 */
         id_t ud282 = m0(K("NSUserDefaults"), "standardUserDefaults");
         if (ud282 && respondsTo(ud282, "setInteger:forKey:")) {
-            char k282[40];
+            char k282[48];
             snprintf(k282, sizeof(k282), "ceAiLoggedIn282_%d", aiIdx);
             ((void (*)(id_t, SEL_T, long, id_t))objc_msgSend)(
                 ud282, S("setInteger:forKey:"),
                 loggedIn ? 2L : 1L, ns(k282));
+            /* 上次已知带确认时刻:当前态未知时展示「上次已知(时间)」,
+               不拿落盘态假报当前已登录 */
+            char ka282[56];
+            snprintf(ka282, sizeof(ka282), "ceAiLoggedIn282_%d_at", aiIdx);
+            id_t now282 = m0(K("NSDate"), "date");
+            double ep282 = now282 ? mDouble(now282, "timeIntervalSince1970") : 0;
+            if (ep282 > 0 && respondsTo(ud282, "setDouble:forKey:"))
+                ((void (*)(id_t, SEL_T, double, id_t))objc_msgSend)(
+                    ud282, S("setDouble:forKey:"), ep282, ns(ka282));
         }
     }
     if (aiIdx != g_daCur) return;
@@ -698,6 +716,14 @@ void daHostBridgeGone346(int aiIdx, void *bridge) {
 static void daLeftNoticeSet(int aiIdx, int kind, const char *msg);
 static void daDelPendFinishAll346(int aiIdx, int ok);
 static void daDelBatchStep346(int aiIdx, int okDelta, int failDelta);
+/* 38 网页层删除终态钩子(定义在 38,此处只声明):单删成功/失败、
+   清除全部终态都经此回 __onNativeChatDelete/__onNativeChatDeleteAll,
+   网页不再靠下发即报成功。cid 可空(失败信号无 cid,38 按 FIFO 对账)。 */
+void wuiChatDeleteTerminal(int aiIdx, const char *cid, int ok,
+                           const char *err);
+void wuiChatDeleteAllTerminal(int aiIdx, int ok, int done, int total,
+                              int remaining, int failed,
+                              const char *err);
 void daHostClearAllProgress(int aiIdx, int done, int total, int remaining, int failed, int state, const char *message) {
     if (aiIdx < 0 || aiIdx >= 7) return;
     g_daDelKind346[aiIdx] = 1;
@@ -727,6 +753,8 @@ void daHostClearAllProgress(int aiIdx, int done, int total, int remaining, int f
     /* build347 deleteAll误判已删修:done且remaining==0且failed==0
        才算待回读确认(state3),其余partial/verify不假成功 */
     int ok = (state == 1 && remaining == 0 && failed == 0);
+    wuiChatDeleteAllTerminal(aiIdx, ok, done, total, remaining, failed,
+                             message ? message : "");
     g_daPendDeleteAll347[aiIdx] = 0;
     g_daDelState346[aiIdx] = ok ? 0 : 2; /* 部分/不支持可重试 */
     daDelPendFinishAll346(aiIdx, ok); /* build347 ok转verifyAll待回读,非ok转verify */
@@ -838,6 +866,11 @@ static void daLeftPendDropOldestNoRetry335(int aiIdx);
 static int daLeftMainNoDelete335(const char *cid, const char *title);
 void daHostLeftNote334(int aiIdx, const char *message) {
     if (!message || !message[0]) return;
+    /* 网页层单删终态:失败/不支持都算该条未删(38 FIFO 对账最旧一条);
+       批量(kind>=2)是原生左卡批次,不冒充网页单删终态。 */
+    if (!(aiIdx >= 0 && aiIdx < 7 && g_daDelState346[aiIdx] == 1 &&
+          g_daDelKind346[aiIdx] >= 2))
+        wuiChatDeleteTerminal(aiIdx, NULL, 0, message);
     /* build335 unsupported(主聊天/无删除入口)不是删除失败:撤墓碑
        恢复行,不进失败横幅/重试队列,只给信息明示可清空本地/
        开新对话。DAWebBridge 以 stage=unsupported 直达本口,
@@ -3364,6 +3397,7 @@ static void daDelBatchStep346(int aiIdx, int okDelta, int failDelta) {
 /* build346 桥单删成功回读:清墓碑/收纳+批量进度,不等45s猜测 */
 void daHostDeleteOk346(int aiIdx, const char *cid) {
     if (aiIdx < 0 || aiIdx >= 7 || !cid || !cid[0]) return;
+    wuiChatDeleteTerminal(aiIdx, cid, 1, "");
     daLeftPendMarkDone346(aiIdx, cid);
     if (g_daDelState346[aiIdx] == 1 && g_daDelKind346[aiIdx] >= 2) {
         daDelBatchStep346(aiIdx, 1, 0);
@@ -4013,6 +4047,10 @@ static void dbAvatarStaticRefresh(void) {
        官方图标全幅不透明盖满;Muse:藏图标显实时层。位置动画不动。 */
     int idx = (g_wuiAvatarOn && g_wuiAvatarVisible) ? 0 : aiCurIdx(); /* build422 overlay可见即Muse位,原生当前AI未同步也不串图/藏实时层 */
     if (idx == 0) {
+        /* Muse poster 与实时层同几何:68容器内62径居中留3pt边,
+           未定位时不比网页圆圈大一圈,定位后完整显示不裁 */
+        vR(g_daAvatarIv, "setFrame:", RECT(3, 3, 62, 62));
+        dbRound(g_daAvatarIv, 31.0);
         /* build240 未定位显随包/缓存poster,定位后藏poster显实时层;
            旧版恒藏poster+容器0.01+白底圈=白圆 */
         id_t pimg = aiAvatarImage(0);
@@ -4040,6 +4078,9 @@ static void dbAvatarStaticRefresh(void) {
         return;
     }
     if (g_dbAvatarWeb) vBool(g_dbAvatarWeb, "setHidden:", 1);
+    /* 非 Muse 官方图标恢复全幅,不受 Muse 62径留边影响 */
+    vR(g_daAvatarIv, "setFrame:", RECT(0, 0, ab.size.w, ab.size.h));
+    dbRound(g_daAvatarIv, ab.size.w / 2.0);
     id_t img = aiAvatarImage(idx);
     if (img) v1(g_daAvatarIv, "setImage:", img);
     v1(g_daAvatarIv, "setBackgroundColor:", ceCard());
@@ -4053,9 +4094,12 @@ static void dbAvatarStaticRefresh(void) {
    豆包(1)深度思考+联网搜索保留;DeepSeek(2)深度思考+智能搜索保留
    (真机截图蓝点实证);Kimi(3)只留进阶模式——网页无联网搜索pill,
    旧逻辑找不到会误点上传钮,联网搜索去掉;Muse(0)/Gemini(4)本无;
-   ChatGPT(5)暂未适配,两开关去掉不再显示假开关 */
+   ChatGPT(5)桥已专属适配 daGptToggle443(菜单精确词+药丸回读
+   验证),深度思考+联网搜索两开关与网页口径一致保留;
+   千问(6)深度思考+联网搜索 */
 static int daToggleCount(int idx) {
-    return (idx == 1 || idx == 2 || idx == 6) ? 2 : idx == 3 ? 1 : 0; /* build435 千问深度思考+联网搜索 */
+    return (idx == 1 || idx == 2 || idx == 5 || idx == 6) ? 2
+           : idx == 3 ? 1 : 0;
 }
 double daToggleRowH(void) {
     return 0.0;   /* build176 开关进快捷栏行,不再占单独一行高 */
@@ -4079,7 +4123,7 @@ static const char *daToggleLabel(int idx, int which) {
 static void daToggleCapsulesRefresh(void) {
     if (!g_dbQuickBar || !g_musePage || !g_musePageFwd || g_musePage!=g_musePageFwd) return; /* build387 旧quickbar不碰 */
     int idx = aiCurIdx();
-    int showN = daToggleCount(idx);   /* build229 Kimi只显进阶,ChatGPT不显 */
+    int showN = daToggleCount(idx);   /* Kimi只显进阶,Claude/Gemini不显 */
     id_t vc = g_daVC[idx];
     /* build228 前两个开关固定底行最前,宽随整体缩放;其余整排铺满才上移 */
     double slim272 = ceSlimScale272(g_dbPageW);
@@ -4157,15 +4201,20 @@ void daToggleFollowQuickY(double quickY, int animated, double dur,
 }
 void daToggleRestoreFollow(void) {}
 void daToggleHomeReparent(void) { daToggleCapsulesRefresh(); }
+/* 38 登记 pending 开关请求:桥终态经 daHostToggleResult 回来时
+   对匹配请求 emit ok/失败回滚给网页,不再乐观假成功 */
+void daHostTogglePending443(int aiIdx, const char *name, int requested);
 static void daToggleTap(int which) {
     int idx = aiCurIdx();
     if (which >= daToggleCount(idx)) return;   /* build229 去掉的开关不响应 */
     id_t vc = daVCEnsure(idx);
     if (!vc) return;
     int on = mBool0(vc, which == 0 ? "hostThinkingOn" : "hostWebOn");
+    const char *tname = which == 0 ? "thinking" : "webSearch";
+    daHostTogglePending443(idx, tname, !on);
     ((void (*)(id_t, SEL_T, id_t, signed char))objc_msgSend)(
         vc, S("hostSetToggle:on:"),
-        ns(which == 0 ? "thinking" : "webSearch"), (signed char)!on);
+        ns(tname), (signed char)!on);
     daToggleCapsulesRefresh();
 }
 static void aiChromeRefresh(void) {
@@ -4642,27 +4691,46 @@ static const char *dbMime300(const char *name) {
    正文只发提示词(提示词本就写按附件清单)。
    读不到/总大小超24MB返回NULL并置*err,调用方明示不发送不弹选择器 */
 static id_t dbTrayFiles300(const char **err) {
-    id_t arr = m0(K("NSMutableArray"), "array");
+    /* 先全量预扫大小:总超 24MB 明示失败不下桥,一件都不先整读;
+       桥侧另有 34MB b64 封顶兜底,不回退。 */
     unsigned long long total = 0;
     for (int i = 0; i < g_dbTrayN; i++) {
+        long long fsz = dbFileSize(g_dbTrayItems[i].path);
+        if (fsz <= 0) { *err = "附件文件读不到，没发送"; return NULL; }
+        total += (unsigned long long)fsz;
+        if (total > 24ULL * 1024 * 1024) {
+            *err = "附件太大了（超24MB），没发送"; return NULL;
+        }
+    }
+    id_t arr = m0(K("NSMutableArray"), "array");
+    for (int i = 0; i < g_dbTrayN; i++) {
         DbTrayItem *it = &g_dbTrayItems[i];
-        long long fsz300 = dbFileSize(it->path);   /* 先查大小再整读,超大文件不先 OOM 后拦截 */
-        crumbLog("build426 发送附件 编码段 %s size=%lld", it->name, fsz300);
-        if (fsz300 <= 0) { *err = "附件文件读不到，没发送"; return NULL; }
-        if (total + (unsigned long long)fsz300 > 24ULL * 1024 * 1024) { *err = "附件太大了（超24MB），没发送"; return NULL; }
-        id_t data = m1(K("NSData"), "dataWithContentsOfFile:", ns(it->path));
-        if (!data || lengthOf(data) == 0) { *err = "附件文件读不到，没发送"; return NULL; }
-        total += lengthOf(data);
-        if (total > 24ULL * 1024 * 1024) { *err = "附件太大了（超24MB），没发送"; return NULL; }
+        crumbLog("build426 发送附件 编码段 %s size=%lld",
+                 it->name, dbFileSize(it->path));
+        /* 逐件池:映射读少一份拷贝,编码后原始 data/中间串即释放,
+           只留字典持有的 b64 本体,不等外层池排空叠峰值 */
+        id_t pool = m0(m0(K("NSAutoreleasePool"), "alloc"), "init");
+        id_t data = ((id_t (*)(id_t, SEL_T, id_t, unsigned long, id_t *))
+            objc_msgSend)(K("NSData"),
+            S("dataWithContentsOfFile:options:error:"),
+            ns(it->path), 1UL /* NSDataReadingMappedIfSafe */, NULL);
+        if (!data || lengthOf(data) == 0) {
+            if (pool) v0(pool, "release");
+            *err = "附件文件读不到，没发送"; return NULL;
+        }
         id_t b64 = ((id_t (*)(id_t, SEL_T, unsigned long))objc_msgSend)(
             data, S("base64EncodedStringWithOptions:"), 0UL);
-        if (!b64 || !lengthOf(b64)) { *err = "附件编码失败，没发送"; return NULL; }
+        if (!b64 || !lengthOf(b64)) {
+            if (pool) v0(pool, "release");
+            *err = "附件编码失败，没发送"; return NULL;
+        }
         id_t d = m0(K("NSMutableDictionary"), "dictionary");
         m2(d, "setObject:forKey:", ns(it->name), ns("name"));
         m2(d, "setObject:forKey:", ns(dbMime300(it->name)), ns("mime"));
         m2(d, "setObject:forKey:", b64, ns("b64"));
         m2(d, "setObject:forKey:", ns(it->path), ns("path"));
-        v1(arr, "addObject:", d);
+        v1(arr, "addObject:", d); /* arr/d 保留 b64,池释放不悬空 */
+        if (pool) v0(pool, "release");
     }
     return arr;
 }
@@ -4718,8 +4786,7 @@ static void dbSendCurrentInput(void) {
     if (files300) m2(vc, "hostSendText:files:", ns(text ? text : ""), files300);
     else v1(vc, "hostSendText:", ns(text ? text : ""));
     free(text);
-    /* build331/435 发送音效武装:已生成中连发即响,否则等生成态0->1确认成功 */
-    dbSendSoundArm435(aiCurIdx());
+    /* 发送音等桥真接受事件 daHostSendAccepted443,不下桥武装 */
     /* 清草稿与托盘（ID 清单全文随发；图片/文件已注入网页随发） */
     free(g_daDraft[aiCurIdx()]); g_daDraft[aiCurIdx()] = NULL;
     daSaveDraft(aiCurIdx());
@@ -4739,7 +4806,10 @@ static void dbSendCurrentInput(void) {
 static void dbStopGenerate(void) {
     id_t vc = g_daVC[aiCurIdx()];
     if (vc) v0(vc, "hostStop");
-    g_dbGen = 0;
+    /* 不无条件清生成态假成功:桥没点中停止钮后台还在生成,
+       g_dbGen 以 VC 生成态真值为准(daHostState 回写),
+       确认停后才变 0;未确认由 VC 状态行明示 */
+    if (vc) g_dbGen = mBool0(vc, "generating") ? 1 : 0;
     dbChatStatusRefresh();
     dbSendBtnRefresh();
 }
