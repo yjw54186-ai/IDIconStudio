@@ -484,6 +484,14 @@ struct IDMusicPlayerView: View {
     @State private var playlists: [IDMJSON] = []
     @State private var playlistSource = ""
     @State private var sourceIDs: [String] = []
+    // 宿主统一登录:扫码弹窗状态
+    @State private var qrSource = ""
+    @State private var qrKey = ""
+    @State private var qrURL = ""
+    @State private var qrPrompt = ""
+    @State private var qrStatus = ""
+    @State private var qrPoll: Task<Void, Never>? = nil
+    @State private var authTick = 0
 
     // 背景始终跟随主题;关主题跟随=文字控件固定黑。
     private var green: Color { themeFollowApp ? theme.accent : .black }
@@ -542,6 +550,9 @@ struct IDMusicPlayerView: View {
                    value: coverBackground)
         .animation(reduceMotion ? .easeOut(duration: 0.2) : DawnMotion.tide,
                    value: themeFollowApp)
+        .sheet(isPresented: Binding(
+            get: { !qrSource.isEmpty },
+            set: { if !$0 { closeQr() } })) { qrSheet }
         .task { await refreshPlugins() }
         .task(id: "\(coverBackground)|\(player.coverURL)") {
             await loadCoverBackground()
@@ -1568,6 +1579,128 @@ struct IDMusicPlayerView: View {
         }
     }
 
+    /// 平台行:名称 + 登录/账号 + 加载歌单。登录按插件能力:
+    /// 扫码型弹二维码,网页型弹登录页,不支持的不显示登录。
+    @ViewBuilder
+    private func sourceRow(_ src: String) -> some View {
+        let kind = IDMusicHost.shared.authKind(sourceID: src)
+        let nickname = IDMusicHost.shared.loggedInNickname(sourceID: src)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(IDMusicHost.shared.sourceName(src))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(ink)
+                if kind == .none {
+                    Text("该插件不支持登录")
+                        .font(.system(size: 12)).foregroundStyle(sub)
+                } else if let nickname {
+                    Text(nickname)
+                        .font(.system(size: 12)).foregroundStyle(sub)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            if kind != .none {
+                if nickname != nil {
+                    Button("退出") {
+                        Task {
+                            await IDMusicHost.shared.logout(sourceID: src)
+                            authTick += 1
+                            message = "已退出\(IDMusicHost.shared.sourceName(src))"
+                        }
+                    }
+                    .font(.system(size: 13)).foregroundStyle(sub)
+                    .buttonStyle(DawnPressStyle())
+                } else {
+                    Button(busy == "login-\(src)" ? "登录中" : "登录") {
+                        Task { await startLogin(src, kind: kind) }
+                    }
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(accentInk)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(green, in: Capsule())
+                    .buttonStyle(DawnPressStyle())
+                    .disabled(busy == "login-\(src)")
+                }
+            }
+            Button(busy == src ? "加载中" : "加载歌单") {
+                Task { await loadPlaylists(src) }
+            }
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(green)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(green.opacity(0.10), in: Capsule())
+            .buttonStyle(DawnPressStyle())
+        }
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .background(green.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 18,
+                                         style: .continuous))
+        .id("\(src)-\(authTick)")
+    }
+
+    /// 扫码登录弹窗:二维码 + 提示 + 状态,轮询 checkLogin。
+    private var qrSheet: some View {
+        VStack(spacing: 16) {
+            Text("登录\(IDMusicHost.shared.sourceName(qrSource))")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(ink)
+            if let image = qrImage(qrURL) {
+                Image(uiImage: image)
+                    .interpolation(.none).resizable()
+                    .frame(width: 220, height: 220)
+                    .padding(12)
+                    .background(.white,
+                                in: RoundedRectangle(cornerRadius: 20,
+                                                     style: .continuous))
+            } else {
+                ProgressView().frame(width: 220, height: 220)
+            }
+            Text(qrPrompt.isEmpty ? "请使用对应 App 扫码并确认登录"
+                                  : qrPrompt)
+                .font(.system(size: 14)).foregroundStyle(sub)
+                .multilineTextAlignment(.center)
+            Text(qrStatus)
+                .font(.system(size: 13)).foregroundStyle(sub)
+            HStack(spacing: 12) {
+                Button("取消") { closeQr() }
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 22).padding(.vertical, 10)
+                    .background(green.opacity(0.10), in: Capsule())
+                    .buttonStyle(DawnPressStyle())
+                if qrStatus.contains("过期") || qrStatus.contains("失败") {
+                    Button("刷新二维码") {
+                        Task { await openQr(qrSource) }
+                    }
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(accentInk)
+                    .padding(.horizontal, 22).padding(.vertical, 10)
+                    .background(green, in: Capsule())
+                    .buttonStyle(DawnPressStyle())
+                }
+            }
+        }
+        .padding(28)
+        .presentationDetents([.medium])
+    }
+
+    private func qrImage(_ text: String) -> UIImage? {
+        guard !text.isEmpty,
+              let filter = CIFilter(name: "CIQRCodeGenerator") else {
+            return nil
+        }
+        filter.setValue(Data(text.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(
+            by: CGAffineTransform(scaleX: 10, y: 10))
+        guard let cg = CIContext().createCGImage(scaled,
+                                                 from: scaled.extent)
+        else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
     private var playlistPage: some View {
         VStack(spacing: 12) {
             HStack(spacing: 8) {
@@ -1623,28 +1756,7 @@ struct IDMusicPlayerView: View {
                                 .foregroundStyle(sub)
                         }
                         ForEach(sourceIDs, id: \.self) { src in
-                            Button {
-                                Task { await loadPlaylists(src) }
-                            } label: {
-                                HStack {
-                                    Text(src)
-                                        .font(.system(size: 15,
-                                                      weight: .semibold))
-                                        .foregroundStyle(ink)
-                                    Spacer()
-                                    Text(busy == src ? "加载中" : "加载歌单")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(green)
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 11)
-                                .background(
-                                    green.opacity(0.10),
-                                    in: RoundedRectangle(cornerRadius: 18,
-                                                         style: .continuous))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(DawnPressStyle())
+                            sourceRow(src)
                         }
                         ForEach(Array(playlists.enumerated()),
                                 id: \.offset) { _, pl in
@@ -1843,25 +1955,101 @@ struct IDMusicPlayerView: View {
             playlists = try await IDMusicHost.shared
                 .userPlaylists(sourceID: source)
             busy = ""
-            message = playlists.isEmpty ? "没有歌单,或还没登录" : ""
-            if playlists.isEmpty { await login(source) }
+            if playlists.isEmpty {
+                let kind = IDMusicHost.shared.authKind(sourceID: source)
+                let logged = IDMusicHost.shared
+                    .loggedInNickname(sourceID: source) != nil
+                message = kind == .none
+                    ? "该插件不支持登录,换网易/QQ 等插件登录后看歌单"
+                    : logged ? "没有歌单" : "还没有歌单,先点登录"
+            } else {
+                message = ""
+            }
         } catch {
             busy = ""
-            message = "歌单加载失败:\(error.localizedDescription),尝试登录"
-            await login(source)
+            message = "歌单加载失败:\(error.localizedDescription)"
         }
     }
 
-    private func login(_ source: String) async {
+    // 宿主统一登录:扫码型弹二维码轮询,网页型弹登录页。
+    private func startLogin(_ source: String, kind: IDMAuthKind) async {
+        switch kind {
+        case .qr:
+            await openQr(source)
+        case .web:
+            busy = "login-\(source)"; message = ""
+            do {
+                try await IDMusicHost.shared.webLogin(sourceID: source)
+                authTick += 1
+                message = "登录成功"
+                await loadPlaylists(source)
+            } catch {
+                message = "登录失败:\(error.localizedDescription)"
+            }
+            busy = ""
+        case .none:
+            message = "该插件不支持登录,换网易/QQ 等插件"
+        }
+    }
+
+    private func openQr(_ source: String) async {
+        qrPoll?.cancel()
+        qrSource = source; qrURL = ""; qrKey = ""
+        qrPrompt = ""; qrStatus = "正在生成二维码…"
         do {
-            _ = try await IDMusicHost.shared.call(
-                sourceID: source, capability: "auth@1",
-                method: "login", args: [], timeout: 120)
-            playlists = try await IDMusicHost.shared
-                .userPlaylists(sourceID: source)
-            message = playlists.isEmpty ? "登录后仍无歌单" : "登录成功"
+            let qr = try await IDMusicHost.shared.createQr(sourceID: source)
+            qrKey = qr["key"] as? String ?? ""
+            qrURL = qr["url"] as? String ?? ""
+            qrPrompt = qr["prompt"] as? String ?? ""
+            qrStatus = "等待扫码…"
+            pollQr(source: source, key: qrKey)
         } catch {
-            message = "登录失败:\(error.localizedDescription)"
+            qrStatus = "二维码生成失败:\(error.localizedDescription)"
+        }
+    }
+
+    private func pollQr(source: String, key: String) {
+        qrPoll?.cancel()
+        qrPoll = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if Task.isCancelled { return }
+                do {
+                    let status = try await IDMusicHost.shared
+                        .checkLogin(sourceID: source, key: key)
+                    switch status {
+                    case "waiting":
+                        qrStatus = "等待扫码…"
+                    case "scanned":
+                        qrStatus = "已扫码,请在 App 里确认"
+                    case "confirmed":
+                        qrStatus = "登录成功"
+                        authTick += 1
+                        closeQr()
+                        message = "登录成功"
+                        await loadPlaylists(source)
+                        return
+                    case "expired":
+                        qrStatus = "二维码已过期"
+                        return
+                    default:
+                        qrStatus = "等待扫码…"
+                    }
+                } catch {
+                    qrStatus = "登录失败:\(error.localizedDescription)"
+                    return
+                }
+            }
+        }
+    }
+
+    private func closeQr() {
+        qrPoll?.cancel(); qrPoll = nil
+        let source = qrSource, key = qrKey
+        qrSource = ""; qrKey = ""; qrURL = ""
+        if !source.isEmpty, !key.isEmpty {
+            Task { await IDMusicHost.shared.cancelQr(
+                sourceID: source, key: key) }
         }
     }
 

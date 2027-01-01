@@ -4,6 +4,7 @@
 import CryptoKit
 import Foundation
 import JavaScriptCore
+import Security
 
 typealias IDMJSON = [String: Any]
 
@@ -59,6 +60,8 @@ final class IDMusicHost {
     private(set) var installed: [String: IDMManifest] = [:]
     private var runtimes: [String: IDMPluginRuntime] = [:]
     private var bootstrapped = false
+    /// 已把保存的登录凭据 restoreSession 进当前 runtime 的平台。
+    private var restoredSources: Set<String> = []
 
     var root: URL {
         let base = FileManager.default.urls(
@@ -148,6 +151,7 @@ final class IDMusicHost {
         }
         installed[manifest.id] = manifest
         runtimes[manifest.id] = nil
+        restoredSources.subtract(manifest.sources.map(\.id))
         NSLog("[IDMusicHost] installed %@ %@", manifest.id, manifest.version)
     }
 
@@ -177,6 +181,9 @@ final class IDMusicHost {
               args: [Any], timeout: TimeInterval = 20) async throws -> Any? {
         guard let pid = pluginID(forSource: sourceID) else {
             throw IDMError.message("平台未安装:\(sourceID)")
+        }
+        if capability != "auth@1" {
+            await ensureRestored(sourceID: sourceID)
         }
         return try await runtime(for: pid).call(
             sourceID: sourceID, capability: capability,
@@ -260,5 +267,159 @@ extension IDMusicHost {
     func hasUpdate(_ entry: IDMIndexEntry) -> Bool {
         guard let m = installed[entry.id] else { return false }
         return m.version != entry.version
+    }
+}
+
+// MARK: 宿主统一登录(auth@1)
+// 插件源实查:17/19 插件声明 auth@1——扫码型(createQr/checkLogin:
+// 波点/网易/酷狗/QQ/汽水/酷我/咪咕/B站/华为/播客)与网页型
+// (webLogin:Apple/Spotify/YouTube/YouTube Music/Emby/我的服务器/
+// WebDAV,走 ui.openWebSession)。映匣/ASMR 无歌单不需登录。
+// 宿主负责:二维码展示与轮询、凭据 Keychain 保存、启动/调用前
+// restoreSession、退出。插件只提供协议方法。
+enum IDMAuthKind { case qr, web, none }
+
+extension IDMusicHost {
+    func sourceName(_ sourceID: String) -> String {
+        for m in installed.values {
+            if let s = m.sources.first(where: { $0.id == sourceID }) {
+                return s.shortName?.text ?? s.name.text
+            }
+        }
+        return sourceID
+    }
+
+    /// 按插件实际注册的方法判断,不靠名字猜。
+    func authKind(sourceID: String) -> IDMAuthKind {
+        guard let pid = pluginID(forSource: sourceID),
+              let manifest = installed[pid],
+              manifest.sources.first(where: { $0.id == sourceID })?
+                .requires.contains("auth@1") == true,
+              let runtime = try? runtime(for: pid) else { return .none }
+        if runtime.hasMethod(sourceID: sourceID, capability: "auth@1",
+                             method: "createQr"),
+           runtime.hasMethod(sourceID: sourceID, capability: "auth@1",
+                             method: "checkLogin") { return .qr }
+        if runtime.hasMethod(sourceID: sourceID, capability: "auth@1",
+                             method: "webLogin")
+            || runtime.hasMethod(sourceID: sourceID, capability: "auth@1",
+                                 method: "login") { return .web }
+        return .none
+    }
+
+    // 凭据存宿主 Keychain,按平台隔离。
+    private func authKeychain(_ sourceID: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "idmusic.host.auth",
+         kSecAttrAccount as String: sourceID]
+    }
+    func savedAuth(sourceID: String) -> IDMJSON? {
+        var query = authKeychain(sourceID)
+        query[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item)
+                == errSecSuccess,
+              let data = item as? Data,
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              let dict = obj as? IDMJSON else { return nil }
+        return dict
+    }
+    private func saveAuth(sourceID: String, credentials: Any,
+                          nickname: String?) {
+        let payload: IDMJSON = ["credentials": credentials,
+                                "nickname": nickname ?? ""]
+        guard let data = IDMJSONSafe.data(wrapping: payload) else { return }
+        SecItemDelete(authKeychain(sourceID) as CFDictionary)
+        var add = authKeychain(sourceID)
+        add[kSecValueData as String] = data
+        SecItemAdd(add as CFDictionary, nil)
+    }
+    func loggedInNickname(sourceID: String) -> String? {
+        guard let saved = savedAuth(sourceID: sourceID),
+              saved["credentials"] != nil else { return nil }
+        let name = saved["nickname"] as? String ?? ""
+        return name.isEmpty ? "已登录" : name
+    }
+
+    /// 调用前把保存的凭据恢复进插件 runtime(每 runtime 一次)。
+    func ensureRestored(sourceID: String) async {
+        guard !restoredSources.contains(sourceID),
+              let saved = savedAuth(sourceID: sourceID),
+              let credentials = saved["credentials"],
+              let pid = pluginID(forSource: sourceID),
+              let runtime = try? runtime(for: pid),
+              runtime.hasMethod(sourceID: sourceID, capability: "auth@1",
+                                method: "restoreSession") else { return }
+        do {
+            _ = try await runtime.call(
+                sourceID: sourceID, capability: "auth@1",
+                method: "restoreSession", args: [credentials], timeout: 30)
+            restoredSources.insert(sourceID)
+            NSLog("[IDMusicHost] auth restored %@", sourceID)
+        } catch {
+            NSLog("[IDMusicHost] auth restore failed %@: %@",
+                  sourceID, error.localizedDescription)
+        }
+    }
+
+    // 扫码型:createQr -> {key,url,prompt};checkLogin 轮询。
+    func createQr(sourceID: String) async throws -> IDMJSON {
+        let raw = try await call(sourceID: sourceID, capability: "auth@1",
+                                 method: "createQr", args: [], timeout: 30)
+        guard let dict = raw as? IDMJSON,
+              dict["key"] is String, dict["url"] is String else {
+            throw IDMError.message("二维码生成失败,请重试")
+        }
+        return dict
+    }
+    /// 返回 status:waiting/scanned/confirmed/expired。
+    func checkLogin(sourceID: String, key: String) async throws -> String {
+        let raw = try await call(sourceID: sourceID, capability: "auth@1",
+                                 method: "checkLogin", args: [key],
+                                 timeout: 30)
+        guard let dict = raw as? IDMJSON,
+              let status = dict["status"] as? String else {
+            throw IDMError.message("登录状态识别失败")
+        }
+        if status == "confirmed" {
+            if let credentials = dict["credentials"] {
+                saveAuth(sourceID: sourceID, credentials: credentials,
+                         nickname: dict["nickname"] as? String)
+            }
+            restoredSources.remove(sourceID)
+            await ensureRestored(sourceID: sourceID)
+        }
+        return status
+    }
+    func cancelQr(sourceID: String, key: String) async {
+        _ = try? await call(sourceID: sourceID, capability: "auth@1",
+                            method: "cancelQr", args: [key], timeout: 10)
+    }
+
+    // 网页型:webLogin/login 内部走 ui.openWebSession 弹登录页。
+    func webLogin(sourceID: String) async throws {
+        guard let pid = pluginID(forSource: sourceID),
+              let runtime = try? runtime(for: pid) else {
+            throw IDMError.message("平台未安装:\(sourceID)")
+        }
+        let method = runtime.hasMethod(sourceID: sourceID,
+                                       capability: "auth@1",
+                                       method: "webLogin")
+            ? "webLogin" : "login"
+        let raw = try await call(sourceID: sourceID, capability: "auth@1",
+                                 method: method, args: [], timeout: 300)
+        if let dict = raw as? IDMJSON, let credentials = dict["credentials"] {
+            saveAuth(sourceID: sourceID, credentials: credentials,
+                     nickname: dict["nickname"] as? String)
+            restoredSources.remove(sourceID)
+            await ensureRestored(sourceID: sourceID)
+        }
+    }
+
+    func logout(sourceID: String) async {
+        _ = try? await call(sourceID: sourceID, capability: "auth@1",
+                            method: "logout", args: [], timeout: 15)
+        SecItemDelete(authKeychain(sourceID) as CFDictionary)
+        restoredSources.remove(sourceID)
     }
 }

@@ -48,6 +48,17 @@ final class IDMPluginRuntime {
     }
 
     // MARK: 能力调用
+    /// 只探不调:插件是否注册了该能力方法(如 auth@1.createQr)。
+    func hasMethod(sourceID: String, capability: String,
+                   method: String) -> Bool {
+        guard let def = definitions[sourceID],
+              let cap = def.objectForKeyedSubscript("capabilities")?
+                .objectForKeyedSubscript(capability),
+              !cap.isUndefined,
+              let fn = cap.objectForKeyedSubscript(method),
+              !fn.isUndefined, !fn.isNull else { return false }
+        return true
+    }
     func call(sourceID: String, capability: String, method: String,
               args: [Any], timeout: TimeInterval) async throws -> Any? {
         guard let def = definitions[sourceID],
