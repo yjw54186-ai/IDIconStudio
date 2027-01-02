@@ -68,7 +68,7 @@ function load(seed={}) {
     function aiIdx(){return Math.max(0,AIS.findIndex(a=>a.key===state.ai));}
     function userAvaSrc(){return "user.png";}
     function mdHTML(t){return esc(t);}
-    function accountOf(){return null;}
+    function accountOf(idx){return ACCOUNT&&Array.isArray(ACCOUNT.ais)?ACCOUNT.ais.find(a=>a&&a.idx===idx)||null:null;}
     function wlog(){} function lsSaveFail(){}
     function showSheet(){return new __El("div");}
     function closeOverlays(){} function confirmSheet(t,m,ok){ok();}
@@ -160,7 +160,7 @@ test("@未接入成员明示且不顶替",async()=>{const c=load();
   run(c,`API_CFG.ais.kimi={key:"k",model:"m"};`);
   let fetched=0;c.__fetch=async()=>{fetched++;throw new Error("x");};
   await run(c,`apiGroupSend("@豆包 在吗")`);
-  eq(fetched,0);ok(run(c,`API_GROUP.messages.some(m=>m.text.includes("还没接入 API"))`));});
+  eq(fetched,0);ok(run(c,`API_GROUP.messages.some(m=>m.text.includes("还没接入群聊"))`));});
 test("@所有人全部同时回复",async()=>{const c=load();allApi(c);let n=0;
   c.__fetch=jsonFetch(()=> "答"+(++n));
   await run(c,`apiGroupSend("@所有人 报到")`);
@@ -427,13 +427,53 @@ test("群聊房返回按钮可见且保留Dock",()=>{
   ok(html.includes(".agComposer{flex:none;margin:4px 12px calc(84px"),"群输入栏须在 Dock 上方");
   ok(html.includes("body.kb-open .agComposer{margin-bottom:calc(8px"),"键盘打开时群输入栏贴键盘");
   ok(html.includes("API_GROUP.open)closeApiGroup();go(t.id)"),"点 Dock 先关群聊房再切屏");});
+test("Muse无API走网页版加入群聊",async()=>{const c=load();
+  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};`);
+  eq(run(c,`apiGroupMembers()`),[0]);
+  eq(run(c,`apiGroupHostIdx()`),-1,"无API成员时无主持人");
+  const p=run(c,`apiGroupSend("@Muse 在吗")`);
+  await until(()=>c.__bridges.some(b=>b.action==="chatSend"));
+  const send=c.__bridges.find(b=>b.action==="chatSend");
+  eq([send.ai,send.group],[0,0]);
+  ok(send.text.includes("用户刚说：@Muse 在吗"));
+  run(c,`apiGroupHandleWebTurn({ai:0,turnId:${JSON.stringify("x")},state:"streaming",text:"在呢"})`.replace('"x"',JSON.stringify(send.turnId)));
+  run(c,`apiGroupHandleWebTurn({ai:0,turnId:${JSON.stringify(send.turnId)},state:"done",text:"在呢，大家好"})`);
+  await p;
+  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>[m.ai,m.text])`),
+    [[0,"在呢，大家好"]]);});
+test("Muse第二账号已登录优先用第二账号",async()=>{const c=load();
+  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}],
+    groupMuse:{known:true,loggedIn:true,onlineState:1}};`);
+  const p=run(c,`apiGroupSend("@Muse 在吗")`);
+  await until(()=>c.__bridges.some(b=>b.action==="chatSend"));
+  const send=c.__bridges.find(b=>b.action==="chatSend");
+  eq(send.group,1);
+  run(c,`apiGroupHandleWebTurn({ai:0,turnId:${JSON.stringify(send.turnId)},state:"done",text:"第二账号在"})`);
+  await p;});
+test("Muse有API配置优先走API不走网页",async()=>{const c=load();
+  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};
+    API_CFG.ais.muse={key:"k",model:"m"};`);
+  c.__fetch=jsonFetch(()=>"API答");
+  await run(c,`apiGroupSend("@Muse 在吗")`);
+  eq(c.__bridges.filter(b=>b.action==="chatSend").length,0);
+  eq(run(c,`API_GROUP.messages.find(m=>m.role==="ai").text`),"API答");});
+test("Muse网页版与API成员同波并行",async()=>{const c=load();
+  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};
+    API_CFG.ais.doubao={key:"k",model:"m"};`);
+  c.__fetch=jsonFetch(()=>"豆包答");
+  const p=run(c,`apiGroupSend("@所有人 报到")`);
+  await until(()=>c.__bridges.some(b=>b.action==="chatSend"));
+  const send=c.__bridges.find(b=>b.action==="chatSend");
+  run(c,`apiGroupHandleWebTurn({ai:0,turnId:${JSON.stringify(send.turnId)},state:"done",text:"Muse到"})`);
+  await p;
+  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),[0,1]);});
 test("旧群引擎代码已删除",()=>{
   for(const bad of ["lorecraft","decideSpeakers","groupPickSpeakers","setGroupMode",
-    "groupSend(","GROUP_MEM","groupAiOnline","groupMuse","ids-group-plugins"])
+    "groupSend(","GROUP_MEM","groupAiOnline","ids-group-plugins"])
     ok(!html.includes(bad),bad+" 应已删除");});
 test("入口打开独立群聊房",()=>{
   ok(html.includes('id="apiGroupRow"')&&html.includes("openApiGroup()"));
-  ok(html.includes("全 API 群聊 · 主持人选人"));});
+  ok(html.includes("群聊 · 主持人选人 · Muse网页版"));});
 
 for(const [name,fn] of tests){
   try{await fn();pass++;}catch(e){fail++;console.log("FAIL "+name+" :: "+(e.stack||e));}

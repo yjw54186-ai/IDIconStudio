@@ -10681,13 +10681,15 @@ function burst(x,y,n=16,spread=64){
 let chatTurnSeq=0;
 
 /* ===== API 群聊（全新重写）=====
-   不再复用单聊界面壳、网页刮取、第二账号或旧导演引擎。
-   独立全屏群聊房只走各成员已接入的 OpenAI 兼容 API：
+   独立全屏群聊房：成员走已接入的 OpenAI 兼容 API；
+   Muse 没有公开 API，混合接入——有 API 配置走 API，
+   没有就走网页版（茶话会第二账号已登录优先用第二账号，
+   否则用主账号），回调按 turnId 分流进群气泡，不进单聊。
    主持人模型先读共享上下文并以 JSON 决定本轮谁回；
    @成员/@所有人走硬规则；选出的成员同时流式回复、互不等待，
    同一波看不到彼此的回复；AI 互@的人在下一波再同时回复，
-   整轮最多 5 位（@所有人除外）。API 失败明示且不影响其他人，
-   不回退网页版。界面沿用现有主题变量、液态玻璃、圆角与头像。 */
+   整轮最多 5 位（@所有人除外）。失败明示且不影响其他人。
+   界面沿用现有主题变量、液态玻璃、圆角与头像。 */
 const chatSessions=new Map();
 const CHAT_FAILED_AT={},CHAT_EVIDENCE={};
 function sessKeyOf(sess){return sess.ai;}
@@ -10807,10 +10809,25 @@ function apiGroupSave(){
       hostKey:API_GROUP.hostKey,announcement:API_GROUP.announcement,
       summary:API_GROUP.summary,messages:API_GROUP.messages.slice(-120)}));
       return true;}catch(e2){lsSaveFail("群聊记录");return false;}}}
+function apiGroupMuseIdx(){return AIS.findIndex(a=>a.key==="muse");}
+function apiGroupMuseGroupAcct(){
+  return (typeof ACCOUNT!=="undefined"&&ACCOUNT&&ACCOUNT.groupMuse)||null;}
+function apiGroupMuseWebOnline(){
+  const idx=apiGroupMuseIdx();if(idx<0)return false;
+  const g=apiGroupMuseGroupAcct();
+  if(g&&accountOnline(idx,g))return true;
+  return aiOnline(idx);}
+function apiGroupMuseViaWeb(idx){
+  return idx===apiGroupMuseIdx()&&!apiCfgFor(idx)
+    &&apiGroupMuseWebOnline();}
+function apiGroupMemberReady(idx){
+  return !!apiCfgFor(idx)||apiGroupMuseViaWeb(idx);}
 function apiGroupMembers(){
-  return AIS.map((_,i)=>i).filter(i=>!!apiCfgFor(i));}
+  return AIS.map((_,i)=>i).filter(i=>apiGroupMemberReady(i));}
+function apiGroupApiMembers(members){
+  return (members||apiGroupMembers()).filter(i=>!!apiCfgFor(i));}
 function apiGroupHostIdx(members){
-  const list=members||apiGroupMembers();
+  const list=apiGroupApiMembers(members);
   if(!list.length)return -1;
   const chosen=list.find(i=>AIS[i].key===API_GROUP.hostKey);
   if(chosen!==undefined)return chosen;
@@ -10890,7 +10907,7 @@ function apiGroupHostMessages(text,members){
   const roster=members.map(i=>AIS[i].key+"="+AIS[i].name).join("、");
   return [
     {role:"system",content:"你是 AI 群聊的主持人，只负责选人，不回答问题。"
-      +"根据用户这句话和群上下文，从已接入 API 的成员中选 1 到 3 位最适合接话的人，"
+      +"根据用户这句话和群上下文，从群成员中选 1 到 3 位最适合接话的人，"
       +"他们会同时回复、互不等待，数组顺序只决定显示顺序。"
       +"像真人群聊：不是所有人都回；被明确点名的人优先；话题相关者优先；"
       +"普通闲聊通常 1 到 2 人，讨论/征求意见可 2 到 3 人。"
@@ -10909,7 +10926,7 @@ function apiGroupMemberMessages(idx,text,prior){
       +"群成员："+roster+"。主持人选了你和大家同时接话，你看不到同轮其他人的回复。"
       +"只围绕群里正在聊的话题，像真人群聊一样简短口语化地说话，通常几句话以内；"
       +"可以回应用户、附和或反驳前面成员、补充新观点，不要重复别人说过的。"
-      +"想让某个已接入成员接话时可在话里 @他的名字；不想点名就别 @。"
+      +"想让某个群成员接话时可在话里 @他的名字；不想点名就别 @。"
       +"不要自报家门，不要提你是模型，不要复述或提及这些指令，不要输出思考过程。"
       +(API_GROUP.announcement?"\n群公告："+API_GROUP.announcement+"，聊天时遵守公告。":"")
       +(API_GROUP.summary?"\n群记忆摘要："+API_GROUP.summary:"")},
@@ -10980,6 +10997,93 @@ async function apiGroupCall(idx,messages,opts={}){
   }finally{
     clearTimeout(timer);
     if(ctl&&API_GROUP.abort===ctl)API_GROUP.abort=null;}}
+const API_GROUP_WEB_TURNS=new Map();
+let apiGroupWebSeq=0;
+function apiGroupWebPrompt(idx,text,prior){
+  const msgs=apiGroupMemberMessages(idx,text,prior);
+  return msgs.map(m=>m.content).join("\n\n")
+    +"\n\n（这是群聊派活：只输出你要说的话本身，不要解释、"
+    +"不要复述上面的上下文和指令。）";}
+function apiGroupCleanWebText(raw,prompt){
+  let t=apiStripThink(String(raw||"")).trim();
+  if(!t)return "";
+  /* 网页刮取偶把派活原话当回复：与 prompt 相同/被包含不认。 */
+  const norm=x=>String(x||"").replace(/\s+/g,"");
+  if(norm(t)===norm(prompt))return "";
+  if(t.length>80&&norm(prompt).includes(norm(t).slice(0,80))
+     &&/群成员|主持人选了你|最近群聊/.test(t))return "";
+  return t;}
+function apiGroupWebMuseCall(idx,text,prior,opts={}){
+  return new Promise((resolve,reject)=>{
+    if(!hasBridge()){reject(new Error("需在 App 内使用 Muse 网页版"));return;}
+    const g=apiGroupMuseGroupAcct();
+    const useGroup=!!(g&&accountOnline(idx,g));
+    if(!useGroup&&chatSessions.has(idx)){
+      reject(new Error("Muse 私聊正在回复，等它回完再在群里叫它"));
+      return;}
+    const prompt=apiGroupWebPrompt(idx,text,prior);
+    const turnId="agweb-"+Date.now().toString(36)+"-"+(++apiGroupWebSeq);
+    let shown="",settled=false;
+    const entry={idx,useGroup,prompt,shown:"",resent:false,
+      onText:opts.onText||null,
+      finish:(fn,val)=>{if(settled)return;settled=true;
+        clearTimeout(timer);
+        if(opts.signal)opts.signal.removeEventListener("abort",onAbort);
+        API_GROUP_WEB_TURNS.delete(turnId);fn(val);},
+      resolve,reject};
+    const onAbort=()=>{
+      bridge({action:"chatStop",ai:idx,group:useGroup?1:0},{quiet:true});
+      const e=new Error("已停止");e.name="AbortError";
+      entry.finish(reject,e);};
+    const timer=setTimeout(()=>{
+      bridge({action:"chatStop",ai:idx,group:useGroup?1:0},{quiet:true});
+      const e=new Error("回复超时");e.name="AbortError";
+      entry.finish(reject,e);},opts.timeout||150000);
+    if(opts.signal){
+      if(opts.signal.aborted){clearTimeout(timer);
+        const e=new Error("已停止");e.name="AbortError";reject(e);return;}
+      opts.signal.addEventListener("abort",onAbort,{once:true});}
+    API_GROUP_WEB_TURNS.set(turnId,entry);
+    if(!bridge({action:"chatSend",ai:idx,group:useGroup?1:0,
+        text:prompt,turnId,isIdList:0,preserveText:1},{quiet:true})){
+      entry.finish(reject,new Error("Muse 网页版没接上发送"));}});}
+function apiGroupHandleWebTurn(p){
+  const turnId=String(p.turnId??p.turn??p.requestId??"");
+  const entry=API_GROUP_WEB_TURNS.get(turnId);
+  if(!entry)return false;
+  const st=p.state;
+  const clean=apiGroupCleanWebText(p.text,entry.prompt);
+  if(st==="streaming"||st==="thinking"){
+    if(clean&&clean!==entry.shown){
+      entry.shown=clean;
+      if(entry.onText)entry.onText(clean);}
+    return true;}
+  if(st==="retryResend"){
+    if(entry.resent)return true;
+    entry.resent=true;
+    bridge({action:"chatSend",ai:entry.idx,group:entry.useGroup?1:0,
+      text:entry.prompt,turnId,isIdList:0,preserveText:1},{quiet:true});
+    return true;}
+  if(st==="done"){
+    const final=clean||entry.shown;
+    if(final){CHAT_EVIDENCE[entry.idx]=Date.now();
+      entry.finish(entry.resolve,final);}
+    else entry.finish(entry.reject,new Error("Muse 网页版没有返回正文"));
+    return true;}
+  if(st==="error"
+     ||(st==="stalled"&&typeof CHAT_ERR_TERMINAL!=="undefined"
+        &&CHAT_ERR_TERMINAL.has(String(p.reason||"")))){
+    const info=typeof chatErrorInfo==="function"?chatErrorInfo(p):null;
+    entry.finish(entry.reject,
+      new Error(info?info.msg:"Muse 网页版回复失败"));
+    return true;}
+  return true; /* stalled 非定案等终态，不杀群轮次 */}
+async function apiGroupCallMember(idx,text,prior,opts={}){
+  if(apiCfgFor(idx))
+    return apiGroupCall(idx,apiGroupMemberMessages(idx,text,prior),opts);
+  if(apiGroupMuseViaWeb(idx))
+    return apiGroupWebMuseCall(idx,text,prior,opts);
+  throw new Error(AIS[idx].name+" 还没接入群聊");}
 function apiGroupAddMsg(role,text,ai=-1,extra={}){
   const m=apiGroupNormMsg({role,text,ai,...extra});
   if(!m)return null;
@@ -11023,7 +11127,7 @@ function apiGroupTool(text){
       ||apiGroupRecentText(10)||"还没有可总结的记录");}
   if(t==="/主持人"){
     const h=apiGroupHostIdx();
-    return h>=0?"当前主持人："+AIS[h].name:"还没有成员接入 API";}
+    return h>=0?"当前主持人："+AIS[h].name:"暂无 API 主持人，按话题相关性选人";}
   return null;}
 async function apiGroupChooseSpeakers(text,members,round,signal,controller){
   if(apiGroupAllMention(text))return members.slice();
@@ -11031,9 +11135,10 @@ async function apiGroupChooseSpeakers(text,members,round,signal,controller){
   const ready=mentioned.filter(i=>members.includes(i));
   const missing=mentioned.filter(i=>!members.includes(i));
   if(missing.length)apiGroupAddMsg("sys",
-    missing.map(i=>AIS[i].name).join("、")+" 还没接入 API，本轮不参与");
+    missing.map(i=>AIS[i].name).join("、")+" 还没接入群聊，本轮不参与");
   if(mentioned.length)return ready;
   const host=apiGroupHostIdx(members);
+  if(host<0)return apiGroupFallbackSpeakers(text,members);
   API_GROUP.phase="host";apiGroupSyncChrome();
   try{
     const out=await apiGroupCall(host,
@@ -11052,7 +11157,7 @@ async function apiGroupChooseSpeakers(text,members,round,signal,controller){
 async function apiGroupRunRound(text,round){
   const members=apiGroupMembers();
   if(!members.length){
-    apiGroupAddMsg("sys","还没有 AI 接入 API，先在聚合 API 设置里填密钥");
+    apiGroupAddMsg("sys","还没有成员接入群聊：其他 AI 先在聚合 API 设置里填密钥，Muse 需网页版已登录");
     return;}
   const ctl=new AbortController();
   API_GROUP.abort=ctl;
@@ -11065,7 +11170,7 @@ async function apiGroupRunRound(text,round){
     return;}
   if(round!==API_GROUP.round)return;
   if(!queue.length){
-    apiGroupAddMsg("sys","本轮没有可参与的 API 成员");
+    apiGroupAddMsg("sys","本轮没有可参与的群成员");
     return;}
   const all=apiGroupAllMention(text);
   const spoken=[],seen=new Set();
@@ -11075,7 +11180,7 @@ async function apiGroupRunRound(text,round){
      整轮上限保留：非 @所有人 时累计最多 5 位发言（含失败者）。 */
   let wave=queue.slice();
   while(wave.length&&round===API_GROUP.round){
-    const batch=wave.filter(idx=>!seen.has(idx)&&apiCfgFor(idx));
+    const batch=wave.filter(idx=>!seen.has(idx)&&apiGroupMemberReady(idx));
     wave=[];
     if(!batch.length)break;
     for(const idx of batch)seen.add(idx);
@@ -11085,7 +11190,6 @@ async function apiGroupRunRound(text,round){
     /* 先用同一份上下文快照给全波人组提示词（只含上一波已回完的话），
        再建占位气泡并同时发起请求，同波彼此看不到对方的回复。 */
     const prior=spoken.slice();
-    const prompts=batch.map(idx=>apiGroupMemberMessages(idx,text,prior));
     const bubbles=batch.map(idx=>apiGroupAddMsg("ai","…",idx));
     const results=await Promise.all(batch.map(async(idx,i)=>{
       const m=bubbles[i];let shown="";
@@ -11096,8 +11200,8 @@ async function apiGroupRunRound(text,round){
       if(ctl.signal.aborted)onAbort();
       else ctl.signal.addEventListener("abort",onAbort,{once:true});
       try{
-        const reply=await apiGroupCall(idx,prompts[i],
-          {stream:true,signal:child.signal,controller:child,timeout:120000,
+        const reply=await apiGroupCallMember(idx,text,prior,
+          {stream:true,signal:child.signal,controller:child,timeout:150000,
            onText:t=>{shown=t;
              if(m&&round===API_GROUP.round){m.text=t;apiGroupPaintMsg(m);}}});
         if(round!==API_GROUP.round){
@@ -11248,6 +11352,8 @@ function apiGroupSubmit(){
   apiGroupFollow=true;apiGroupSyncChrome();
   apiGroupSend(text).catch(e=>wlog("API群聊",String(e&&e.message||e)));}
 function openApiGroup(){
+  bridge({action:"groupMode",on:1},{quiet:true});
+  bridge({action:"accountInfo"},{quiet:true,force:true});
   const room=apiGroupEnsureRoom();
   API_GROUP.open=true;apiGroupFollow=true;
   room.classList.add("show");
@@ -11262,6 +11368,7 @@ function openApiGroup(){
   setTimeout(()=>{
     if(API_GROUP.open&&apiGroupFollow)apiGroupScrollBottom(true);},420);}
 function closeApiGroup(){
+  bridge({action:"groupMode",on:0},{quiet:true});
   API_GROUP.open=false;
   $("#apiGroupRoom")?.classList.remove("show");
   document.body.classList.remove("api-group-open");
@@ -11273,23 +11380,25 @@ function apiGroupSyncChrome(){
   const room=$("#apiGroupRoom");if(!room)return;
   const members=apiGroupMembers(),host=apiGroupHostIdx(members);
   const sub=$("#agSub");
-  if(sub)sub.textContent=!members.length?"还没有成员接入 API"
+  if(sub)sub.textContent=!members.length?"还没有成员接入群聊"
     :API_GROUP.phase==="host"?"主持人 "+AIS[host].name+" 正在选人…"
     :API_GROUP.phase==="speaking"&&API_GROUP.speaking.length
       ?API_GROUP.speaking.map(i=>AIS[i].name).join("、")+" 正在同时回复…"
-      :members.length+" 位 API 成员 · 主持人 "+AIS[host].name;
+      :members.length+" 位成员"+(host>=0?" · 主持人 "+AIS[host].name:" · Muse 网页版");
   const strip=$("#agMembers");
   const stripSig=members.join(",")+"|"+host;
   if(strip&&strip.dataset.sig!==stripSig){strip.dataset.sig=stripSig;strip.innerHTML=AIS.map((a,i)=>{
     const on=members.includes(i);
     return `<button class="agMember${on?" on":" off"}${i===host?" host":""}"
-      data-ag-member="${i}" aria-label="${esc(a.name)}${on?"已接入":"未接入"}">
+      data-ag-member="${i}" aria-label="${esc(a.name)}${on?(apiGroupMuseViaWeb(i)?"网页版已接入":"已接入"):"未接入"}">
       <img decoding="async" class="ai-ava" src="${a.img}" alt="">
       <span>${esc(a.name)}</span><i></i>${i===host?'<em>主持</em>':""}</button>`;}).join("");
   strip.querySelectorAll("[data-ag-member]").forEach(b=>{
     b.onclick=()=>{
       const i=+b.dataset.agMember;
-      if(!apiCfgFor(i)){toast(AIS[i].name+" 还没接入 API");return;}
+      if(!apiGroupMemberReady(i)){
+        toast(AIS[i].name+(AIS[i].key==="muse"
+          ?" 网页版还没登录":" 还没接入 API"));return;}
       const input=$("#agInput");
       input.value=(input.value?input.value.replace(/\s*$/," "):"")
         +"@"+AIS[i].name+" ";
@@ -11370,7 +11479,7 @@ function apiGroupRenderAll(){
     ?visible.map(apiGroupRowHTML).join("")
     :`<div class="agEmpty"><div class="agEmptyAvas">${
         AIS.slice(0,4).map(a=>`<img decoding="async" class="ai-ava" src="${a.img}" alt="">`).join("")}</div>
-      <b>AI茶话会</b><span>主持人会按话题选 1–3 位 API 成员同时接话，<br>@谁谁回，@所有人全回。</span></div>`;
+      <b>AI茶话会</b><span>主持人会按话题选 1–3 位成员同时接话（Muse 走网页版），<br>@谁谁回，@所有人全回。</span></div>`;
   for(const m of API_GROUP.messages)apiGroupPaintReactions(m);
   apiGroupSyncChrome();apiGroupScrollBottom(true);}
 function openApiGroupAt(){
@@ -11378,7 +11487,7 @@ function openApiGroupAt(){
   if(!members.length){toast("还没有成员接入 API");return;}
   const s=showSheet(`<h3>提及成员</h3>
     <button class="aiRow" data-ag-at="所有人"><span class="am"><b>@所有人</b>
-      <span>${members.length} 位 API 成员同时回复</span></span></button>
+      <span>${members.length} 位成员同时回复</span></span></button>
     ${members.map(i=>`<button class="aiRow" data-ag-at="${esc(AIS[i].name)}">
       <img decoding="async" class="ai-ava" src="${AIS[i].img}" alt="">
       <span class="am"><b>@${esc(AIS[i].name)}</b><span>只让它回复</span></span></button>`).join("")}`,
@@ -11393,14 +11502,15 @@ function openApiGroupMenu(){
   const members=apiGroupMembers(),host=apiGroupHostIdx(members);
   const s=showSheet(`<h3>AI茶话会</h3>
     <p style="font-size:13px;line-height:1.65;color:var(--sub);margin:0 0 10px">
-      全 API 群聊：主持人模型选人，成员同时回复，不走网页版。
+      群聊：主持人模型选人，成员同时回复；Muse 没有公开 API，
+      走网页版接入，其余成员走 API。
       当前 ${members.length} 位接入${host>=0?"，主持人 "+esc(AIS[host].name):""}。</p>
     <div class="sec-t">主持人</div>
-    ${members.map(i=>`<button class="aiRow ${i===host?"on":""}" data-ag-host="${i}">
+    ${apiGroupApiMembers(members).map(i=>`<button class="aiRow ${i===host?"on":""}" data-ag-host="${i}">
       <img decoding="async" class="ai-ava" src="${AIS[i].img}" alt="">
       <span class="am"><b>${esc(AIS[i].name)}</b><span>${esc(apiCfgFor(i).model)}</span></span>
       <span class="tick">${ic("check",19)}</span></button>`).join("")
-      ||'<p style="color:var(--sub);font-size:13px">还没有成员接入 API</p>'}
+      ||'<p style="color:var(--sub);font-size:13px">暂无 API 主持人，按话题相关性选人</p>'}
     <div class="sec-t" style="margin-top:14px">群管理</div>
     <button class="aiRow" id="agAnnRow"><span class="am"><b>群公告</b>
       <span>${API_GROUP.announcement?esc(API_GROUP.announcement):"暂无公告，点此发布"}</span></span></button>
@@ -11731,6 +11841,8 @@ function isDupChatError(p,ai){
     Date.now()-_lastChatErr.at<15000;}
 function handleNativeChat(p){
   if(!p||typeof p!=="object")return;
+  if(typeof apiGroupHandleWebTurn==="function"
+     &&apiGroupHandleWebTurn(p))return;
   const ai=typeof p.ai==="number"?p.ai:AIS.findIndex(a=>a.key===p.ai);
   const st=p.state,text=typeof p.text==="string"?p.text:"";
   const think=typeof p.think==="string"?p.think:"";
@@ -12379,7 +12491,7 @@ function openAISheet(refresh=true){
   const s=showSheet(`<h3>切换 AI</h3>
     <button class="aiRow" id="apiGroupRow">
       <span class="grpAvas">${AIS.slice(0,4).map(a=>`<img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt="">`).join("")}</span>
-      <span class="am"><b>AI茶话会</b><span>全 API 群聊 · 主持人选人 · ${apiGroupMembers().length} 位已接入</span></span>
+      <span class="am"><b>AI茶话会</b><span>群聊 · 主持人选人 · Muse网页版 · ${apiGroupMembers().length} 位已接入</span></span>
       <span class="chev">${ic("chev",16)}</span></button>
     ${AIS.map((a,i)=>`<button class="aiRow ${a.key===state.ai?"on":""}" data-ai="${a.key}">
       <span class="${a.key==="muse"?"museLive":""}" style="position:relative;display:block">

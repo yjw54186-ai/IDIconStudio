@@ -407,10 +407,10 @@ test("群聊:入口打开独立全API群聊房", () => {
 test("原生:排队90s过期有失败回传不静默", () => {
   const m = fs.readFileSync(path.join(root, "src/dualchat/DAWebBridge.m"), "utf8");
   ok(m.includes("排队超90秒") && m.includes("expireQueued443")); });
-test("版本:478", () => {
+test("版本:479", () => {
   const y = fs.readFileSync(path.join(root, "cloud/project.yml"), "utf8");
-  ok((y.match(/CURRENT_PROJECT_VERSION: "478"/g) || []).length >= 1 &&
-     !/CURRENT_PROJECT_VERSION: "(?!478")/.test(y)); });
+  ok((y.match(/CURRENT_PROJECT_VERSION: "479"/g) || []).length >= 1 &&
+     !/CURRENT_PROJECT_VERSION: "(?!479")/.test(y)); });
 
 /* ================= ChatGPT 连通实证 ================= */
 test("ChatGPT:已登录但无连通实证(onlineState未知)标离线不派活", () => { const c = load(); onlineAll(c);
@@ -619,7 +619,7 @@ test("长按复制:CSS压系统callout+contextmenu走自有菜单(源码口径)"
   ok(/contextmenu[\s\S]{0,200}lpTarget\(e\)/.test(html)); });
 
 test("旧群代码:第二账号/导演引擎已删除", () => {
-  for (const bad of ["groupMuse","GROUP_MUSE_AVA","decideSpeakers","setGroupMode","lorecraft"])
+  for (const bad of ["GROUP_MUSE_AVA","decideSpeakers","setGroupMode","lorecraft"])
     ok(!html.includes(bad), bad + " 应已删除"); });
 
 await runTests();
