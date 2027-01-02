@@ -2691,6 +2691,63 @@ body.liquid #inputBar.wxBar .wxInBtn{background:none!important;border:0!importan
 .wxHide{display:none!important}
 #inputBar.wxBar #sendBtn{display:none}
 #inputBar.wxBar #sendBtn.wxShow{display:grid}
+/* 发送键:主题色液态玻璃,不用黑色实心(默认白主题 --acc 近黑,故低比例染色+透底) */
+#inputBar.wxBar #sendBtn:not(.stop){background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.55),transparent 55%),color-mix(in srgb,var(--acc) 16%,rgba(255,255,255,.38));color:var(--ink);border:.5px solid color-mix(in srgb,var(--acc) 32%,rgba(255,255,255,.7));box-shadow:inset 0 1px 0 rgba(255,255,255,.85),inset 0 -1px 0 rgba(255,255,255,.3),0 8px 22px color-mix(in srgb,var(--acc) 18%,transparent);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8)}
+body.liquid #inputBar.wxBar #sendBtn:not(.stop){background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.5),transparent 55%),color-mix(in srgb,var(--acc) calc(14% + var(--lq-t)*14%),var(--lq));border:.5px solid color-mix(in srgb,var(--acc) 36%,var(--lq-brd));box-shadow:var(--lq-sh-sm),inset 0 1px 0 rgba(255,255,255,.8);-webkit-backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri));backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri))}
+/* 白色主题填充控件:强调色为中性深/浅灰,实心填充与白底冲突,
+   全局同类(主按钮/账号/恢复默认/开关/图标圆/选中片/勾选/徽标)
+   改低比例主题染色液态玻璃+ink字,发送键同口径保留 */
+html[data-theme="white"] body .btn:not(.ghost),html[data-theme="white"] body #songGo,
+html[data-theme="white"] body .ssPlay,html[data-theme="white"] body .histNew,
+html[data-theme="white"] body .grpChips button.on,html[data-theme="white"] body .qseg button.on,
+html[data-theme="white"] body .codeBtn.run,html[data-theme="white"] body .wallSaveBtn,
+html[data-theme="white"] body .histCur,html[data-theme="white"] body .lpItem.primary .lpIc,
+html[data-theme="white"] body .stallBox .stBtns .stMain,html[data-theme="white"] body #modePill,
+html[data-theme="white"] body .qk.on .qkState,html[data-theme="white"] body .qk.on .qic{
+ background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.55),transparent 55%),
+  color-mix(in srgb,var(--acc) 16%,var(--mat));
+ color:var(--ink);border:.5px solid color-mix(in srgb,var(--acc) 30%,var(--mat-brd));
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.8),inset 0 -1px 0 rgba(255,255,255,.28),
+  0 8px 22px color-mix(in srgb,var(--acc) 16%,transparent);
+ -webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8)}
+html[data-theme="white"] body.liquid .btn:not(.ghost),html[data-theme="white"] body.liquid #songGo,
+html[data-theme="white"] body.liquid .ssPlay,html[data-theme="white"] body.liquid .histNew,
+html[data-theme="white"] body.liquid .grpChips button.on,html[data-theme="white"] body.liquid .qseg button.on,
+html[data-theme="white"] body.liquid .codeBtn.run,html[data-theme="white"] body.liquid .wallSaveBtn,
+html[data-theme="white"] body.liquid .histCur,html[data-theme="white"] body.liquid .lpItem.primary .lpIc,
+html[data-theme="white"] body.liquid .stallBox .stBtns .stMain,html[data-theme="white"] body.liquid #modePill,
+html[data-theme="white"] body.liquid .qk.on .qkState,html[data-theme="white"] body.liquid .qk.on .qic{
+ background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.5),transparent 55%),
+  color-mix(in srgb,var(--acc) calc(14% + var(--lq-t)*14%),var(--lq));
+ border-color:color-mix(in srgb,var(--acc) 34%,var(--lq-brd));box-shadow:var(--lq-sh-sm),inset 0 1px 0 rgba(255,255,255,.8);
+ -webkit-backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri));
+ backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri))}
+/* 开关开态:玻璃轨道+镜面钮,不再黑实心 */
+html[data-theme="white"] body .sw.on{
+ background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.55),transparent 55%),
+  color-mix(in srgb,var(--acc) 26%,var(--mat));
+ border:.5px solid color-mix(in srgb,var(--acc) 34%,var(--mat-brd));
+ box-shadow:inset 0 1px 3px rgba(20,20,24,.12),inset 0 -1px 0 rgba(255,255,255,.5)}
+html[data-theme="white"] body.liquid .sw.on{
+ background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.5),transparent 55%),
+  color-mix(in srgb,var(--acc) calc(20% + var(--lq-t)*16%),var(--lq))}
+/* 图标圆:保留各自 --c 色相的低比例染色玻璃,无色相时中性玻璃+ink图标 */
+html[data-theme="white"] body .row .ric,html[data-theme="white"] body .task .tic,
+html[data-theme="white"] body .qk .qic,html[data-theme="white"] body .qrow .qic2,
+html[data-theme="white"] body .qcamBtns .qic2,html[data-theme="white"] body .ssRow .qic2{
+ background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.55),transparent 55%),
+  color-mix(in srgb,var(--c,var(--acc)) 18%,var(--mat));
+ color:var(--ink);border:.5px solid color-mix(in srgb,var(--c,var(--acc)) 30%,var(--mat-brd));
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 6px 16px color-mix(in srgb,var(--c,var(--acc)) 16%,transparent)}
+/* 勾选/选中圆与小指示:染色玻璃+ink勾,不再黑点黑线 */
+html[data-theme="white"] body .idrow.sel .check,html[data-theme="white"] body .row.storedSel .check,
+html[data-theme="white"] body .qrow.sel .qsel{
+ background:color-mix(in srgb,var(--acc) 20%,var(--mat));border-color:color-mix(in srgb,var(--acc) 38%,var(--mat-brd));color:var(--ink)}
+html[data-theme="white"] body .utabs .uline,html[data-theme="white"] body #idRail button.on::before{
+ background:color-mix(in srgb,var(--acc) 55%,transparent)}
+html[data-theme="white"] body.no-glass .btn:not(.ghost),html[data-theme="white"] body.no-glass .sw.on,
+html[data-theme="white"] body.no-glass .row .ric,html[data-theme="white"] body.no-glass .task .tic{
+ -webkit-backdrop-filter:none;backdrop-filter:none;background:color-mix(in srgb,var(--acc) 14%,var(--card))}
 #inputBar.wxLongL .wxCirc:first-child{transform:scale(1.22,.9);margin-right:-16px;z-index:2}
 #inputBar.wxLongL #wxCapsule{transform:scale(1.02,.94)}
 #inputBar.wxLongR .wxCirc:last-of-type{transform:scale(1.22,.9);margin-left:-16px;z-index:2}
