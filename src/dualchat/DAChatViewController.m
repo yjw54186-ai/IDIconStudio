@@ -426,6 +426,9 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     id v = [[NSUserDefaults standardUserDefaults] objectForKey:k];
     return [v isKindOfClass:[NSNumber class]] ? [v doubleValue] : 0;
 }
+- (void)hostRefreshLogin474 {
+    if (_bridge) [_bridge probeLogin291];
+}
 - (NSInteger)hostOnlineState474 {
     return _bridge ? _bridge.onlineState474 : -1;
 }

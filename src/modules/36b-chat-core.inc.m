@@ -627,6 +627,14 @@ void daHostSendAccepted443(int aiIdx) {
 }
 void wuiAccountPush474(void); /* 38:账号态推网页(茶话会第二账号登录变化) */
 void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
+    if (generating == 2) {
+        /* online474 在线实证哨兵:只刷新账号态推网页,不动生成态
+           (旧版 ai<7 把 generating=2 写进生成态,假忙) */
+        if (aiIdx >= 0 && aiIdx < 7 && (loggedIn == 0 || loggedIn == 1))
+            g_aiStateLoggedIn[aiIdx] = loggedIn;
+        wuiAccountPush474();
+        return;
+    }
     if (aiIdx == 7) {
         /* 茶话会第二账号:不写主账号/当前页状态;登录态真变化才推
            网页刷新在线判定(notifyState 密发,同态不重复推)。 */
@@ -653,9 +661,10 @@ void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
         }
         loggedIn = g_aiStateLoggedIn[aiIdx];
     }
-    if (g_aiStateLoggedIn[aiIdx] != loggedIn)
+    int prevLogged474 = g_aiStateLoggedIn[aiIdx];
+    if (prevLogged474 != loggedIn)
         crumbLog("build286 登录态 ai=%d %d->%d cur=%d", aiIdx,
-                 g_aiStateLoggedIn[aiIdx], loggedIn, g_daCur);
+                 prevLogged474, loggedIn, g_daCur);
     g_aiStateLoggedIn[aiIdx] = loggedIn;
     if (loggedIn == 0 || loggedIn == 1) {
         /* build282 登录态落盘:重启/未建VC的AI面板不再默认未登录 */
@@ -677,6 +686,10 @@ void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
                     ud282, S("setDouble:forKey:"), ep282, ns(ka282));
         }
     }
+    /* 登录态真变化推网页刷新在线判定:后台预热探到的登录态
+       不等用户手动切 AI/下次 accountInfo 才显示 */
+    if ((loggedIn == 0 || loggedIn == 1) && prevLogged474 != loggedIn)
+        wuiAccountPush474();
     if (aiIdx != g_daCur) return;
     /* build316 生成开始即记起点/结束清零,思考秒数真实走;
        旧版dualchat路从不写g_dbGenStartAt恒显0秒 */

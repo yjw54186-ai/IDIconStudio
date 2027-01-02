@@ -894,6 +894,95 @@ static id_t wuiChatEnsureForSend474(int idx) {
              daKeyOf(idx));
     return vc;
 }
+/* 登录态自动刷新(不用手动逐个点 AI 切换):accountInfo 时把
+   未建/未知/实证过期的各家网页错峰后台预建+激活+探登录,
+   探完非当前家 deactivate 停轮询、挂底层保活,登录变化经
+   daHostState 推网页。节流:已知在线 240s 内不重探,刚预热
+   45s 内不重排(加载中),离线 120s 内不重试防失败页连刷。
+   茶话会第二账号从未登录不白建(同旧口径),曾登录才预热。 */
+void wuiAccountPush474(void);
+static double g_wuiWarmAt474[8];
+static int g_wuiWarmBusy474, g_wuiGroupOn474;
+static int g_wuiWarmQ474[8], g_wuiWarmN474, g_wuiWarmPos474;
+static long wuiLastKnownLogin474(int idx) {
+    id_t ud = m0(K("NSUserDefaults"), "standardUserDefaults");
+    if (!ud) return -1;
+    char k[64];
+    snprintf(k, sizeof(k), "daLogin443_%s", daKeyOf(idx));
+    id_t v = m1(ud, "objectForKey:", ns(k));
+    if (v && isKindOf(v, "NSNumber")) {
+        long lv = (long)mLL(v, "integerValue");
+        if (lv == 0 || lv == 1) return lv;
+    }
+    return -1;
+}
+static void wuiWarmNext474(void);
+static void wuiWarmFinish474(int idx) {
+    id_t vc = (idx >= 0 && idx < 8) ? g_daVC[idx] : NULL;
+    if (vc && idx != aiCurIdx() && !mBool0(vc, "generating") &&
+        !(idx == 7 && g_wuiGroupOn474)) {
+        daVCDeactivate(idx); /* 停常驻轮询省电,页面保活不销毁 */
+        wuiGroupMuseMountView474(vc);
+    }
+    wuiAccountPush474();
+}
+static void wuiWarmNext474(void) {
+    if (g_wuiWarmPos474 >= g_wuiWarmN474) {
+        g_wuiWarmBusy474 = 0;
+        wuiAccountPush474();
+        return;
+    }
+    int idx = g_wuiWarmQ474[g_wuiWarmPos474++];
+    id_t vc = g_daVC[idx];
+    if (vc && mBool0(vc, "generating")) {
+        /* 正在生成不打断、不 deactivate,下一家 */
+        dispatch_after(dispatch_time(0, 400LL * 1000000LL),
+                       (void *)&_dispatch_main_q, ^{ wuiWarmNext474(); });
+        return;
+    }
+    museBuildLazy();
+    vc = daVCEnsure(idx);
+    if (vc) {
+        if (idx != aiCurIdx()) wuiGroupMuseMountView474(vc);
+        daVCActivate(idx); /* 首次加载/刷新;afterLoad 自探登录 */
+        if (ceSafeSel(vc, "hostRefreshLogin474"))
+            v0(vc, "hostRefreshLogin474"); /* 已加载页立即探 */
+        crumbLog("webui 登录自动预热 ai=%s 后台探登录态 webui.chat",
+                 daKeyOf(idx));
+        dispatch_after(dispatch_time(0, 9000LL * 1000000LL),
+                       (void *)&_dispatch_main_q,
+                       ^{ wuiWarmFinish474(idx); });
+    }
+    /* 错峰 1.6s 一家,不同时拉起七张网页挤内存/主线程 */
+    dispatch_after(dispatch_time(0, 1600LL * 1000000LL),
+                   (void *)&_dispatch_main_q, ^{ wuiWarmNext474(); });
+}
+static void wuiWarmAllLogin474(void) {
+    if (g_wuiWarmBusy474) return;
+    double now = caNow();
+    int n = 0;
+    for (int i = 0; i < 8; i++) {
+        if (i == 7 && !g_daVC[7] && wuiLastKnownLogin474(7) != 1)
+            continue; /* 第二账号从未登录不白建 */
+        id_t vc = g_daVC[i];
+        int known = vc && mBool0(vc, "loggedInKnown") ? 1 : 0;
+        long online = -1;
+        if (vc && ceSafeSel(vc, "hostOnlineState474"))
+            online = (long)mLL(vc, "hostOnlineState474");
+        double age = now - g_wuiWarmAt474[i];
+        if (vc && known && online == 1 && age < 240.0) continue;
+        if (g_wuiWarmAt474[i] > 0 && age < (online == 0 ? 120.0 : 45.0))
+            continue;
+        g_wuiWarmAt474[i] = now;
+        g_wuiWarmQ474[n++] = i;
+    }
+    if (!n) return;
+    g_wuiWarmN474 = n; g_wuiWarmPos474 = 0; g_wuiWarmBusy474 = 1;
+    crumbLog("webui 登录自动刷新排队 %d 家 webui.chat", n);
+    /* 延后 2.5s 起步:启动/切屏先让界面稳住,不抢首帧 */
+    dispatch_after(dispatch_time(0, 2500LL * 1000000LL),
+                   (void *)&_dispatch_main_q, ^{ wuiWarmNext474(); });
+}
 /* build422 增量事件:正文/思考/搜索/附件/原因一次带齐,网页层
    分别增量渲染;atts 为 NULL 不带附件字段(旧附件不重推)。 */
 static void wuiEmitChatEx2(int idx, const char *state, const char *text,
@@ -4822,17 +4911,9 @@ void wuiAccountPush474(void); /* 前置:群登录变化推网页,定义在下 */
 static void wuiEmitAccount(void) {
     if (g_wuiEmitAccountBusy474) return; /* 建群VC同步回调防重入 */
     g_wuiEmitAccountBusy474 = 1;
-    /* 茶话会第二账号曾确认登录过:预建群 VC 加载核实当前在线态
-       (重启后不靠上次已知假报在线);从未登录不白建网页,网页侧
-       按未登录标离线。进群聊/点登录入口另有强制 ensure。 */
-    if (!g_daVC[7]) {
-        id_t ud474 = m0(K("NSUserDefaults"), "standardUserDefaults");
-        id_t v474 = ud474 ? m1(ud474, "objectForKey:",
-                               ns("daLogin443_muse-group")) : NULL;
-        if (v474 && isKindOf(v474, "NSNumber") &&
-            (long)mLL(v474, "integerValue") == 1)
-            wuiGroupMuseEnsure474();
-    }
+    /* 登录态自动刷新:各家错峰后台预热探登录(含曾登录的茶话会
+       第二账号),不用手动逐个点 AI 切换;探到变化推网页。 */
+    wuiWarmAllLogin474();
     aiUnreadLoad();
     char *js = NULL; size_t len = 0, cap = 0;
     int ok = wuiBufAdd(&js, &len, &cap,
@@ -4928,6 +5009,7 @@ void wuiAccountPush474(void) { wuiEmitAccount(); }
 static void wuiGroupMode474(id_t body) {
     const char *ok474[2] = { "on", "enabled" };
     int on = wuiGetBool(body, ok474, 2, 0);
+    g_wuiGroupOn474 = on;
     if (on) {
         wuiGroupMuseEnsure474();
         wuiEmitAccount();

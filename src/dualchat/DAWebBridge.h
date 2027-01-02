@@ -114,6 +114,7 @@
 /* commands: all args JSON-serialized, no manual escaping */
 - (void)refreshConversations;
 - (void)scrapeMessages;
+- (void)probeLogin291; /* 登录探针:后台预热/自动刷新登录态 */
 - (void)switchConversation:(NSString *)cid;
 - (void)newConversation;
 - (void)sendText:(NSString *)text;
