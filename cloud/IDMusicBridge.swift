@@ -234,6 +234,28 @@ public final class IDMusicBridge: NSObject {
             IDLiveActivityManager.sync(stateJSON: IDMusicPlayer.shared.stateJSON())
         }
     }
+    /// 录音协调必须同步:先让音乐渐弱,再由原生层切
+    /// PlayAndRecord;结束先切回 Playback,再渐强恢复。
+    @objc public static func voiceRecordingBegan() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { voiceRecordingBegan() }
+            return
+        }
+        MainActor.assumeIsolated {
+            installLifecycleObservers()
+            IDMusicPlayer.shared.beginVoiceRecording()
+        }
+    }
+    @objc public static func voiceRecordingEnded() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { voiceRecordingEnded() }
+            return
+        }
+        MainActor.assumeIsolated {
+            installLifecycleObservers()
+            IDMusicPlayer.shared.endVoiceRecording()
+        }
+    }
     @objc public static func toggle() {
         Task { @MainActor in IDMusicPlayer.shared.toggle() }
     }
@@ -354,8 +376,7 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                 container.addSubview(to.view)
                 to.view.layoutIfNeeded()
 
-                guard !reduceMotion,
-                      let snapshot = to.view.snapshotView(afterScreenUpdates: true) else {
+                guard !reduceMotion else {
                     to.view.alpha = 0
                     UIView.animate(withDuration: duration) { to.view.alpha = 1 }
                     completion: { _ in
@@ -364,17 +385,19 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                     }
                     return
                 }
-                // 裁切窗从入口原位(聊天唱片圆钮)直接展开全屏,
-                // 快照静止只被裁切窗揭示,不形变、不经长胶囊中转。
+                // 裁切窗从入口原位直接展开全屏。必须放真实视图而非
+                // 静态快照:快照会让封面旋转在0.6秒转场内停住,结束
+                // 换回真实视图才继续转,表现为卡一下。真实视图在裁切
+                // 窗内持续渲染,旋转/背景全程连续。
                 let clip = UIView(frame: capsule)
                 clip.backgroundColor = to.view.backgroundColor
                 clip.clipsToBounds = true
                 clip.alpha = 1
-                snapshot.frame = CGRect(x: -capsule.minX, y: -capsule.minY,
-                                        width: bounds.width, height: bounds.height)
-                clip.addSubview(snapshot)
+                to.view.frame = CGRect(x: -capsule.minX, y: -capsule.minY,
+                                       width: bounds.width, height: bounds.height)
+                clip.addSubview(to.view)
                 container.addSubview(clip)
-                to.view.alpha = 0
+                to.view.alpha = 1
                 animateCornerRadius(clip,
                                     from: min(capsule.width, capsule.height) / 2,
                                     to: 0, duration: duration)
@@ -382,8 +405,10 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                 let finish = {
                     guard !finished else { return }
                     finished = true
-                    clip.removeFromSuperview()
+                    container.addSubview(to.view)
+                    to.view.frame = bounds
                     to.view.alpha = 1
+                    clip.removeFromSuperview()
                     if context.transitionWasCancelled { to.view.removeFromSuperview() }
                     context.completeTransition(!context.transitionWasCancelled)
                 }
@@ -392,7 +417,7 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                     controlPoint1: CGPoint(x: 0.32, y: 0.72),
                     controlPoint2: CGPoint(x: 0, y: 1)) {
                     clip.frame = bounds
-                    snapshot.frame = bounds
+                    to.view.frame = bounds
                 }
                 animator.addCompletion { _ in finish() }
                 animator.startAnimation()
@@ -419,8 +444,7 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                 from.view.layer.cornerRadius = 0
                 from.view.layoutIfNeeded()
 
-                guard !reduceMotion,
-                      let snapshot = from.view.snapshotView(afterScreenUpdates: false) else {
+                guard !reduceMotion else {
                     UIView.animate(withDuration: duration) { from.view.alpha = 0 }
                     completion: { _ in
                         from.view.alpha = 1
@@ -429,13 +453,15 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                     }
                     return
                 }
+                // 同呈现:真实视图进裁切窗,收起全程封面继续转,
+                // 不用静态快照造成停转。
                 let clip = UIView(frame: bounds)
                 clip.backgroundColor = from.view.backgroundColor
                 clip.clipsToBounds = true
-                snapshot.frame = bounds
-                clip.addSubview(snapshot)
+                from.view.frame = bounds
+                clip.addSubview(from.view)
                 container.addSubview(clip)
-                from.view.alpha = 0
+                from.view.alpha = 1
                 animateCornerRadius(clip, from: 0,
                                     to: min(capsule.width, capsule.height) / 2,
                                     duration: duration)
@@ -444,6 +470,8 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                     guard !dismissFinished else { return }
                     dismissFinished = true
                     IDMusicBridge.originRect = nil
+                    container.addSubview(from.view)
+                    from.view.frame = bounds
                     clip.removeFromSuperview()
                     from.view.alpha = 1
                     // 取消收起时把垫底的 to.view 撤出容器,否则它会
@@ -457,8 +485,8 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                     controlPoint1: CGPoint(x: 0.32, y: 0.72),
                     controlPoint2: CGPoint(x: 0, y: 1)) {
                     clip.frame = capsule
-                    snapshot.frame = CGRect(x: -capsule.minX, y: -capsule.minY,
-                                            width: bounds.width, height: bounds.height)
+                    from.view.frame = CGRect(x: -capsule.minX, y: -capsule.minY,
+                                             width: bounds.width, height: bounds.height)
                 }
                 animator.addCompletion { _ in dismissDone() }
                 animator.startAnimation()

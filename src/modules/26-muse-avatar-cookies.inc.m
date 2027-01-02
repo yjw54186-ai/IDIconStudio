@@ -775,6 +775,11 @@ static void dbAvatarWebLoad(int force) {
         return;
     }
     if (force && g_dbAvatarWebReady) return;   /* 已实时显示不重载闪烁 */
+    /* perf470 force重载最小间隔8s:多路节流重载(静态刷新/tick/点按)
+       同秒叠加只跑一次整页重载,不反复拉 muse.ai 整页抢内存 */
+    { static double lastAvatarLoad470; double now470 = dbNow();
+      if (force && g_dbAvatarWebLoaded && now470 - lastAvatarLoad470 < 8.0) return;
+      lastAvatarLoad470 = now470; }
     id_t url = m1(K("NSURL"), "URLWithString:", ns("https://muse.ai/"));
     if (!url) return;
     g_dbAvatarWebLoaded = 1; g_dbAvatarWebReady = 0;

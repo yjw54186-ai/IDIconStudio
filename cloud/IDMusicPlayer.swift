@@ -68,6 +68,10 @@ final class IDMusicPlayer: NSObject, ObservableObject {
     /// 用户播放意图(与真实 isPlaying 分开:加载/缓冲/中断期保留)。
     private var wantPlay = false
     private var interruptedWasPlaying = false
+    /// 录音协调:开始时音乐渐弱后暂停,结束时渐强恢复;
+    /// 录音期间不切 Playback 会话、不自动续播,手动暂停可取消恢复。
+    private var voiceRecordingActive = false
+    private var voiceResumeFadePending = false
     private var shuffleBag: [Int] = []
     private var shuffleHistory: [Int] = []
     private var lastPersistAt = Date.distantPast
@@ -465,7 +469,25 @@ final class IDMusicPlayer: NSObject, ObservableObject {
             let startPlayback = { [weak self] in
                 guard let self, gen == self.generation else { return }
                 guard self.wantPlay else {
+                    self.voiceResumeFadePending = false
                     self.player?.pause()
+                    self.publishNowPlaying()
+                    return
+                }
+                if self.voiceRecordingActive {
+                    // 录音中取流完成也只装载不发声,结束统一渐强恢复。
+                    self.player?.pause()
+                    self.player?.volume = self.userVolume
+                    self.isPlaying = false; self.isBuffering = false
+                    self.publishNowPlaying()
+                    return
+                }
+                if self.voiceResumeFadePending {
+                    self.voiceResumeFadePending = false
+                    self.player?.volume = 0
+                    self.player?.play()
+                    self.fadeVolume(
+                        to: self.userVolume, duration: 0.45)
                     self.publishNowPlaying()
                     return
                 }
@@ -569,6 +591,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
     }
     private func pausePlayback() {
         wantPlay = false
+        voiceResumeFadePending = false
         fadeTask?.cancel()
         player?.pause()
         player?.volume = userVolume
@@ -577,7 +600,13 @@ final class IDMusicPlayer: NSObject, ObservableObject {
         publishNowPlaying()
         releaseSessionIfIdle()
     }
-    private func resumePlayback() {
+    private func resumePlayback(fadeIn: Bool = false) {
+        if voiceRecordingActive {
+            // 录音中手动点播放只记意图,不切会话不发声;结束渐强恢复。
+            wantPlay = true
+            publishNowPlaying()
+            return
+        }
         // 队尾播完/终态再点播放:从头重播本曲。
         if ended || (duration > 0 && position >= duration - 0.4) {
             ended = false
@@ -588,9 +617,19 @@ final class IDMusicPlayer: NSObject, ObservableObject {
                 player.seek(to: .zero) { [weak self] _ in
                     Task { @MainActor in
                         guard let self, self.wantPlay else { return }
+                        if self.voiceRecordingActive {
+                            self.player?.pause()
+                            self.publishNowPlaying()
+                            return
+                        }
                         self.position = 0
-                        self.player?.volume = self.userVolume
+                        self.player?.volume = fadeIn
+                            ? 0 : self.userVolume
                         self.player?.play()
+                        if fadeIn {
+                            self.fadeVolume(
+                                to: self.userVolume, duration: 0.45)
+                        }
                         self.publishNowPlaying()
                     }
                 }
@@ -602,10 +641,67 @@ final class IDMusicPlayer: NSObject, ObservableObject {
         }
         wantPlay = true
         configureSession()
-        player?.volume = userVolume
+        player?.volume = fadeIn ? 0 : userVolume
         player?.play()
+        if fadeIn {
+            fadeVolume(to: userVolume, duration: 0.45)
+        }
         persistQueue(force: true)
         publishNowPlaying()
+    }
+
+    /// 录音开始:正在出声先渐弱再暂停,保留 wantPlay 供结束恢复;
+    /// 取流/缓冲未出声直接暂停装载态,结束或装载完成再渐强。
+    func beginVoiceRecording() {
+        guard !voiceRecordingActive else { return }
+        voiceRecordingActive = true
+        voiceResumeFadePending = false
+        guard wantPlay, let player else {
+            publishNowPlaying()
+            return
+        }
+        if player.timeControlStatus != .paused {
+            fadeVolume(to: 0, duration: 0.35) { [weak self] in
+                guard let self, self.voiceRecordingActive,
+                      self.wantPlay else { return }
+                self.player?.pause()
+                self.player?.volume = self.userVolume
+                self.isPlaying = false; self.isBuffering = false
+                self.publishNowPlaying()
+            }
+        } else {
+            player.pause()
+            player.volume = userVolume
+            isPlaying = false; isBuffering = false
+        }
+        publishNowPlaying()
+    }
+
+    /// 录音结束/取消/失败:原先想播且未被手动暂停才渐强恢复;
+    /// 仍在取流则标记待渐入,装载完成由 startPlayback 渐强。
+    func endVoiceRecording() {
+        guard voiceRecordingActive else { return }
+        voiceRecordingActive = false
+        fadeTask?.cancel(); fadeTask = nil
+        guard wantPlay else {
+            player?.volume = userVolume
+            publishNowPlaying()
+            return
+        }
+        if isLoading {
+            voiceResumeFadePending = true
+            publishNowPlaying()
+            return
+        }
+        guard player?.currentItem != nil,
+              player?.currentItem?.status != .failed else {
+            if queue.indices.contains(index) {
+                voiceResumeFadePending = true
+                Task { await playAt(index) }
+            }
+            return
+        }
+        resumePlayback(fadeIn: true)
     }
 
     private var automixOn: Bool {
@@ -666,7 +762,11 @@ final class IDMusicPlayer: NSObject, ObservableObject {
                 Task { @MainActor in
                     guard let self, self.wantPlay else { return }
                     self.position = 0
-                    self.player?.play()
+                    if self.voiceRecordingActive {
+                        self.player?.pause()
+                    } else {
+                        self.player?.play()
+                    }
                     self.publishNowPlaying()
                 }
             }
@@ -739,6 +839,8 @@ final class IDMusicPlayer: NSObject, ObservableObject {
             || UserDefaults.standard.bool(forKey: "ce.musicMix")
     }
     private func configureSession() {
+        // 录音期间会话归 PlayAndRecord,播放器不得切回 Playback。
+        guard !voiceRecordingActive else { return }
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(
             .playback, mode: .default,
@@ -747,7 +849,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
     }
     /// 暂停/播完且不混音:释放会话,让控制中心归还其他应用。
     private func releaseSessionIfIdle() {
-        guard !mixOn, !wantPlay else { return }
+        guard !voiceRecordingActive, !mixOn, !wantPlay else { return }
         try? AVAudioSession.sharedInstance().setActive(
             false, options: .notifyOthersOnDeactivation)
     }
@@ -768,6 +870,12 @@ final class IDMusicPlayer: NSObject, ObservableObject {
                 switch type {
                 case .began:
                     self.interruptedWasPlaying = self.wantPlay
+                    if self.voiceRecordingActive {
+                        // 录音切 PlayAndRecord 触发的中断不硬停,
+                        // 交 beginVoiceRecording 渐弱后暂停。
+                        self.publishNowPlaying()
+                        return
+                    }
                     self.player?.pause()
                     self.isPlaying = false; self.isBuffering = false
                     self.persistQueue(force: true)
@@ -778,9 +886,9 @@ final class IDMusicPlayer: NSObject, ObservableObject {
                     let opts = AVAudioSession.InterruptionOptions(
                         rawValue: optsRaw)
                     if opts.contains(.shouldResume),
-                       self.interruptedWasPlaying, self.wantPlay {
-                        self.configureSession()
-                        self.player?.play()
+                       self.interruptedWasPlaying, self.wantPlay,
+                       !self.voiceRecordingActive {
+                        self.resumePlayback(fadeIn: true)
                     }
                     self.interruptedWasPlaying = false
                     self.publishNowPlaying()
@@ -915,7 +1023,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
                       self.player?.currentItem === it else { return }
                 if it.isPlaybackLikelyToKeepUp, self.wantPlay,
                    self.player?.timeControlStatus == .paused,
-                   !self.ended {
+                   !self.ended, !self.voiceRecordingActive {
                     self.player?.play()   // 卡顿恢复自动续播
                 }
                 self.isBuffering = !it.isPlaybackLikelyToKeepUp

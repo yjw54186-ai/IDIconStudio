@@ -359,7 +359,15 @@ static void museBuildPage(id_t page, double W, double H) {
 static void refThumbCacheClear(void);   /* 36:参考图缩略图缓存全放 */
 static double cePhysFootprintMB(double *residentMB);   /* 定义在下,降载日志用 */
 static void ceTrimMemory(int all) {
-    (void)all;
+    /* perf470 缓存反复释放根治:短暂进后台(切App看一眼)就全放
+       图片/目录/markdown缓存,回前台全量重建必卡。进后台档(all=0)
+       phys<=220MB只清死玻璃行保缓存;超阈值或内存警告(all=1)才全放
+       防jetsam口径不变。 */
+    if (!all) { double r470 = 0; double p470 = cePhysFootprintMB(&r470);
+        if (p470 <= 220.0) { glassRowsPrune();
+            crumbLog("后台内存轻降载: phys=%.1fMB resident=%.1fMB 保缓存 perf470",
+                     p470, r470);
+            return; } }
     if (g_thumbCache && respondsTo(g_thumbCache, "removeAllObjects"))
         v0(g_thumbCache, "removeAllObjects");
     refThumbCacheClear();

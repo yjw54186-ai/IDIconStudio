@@ -482,6 +482,20 @@ static void crumbLog(const char *fmt, ...) {
     __builtin_va_end(ap);
     ceLogRedact(buf);   /* 快照与落盘同口径,先脱敏再快照 */
     ceCrumbSnapshot(buf);
+    /* perf470 日志刷屏根治:同条面包屑2s内重复只记一次(崩溃快照
+       上面已更新,不丢定位点),抑制数在下一条不同日志前汇总一行;
+       同步落盘写文件本身占主线程,启动期同条百次直接放大卡顿 */
+    { static char lastCrumb470[700]; static double lastCrumbAt470;
+      static int crumbSuppressed470;
+      double now470 = CACurrentMediaTime();
+      if (!strcmp(buf, lastCrumb470) && now470 - lastCrumbAt470 < 2.0) {
+          crumbSuppressed470++; lastCrumbAt470 = now470; return;
+      }
+      if (crumbSuppressed470 > 0)
+          ceLogWriteFmtDirect('T', "面包屑: (上条重复抑制 x%d perf470)",
+                              crumbSuppressed470);
+      crumbSuppressed470 = 0; lastCrumbAt470 = now470;
+      snprintf(lastCrumb470, sizeof(lastCrumb470), "%s", buf); }
     char full[760];
     snprintf(full, sizeof(full), "面包屑: %s", buf);
     ceLogWriteFmtDirect('T', "%s", full);

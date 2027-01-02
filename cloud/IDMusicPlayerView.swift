@@ -493,6 +493,11 @@ struct IDMusicPlayerView: View {
     @State private var vinylAngle: Double = 0
     @State private var spinAnchorDate: Date? = nil
     @State private var spinAnchorAngle: Double = 0
+    @State private var restoredSpin = false
+    // 跨次打开保存角度+时刻:重开从离开时角度按播放时长续转,
+    // 不回0再转,避免进入时角度跳变/停顿感。
+    private static var savedSpinAngle: Double = 0
+    private static var savedSpinDate: Date? = nil
     @State private var scrubFrac: Double? = nil
     @State private var showOptions = false
     @State private var showCoverPicker = false
@@ -636,7 +641,18 @@ struct IDMusicPlayerView: View {
             if rm { withAnimation(.easeOut(duration: 0.2)) { bgDrift = false } }
             updateSpin()
         }
-        .onAppear { updateSpin(force: true) }
+        .onAppear {
+            if !restoredSpin {
+                restoredSpin = true
+                if let saved = Self.savedSpinDate {
+                    let elapsed = player.isPlaying
+                        ? Date().timeIntervalSince(saved) : 0
+                    vinylAngle = (Self.savedSpinAngle + elapsed * 30)
+                        .truncatingRemainder(dividingBy: 360)
+                }
+            }
+            updateSpin(force: true)
+        }
         .onDisappear { stopSpin() }
         .onChange(of: player.isPlaying) { _ in updateSpin(force: true) }
         .onChange(of: player.index) { _ in updateSpin(force: true) }
@@ -704,7 +720,11 @@ struct IDMusicPlayerView: View {
     }
 
     private func stopSpin() {
-        guard let anchor = spinAnchorDate else { return }
+        guard let anchor = spinAnchorDate else {
+            Self.savedSpinAngle = vinylAngle
+            Self.savedSpinDate = Date()
+            return
+        }
         let elapsed = Date().timeIntervalSince(anchor)
         spinAnchorDate = nil
         var tx = Transaction()
@@ -713,6 +733,8 @@ struct IDMusicPlayerView: View {
             vinylAngle = (spinAnchorAngle + elapsed * 30)
                 .truncatingRemainder(dividingBy: 360)
         }
+        Self.savedSpinAngle = vinylAngle
+        Self.savedSpinDate = Date()
     }
 
     // 头部栏:标题居中,只留右上「收起」胶囊。
@@ -834,17 +856,19 @@ struct IDMusicPlayerView: View {
                            .map { [$0] } ?? [])
                         : bgLayers) { art in
                     coverArtLayer(art)
-                        .drawingGroup()
-                        // 缩放余量必须大于漂移偏移,否则右边/顶部
-                        // 露出白边(462 真机)。1.08 起步半宽余量
-                        // 约 18pt > 偏移 10pt,全程铺满。
-                        .scaleEffect(bgDrift ? 1.16 : 1.08)
-                        .offset(x: bgDrift ? 10 : -10,
-                                y: bgDrift ? -6 : 6)
+                        // 背景层本身四边各过扫描 96pt(见
+                        // coverArtLayer),漂移只在过扫描内移动,
+                        // 右侧/四边都不露宿主白底。
+                        .scaleEffect(bgDrift ? 1.06 : 1.03)
+                        .offset(x: bgDrift ? 8 : -8,
+                                y: bgDrift ? -5 : 5)
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity)
                         .ignoresSafeArea()
                         .transition(.opacity)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .transition(.opacity)
@@ -864,14 +888,19 @@ struct IDMusicPlayerView: View {
 
     private func coverArtLayer(_ art: DawnCoverArt) -> some View {
         GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height
+            // 四边各过扫描 96pt:即使漂移/模糊/转场裁切,
+            // 背景也越过屏幕边缘,不露右侧白边。
+            let w = geo.size.width + 192
+            let h = geo.size.height + 192
             let dark = theme.isDark
             let lum = art.averageLuminance
             let veilBoost = dark ? (lum > 0.75 ? 0.22 : 0)
                                  : (lum < 0.35 ? 0.20 : lum > 0.8 ? 0.10 : 0)
             ZStack {
+                art.primary.color
                 LinearGradient(
-                    colors: [art.primary.color, art.secondary.color, bg],
+                    colors: [art.primary.color, art.secondary.color,
+                             art.primary.color],
                     startPoint: .topLeading, endPoint: .bottomTrailing)
                 Image(uiImage: art.image)
                     .resizable().scaledToFill()
@@ -927,7 +956,11 @@ struct IDMusicPlayerView: View {
             }
             .frame(width: w, height: h)
             .clipped()
+            .drawingGroup()
+            .position(x: geo.size.width / 2,
+                      y: geo.size.height / 2)
         }
+        .ignoresSafeArea()
     }
 
     // MARK: 播放器内页(一屏不滚动)
@@ -984,6 +1017,8 @@ struct IDMusicPlayerView: View {
                     .accessibilityLabel("封面样式 \(coverStyle.label),点按更换")
 
                     titleRow(m)
+                        // 展开歌词时歌名不参与布局动画,防闪烁/重影。
+                        .animation(nil, value: expandedLyrics)
 
                     if !hasTrack {
                         emptyState(m)
@@ -1145,7 +1180,7 @@ struct IDMusicPlayerView: View {
                         }
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .transition(.opacity)
             } else {
                 VStack(alignment: .leading, spacing: 8 * m.s) {
                     ForEach(-1...1, id: \.self) { off in

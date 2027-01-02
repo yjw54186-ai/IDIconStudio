@@ -185,7 +185,7 @@ static NSInteger g_daThemeGen241 = -1;
     [ps setLineSpacing:3]; [ps setParagraphSpacing:4];
     if ([out length]) [out addAttribute:NSParagraphStyleAttributeName value:ps range:NSMakeRange(0, [out length])];
     [ps release];
-    if ([[self daRenderCache] count] > 160) [[self daRenderCache] removeAllObjects];
+    if ([[self daRenderCache] count] > 48 /* perf470 流式大文本缓存封顶48,防内存爬升 */) [[self daRenderCache] removeAllObjects];
     [[self daRenderCache] setObject:out forKey:ck];
     return [out autorelease];
 }
@@ -298,7 +298,7 @@ static NSInteger g_daThemeGen241 = -1;
           [low337 rangeOfString:@"```"].location == NSNotFound) {
           NSArray *docSegs337 = [NSArray arrayWithObject:
               [self seg:@"code" lang:inf337 text:trim337 runnable:YES]];
-          if ([[self daSegCache] count] > 160) [[self daSegCache] removeAllObjects];
+          if ([[self daSegCache] count] > 48 /* perf470 流式大文本缓存封顶48,防内存爬升 */) [[self daSegCache] removeAllObjects];
           [[self daSegCache] setObject:docSegs337 forKey:ck];
           return [[docSegs337 retain] autorelease]; /* build350 */
       } }
@@ -380,7 +380,7 @@ static NSInteger g_daThemeGen241 = -1;
         if ([t length])
             [segs addObject:[self seg:@"text" lang:@"" text:[[buf copy] autorelease]]];
     }
-    if ([[self daSegCache] count] > 160) [[self daSegCache] removeAllObjects];
+    if ([[self daSegCache] count] > 48 /* perf470 流式大文本缓存封顶48,防内存爬升 */) [[self daSegCache] removeAllObjects];
     [[self daSegCache] setObject:segs forKey:ck];
     return [[segs retain] autorelease]; /* build350 */
 }
