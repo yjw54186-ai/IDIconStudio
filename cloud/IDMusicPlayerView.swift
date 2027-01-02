@@ -380,6 +380,7 @@ fileprivate enum DawnCoverLoader {
     private static var cache: [String: UIImage] = [:]
     private static var order: [String] = []
     private static var inFlight: [String: Task<UIImage?, Never>] = [:]
+    static func cachedImage(pic: String) -> UIImage? { cache[pic] }
     static func image(pic: String) async -> UIImage? {
         if let hit = cache[pic] { return hit }
         if let task = inFlight[pic] { return await task.value }
@@ -776,8 +777,8 @@ struct IDMusicPlayerView: View {
 
     @MainActor
     private func loadCoverBackground() async {
-        let fade = reduceMotion ? Animation.easeOut(duration: 0.25)
-                                : Animation.easeInOut(duration: 0.9)
+        let fade = reduceMotion ? Animation.easeOut(duration: 0.2)
+                                : Animation.easeInOut(duration: 0.35)
         guard coverBackground, !player.coverURL.isEmpty else {
             if !bgLayers.isEmpty { withAnimation(fade) { bgLayers = [] } }
             return
@@ -787,12 +788,16 @@ struct IDMusicPlayerView: View {
         func show(_ art: DawnCoverArt) {
             // 双层淡化:旧层垫底,新层淡入后撤旧层,不硬切。
             let old = bgLayers.last
-            withAnimation(fade) {
-                bgLayers = old.map { [$0, art] } ?? [art]
+            if let old {
+                withAnimation(fade) { bgLayers = [old, art] }
+            } else {
+                // 首帧直接全屏铺满,不等淡入动画。
+                var tx = Transaction(); tx.disablesAnimations = true
+                withTransaction(tx) { bgLayers = [art] }
             }
             if old != nil {
                 Task {
-                    try? await Task.sleep(nanoseconds: 950_000_000)
+                    try? await Task.sleep(nanoseconds: 400_000_000)
                     if bgLayers.count > 1, bgLayers.last?.key == key {
                         bgLayers = [art]
                     }
@@ -801,6 +806,12 @@ struct IDMusicPlayerView: View {
         }
         if let cached = DawnCoverArtCache.cached(key: key) {
             show(cached); return
+        }
+        // 唱片封面已下载时同步生成色场,进入即铺满不等网络。
+        if let img = DawnCoverLoader.cachedImage(pic: key) {
+            let art = DawnCoverArt.make(key: key, cover: img)
+            DawnCoverArtCache.store(art)
+            show(art); return
         }
         let image = await DawnCoverLoader.image(pic: key)
         guard !Task.isCancelled, coverBackground,
@@ -818,7 +829,10 @@ struct IDMusicPlayerView: View {
     private var coverBackgroundLayer: some View {
         if coverBackground, page == .player {
             ZStack {
-                ForEach(bgLayers) { art in
+                ForEach(bgLayers.isEmpty
+                        ? (DawnCoverArtCache.cached(key: player.coverURL)
+                           .map { [$0] } ?? [])
+                        : bgLayers) { art in
                     coverArtLayer(art)
                         .drawingGroup()
                         // 缩放余量必须大于漂移偏移,否则右边/顶部

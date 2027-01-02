@@ -192,7 +192,8 @@ public final class IDMusicBridge: NSObject {
         let host = retainedHost ?? IDMusicHostController()
         retainedHost = host
         host.modalPresentationStyle = .fullScreen
-        host.view.backgroundColor = .systemBackground
+        IDDawnTheme.shared.reload()
+        host.view.backgroundColor = IDDawnTheme.shared.uiBg
         host.view.isOpaque = true
         host.transitioningDelegate = DawnGooeyTransition.shared
         top.present(host, animated: true)
@@ -354,7 +355,7 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                 to.view.layoutIfNeeded()
 
                 guard !reduceMotion,
-                      let snapshot = to.view.snapshotView(afterScreenUpdates: false) else {
+                      let snapshot = to.view.snapshotView(afterScreenUpdates: true) else {
                     to.view.alpha = 0
                     UIView.animate(withDuration: duration) { to.view.alpha = 1 }
                     completion: { _ in
@@ -368,7 +369,7 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                 let clip = UIView(frame: capsule)
                 clip.backgroundColor = to.view.backgroundColor
                 clip.clipsToBounds = true
-                clip.alpha = 0
+                clip.alpha = 1
                 snapshot.frame = CGRect(x: -capsule.minX, y: -capsule.minY,
                                         width: bounds.width, height: bounds.height)
                 clip.addSubview(snapshot)
@@ -386,7 +387,6 @@ final class DawnGooeyTransition: NSObject, UIViewControllerTransitioningDelegate
                     if context.transitionWasCancelled { to.view.removeFromSuperview() }
                     context.completeTransition(!context.transitionWasCancelled)
                 }
-                UIView.animate(withDuration: 0.25) { clip.alpha = 1 }
                 let animator = UIViewPropertyAnimator(
                     duration: duration,
                     controlPoint1: CGPoint(x: 0.32, y: 0.72),
