@@ -278,7 +278,7 @@ final class IDMPluginRuntime {
           crypto:__idmNative.crypto,
           codec:__idmNative.codec,
           decrypt:{schemes:function(){
-              return {audio:[],lyrics:[]};},
+              return {audio:[],lyrics:['krc']};},
             lyrics:function(s,p){return __idmNative.decryptLyrics(s,p);},
             lrcxTiming:function(){return function(){return null;};}},
           storage:{get:function(k,f){

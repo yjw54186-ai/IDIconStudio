@@ -182,10 +182,9 @@ static void ceMix3(double *o, const double *a, const double *b, double t) {
    窗口/根/开屏首帧全用此主题底,开屏底再从 LaunchColor 潮汐过渡到
    此色无缝接管;浅混20%(黑主题10%防脏灰)深混28%,一眼认出主题。 */
 static void ceSplashBGRGB(double *o) {
-    double th[3]; ceSplashThemeRGB(th);
-    double lum = 0.299*th[0] + 0.587*th[1] + 0.114*th[2];
-    if (ceThemeIsDark()) { double deep[3]={0.055,0.055,0.065}; ceMix3(o,deep,th,0.28); }
-    else { double cream[3]={0.969,0.965,0.914}; ceMix3(o,cream,th,lum<0.10?0.10:0.20); }
+    /* 与系统 LaunchColor 逐值一致:启动图/窗口/根/开屏同一底色,无潮汐跳变 */
+    if (ceThemeIsDark()) { o[0]=0.055; o[1]=0.055; o[2]=0.065; }
+    else { o[0]=0.969; o[1]=0.965; o[2]=0.914; }
 }
 static id_t ceSplashBGColor(void) {
     double bg[3]; ceSplashBGRGB(bg);
@@ -290,17 +289,16 @@ static void showSplash(void) {
     int dark422 = ceThemeIsDark();
     double cream422[3] = {0.969,0.965,0.914}, deep422[3] = {0.055,0.055,0.065};
     double bg422[3], bub422[3], id422[3], line422[3], ink422[3], sub422[3];
-    double lum422 = 0.299*th[0] + 0.587*th[1] + 0.114*th[2];
     if (dark422) {
         double white422[3] = {1,1,1};
-        ceMix3(bg422, deep422, th, 0.28); /* build425 与 ceSplashBGRGB 同口径 */
+        bg422[0]=deep422[0]; bg422[1]=deep422[1]; bg422[2]=deep422[2]; /* =LaunchColor深色 */
         ceMix3(bub422, th, white422, 0.10);          /* 深底上提亮一档 */
         ceMix3(id422, th, (double[]){0,0,0}, 0.18);  /* 白圆内 ID 字压深保对比 */
         ceMix3(line422, white422, th, 0.30);
         ceMix3(ink422, white422, th, 0.38); /* build425 标题认主题 */
         ceMix3(sub422, (double[]){0.62,0.64,0.66}, th, 0.30);
     } else {
-        ceMix3(bg422, cream422, th, lum422 < 0.10 ? 0.10 : 0.20); /* build425 */
+        bg422[0]=cream422[0]; bg422[1]=cream422[1]; bg422[2]=cream422[2]; /* =LaunchColor浅色 */
         bub422[0]=th[0]; bub422[1]=th[1]; bub422[2]=th[2];
         ceMix3(id422, th, (double[]){0,0,0}, 0.18);
         ceMix3(line422, (double[]){1,1,1}, th, 0.35);
@@ -313,17 +311,6 @@ static void showSplash(void) {
     v1(g_rootView, "addSubview:", sp);
     v1(g_rootView, "bringSubviewToFront:", sp);
     g_splash = sp;
-    /* build425 DawnUI 潮汐接管:底色模型层=主题底,动画从系统静态
-       LaunchColor 原色过渡过来,启动图与首帧同色起步不跳色,0.55s
-       涨成主题色;RM 走 basicAnim 0.12s 短淡同理。 */
-    { id_t layer = m0(sp, "layer");
-      const double *lc = dark422 ? deep422 : cream422;
-      id_t from = m0(rgbd(lc[0],lc[1],lc[2],1), "CGColor");
-      id_t to = m0(rgbd(bg422[0],bg422[1],bg422[2],1), "CGColor");
-      id_t a = (layer && from && to) ? basicAnim("backgroundColor", from, to, 0.55, 0.0, 0, 0) : NULL;
-      if (a) { id_t tf = ceEaseCurve(1); if (tf) v1(a, "setTimingFunction:", tf);
-               v1(a, "setFillMode:", ns("both")); vBool(a, "setRemovedOnCompletion:", 0);
-               m2(layer, "addAnimation:forKey:", a, ns("sp425.tide")); } }
     const char *glyph[4] = {"\xe2\x9c\xa6","\xe2\x97\x89","\xe2\x99\xa5","\xe2\x99\xaa"};
     double col[4][3];
     for (int i=0;i<4;i++) ceSplashCardRGB(th, i, dark422, col[i]);

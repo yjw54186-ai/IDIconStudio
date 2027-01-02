@@ -2693,7 +2693,10 @@ body.liquid #inputBar.wxBar .wxInBtn{background:none!important;border:0!importan
 #inputBar.wxLongC .wxCirc{transform:scale(.94)}
 #emojiBar{flex:none;display:none;margin:0 12px calc(84px + var(--sab)*.32);border-radius:26px;
  padding:14px;max-height:282px;overflow-y:auto;position:relative;z-index:4}
-#emojiBar.show{display:block;animation:qkSubIn .35s cubic-bezier(.32,.72,0,1)}
+#emojiBar.show{display:block;animation:wxPanelIn .35s cubic-bezier(.32,.72,0,1)}
+@keyframes wxPanelIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+#inputBar.wxBar{transition:none}
+body.wx-switching .wxCirc,body.wx-switching #wxCapsule,body.wx-switching #emojiBar,body.wx-switching #quickBar{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 #emojiBar .emoGrid{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
 #emojiBar .emoGrid button{font-size:26px;line-height:1.5;background:none;border:0;cursor:pointer;padding:4px 0}
 #wxRec{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:200;display:none}
@@ -8100,6 +8103,7 @@ function wxSyncBar(){
 }
 function wxSetMode(m){
   wxMode=m;
+  document.body.classList.add("wx-switching");clearTimeout(window.__wxSwT);window.__wxSwT=setTimeout(()=>document.body.classList.remove("wx-switching"),420);
   const v=$("#voiceBtn"),e=$("#emojiBtn"),hint=$("#wxHint"),input=$("#chatInput");
   if(!v)return;
   v.innerHTML=ic(m==="voice"?"wxKb":"wxVoice",26);

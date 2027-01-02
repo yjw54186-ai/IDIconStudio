@@ -302,7 +302,28 @@ enum IDMCodec {
 /// 普通 LRC,不假装解出。后续按需补。
 enum IDMLyricDecrypt {
     static func decrypt(scheme: String, payload: String) -> String {
-        NSLog("[IDMusicHost] lyric decrypt unsupported scheme=%@", scheme)
-        return ""
+        // KRC:base64 -> "krc1" 头 -> 固定密钥 XOR -> zlib 解压。
+        // QRC 加密载荷不实现:返回空串,插件自带明文 LRC 兜底。
+        guard scheme.lowercased() == "krc",
+              let data = Data(base64Encoded: payload),
+              data.count > 4,
+              String(bytes: data.prefix(4), encoding: .ascii) == "krc1"
+        else {
+            NSLog("[IDMusicHost] lyric decrypt unsupported scheme=%@",
+                  scheme)
+            return ""
+        }
+        let key: [UInt8] = [0x40, 0x47, 0x61, 0x77, 0x5e, 0x32, 0x74,
+                            0x47, 0x51, 0x36, 0x31, 0x2d, 0xce, 0xd2,
+                            0x6e, 0x69]
+        let body = [UInt8](data.dropFirst(4)).enumerated().map {
+            $0.element ^ key[$0.offset % key.count]
+        }
+        // XOR 后是 zlib 流(78 xx 头+adler 尾),裸 deflate 剥头。
+        let stream = body.first == 0x78 ? Array(body.dropFirst(2)) : body
+        guard let plain = IDMZipReader.inflate(Data(stream)) else {
+            return ""
+        }
+        return String(bytes: plain, encoding: .utf8) ?? ""
     }
 }

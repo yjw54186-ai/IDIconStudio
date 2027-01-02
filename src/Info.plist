@@ -246,10 +246,6 @@
 	<dict>
 		<key>UIColorName</key>
 		<string>LaunchColor</string>
-		<key>UIImageName</key>
-		<string>LaunchMark</string>
-		<key>UIImageRespectsSafeAreaInsets</key>
-		<false/>
 	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>

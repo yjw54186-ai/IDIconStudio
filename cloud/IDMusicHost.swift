@@ -527,11 +527,22 @@ final class IDMusicHost {
             if let nested = normalizeLyrics(dict[key]) { return nested }
         }
         var out: IDMJSON = [:]
+        // Coda 协议形状 {main:{format,text},lrc?,translation?}:
+        // 波点只有 main(lrcx),QQ main(qrc)+lrc 兜底,网易 lrc+main(yrc)。
+        // 旧版漏 main,波点/QQ 无兜底时必空。优先明文 lrc,其次 main。
+        if (dict["instrumental"] as? Bool) == true {
+            return ["instrumental": true]
+        }
         for key in ["lrc", "lyric", "text", "content", "words",
                     "yrc", "qrc", "krc", "lrcx"] {
             if let v = dict[key] as? String, !v.isEmpty {
                 out["lrc"] = v; break
             }
+        }
+        if out["lrc"] == nil,
+           let main = dict["main"] as? IDMJSON,
+           let text = main["text"] as? String, !text.isEmpty {
+            out["lrc"] = Self.unwrapLyricXML(text)
         }
         for key in ["tlyric", "translation", "lyricTranslation",
                     "trans", "translated"] {
@@ -548,6 +559,22 @@ final class IDMusicHost {
             }
         }
         return out.isEmpty ? nil : out
+    }
+    /// QRC 有时是 XML 包裹 <Lyric_1 LyricContent="..."/>,抽正文。
+    nonisolated static func unwrapLyricXML(_ text: String) -> String {
+        guard text.contains("LyricContent=") else { return text }
+        for quote in ["\"", "'"] {
+            let marker = "LyricContent=" + quote
+            if let start = text.range(of: marker)?.upperBound,
+               let end = text.range(of: quote,
+                                    range: start..<text.endIndex)?.lowerBound {
+                return String(text[start..<end])
+                    .replacingOccurrences(of: "&#10;", with: "\n")
+                    .replacingOccurrences(of: "&quot;", with: "\"")
+                    .replacingOccurrences(of: "&amp;", with: "&")
+            }
+        }
+        return text
     }
     nonisolated static func linesToLRC(_ arr: [IDMJSON]) -> String {
         arr.compactMap { row -> String? in
