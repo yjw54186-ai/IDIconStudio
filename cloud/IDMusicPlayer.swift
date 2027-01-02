@@ -64,6 +64,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
     private var transitionTask: Task<Void, Never>?
     /// 切歌代次:每次 playAt 自增,慢取流回来代次不符直接丢弃。
     private var generation = 0
+    private var lyricsInFlightKey = ""
     /// 用户播放意图(与真实 isPlaying 分开:加载/缓冲/中断期保留)。
     private var wantPlay = false
     private var interruptedWasPlaying = false
@@ -308,6 +309,49 @@ final class IDMusicPlayer: NSObject, ObservableObject {
         coverDataCache = ""; coverDataCacheKey = ""
         pendingSeek = 0; pendingSeekKey = ""
     }
+    /// 歌词加载:失败/空结果重试一次;代次+下标双 guard 防切歌串词。
+    /// 冷启动恢复队列、暂停续播时 playAt 不走,靠 ensure 补载——
+    /// 旧版只在 playAt 成功后加载,恢复态打开播放器永远"加载中"。
+    func ensureLyricsLoaded() {
+        guard let song = current, queue.indices.contains(index) else {
+            return
+        }
+        if lyricsLoaded, !lyricLines.isEmpty { return }
+        if lyricsInFlightKey == Self.songKey(song) { return }
+        loadLyrics(song: song, generation: generation, index: index)
+    }
+    private func loadLyrics(song: IDMJSON, generation gen: Int,
+                            index i: Int) {
+        let key = Self.songKey(song)
+        lyricsInFlightKey = key
+        Task { [weak self] in
+            for attempt in 0..<2 {
+                let lyrics = await IDMusicHost.shared.lyrics(song: song)
+                guard let self, gen == self.generation,
+                      self.index == i else { return }
+                let raw = lyrics?["lrc"] as? String ?? ""
+                let trans = lyrics?["tlyric"] as? String ?? ""
+                let lines = Self.parseLRC(
+                    raw, translation: trans,
+                    duration: Self.metadataDuration(song))
+                if !lines.isEmpty {
+                    self.lyricLines = lines
+                    self.lyricsLoaded = true
+                    self.lyricsInFlightKey = ""
+                    self.publishNowPlaying()
+                    return
+                }
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    guard gen == self.generation, self.index == i
+                    else { return }
+                }
+            }
+            self?.lyricsLoaded = true
+            self?.lyricsInFlightKey = ""
+            self?.publishNowPlaying()
+        }
+    }
     private func clearNowPlaying() {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -443,23 +487,7 @@ final class IDMusicPlayer: NSObject, ObservableObject {
             }
             publishNowPlaying()
             loadArtwork()
-            Task {
-                let lyrics = await IDMusicHost.shared.lyrics(song: song)
-                guard gen == self.generation, self.index == i else {
-                    return
-                }
-                let raw = (lyrics?["lrc"] as? String)
-                    ?? (lyrics?["lyric"] as? String)
-                    ?? (lyrics?["text"] as? String) ?? ""
-                let trans = (lyrics?["tlyric"] as? String)
-                    ?? (lyrics?["translation"] as? String)
-                    ?? (lyrics?["lyricTranslation"] as? String) ?? ""
-                self.lyricLines = Self.parseLRC(
-                    raw, translation: trans,
-                    duration: Self.metadataDuration(song))
-                self.lyricsLoaded = true
-                self.publishNowPlaying()
-            }
+            loadLyrics(song: song, generation: gen, index: i)
             NSLog("[IDMusicHost] playing %@ - %@", title, artist)
         } catch {
             guard gen == generation, index == i else { return }
@@ -1084,6 +1112,19 @@ final class IDMusicPlayer: NSObject, ObservableObject {
                                   omittingEmptySubsequences: false) {
                 var rest = String(line)
                 var times: [Double] = []
+                // 逐字格式行头 [startMs,durMs](qrc/krc/yrc)。
+                if rest.hasPrefix("["),
+                   let close = rest.firstIndex(of: "]") {
+                    let tag = String(
+                        rest[rest.index(after: rest.startIndex)..<close])
+                    let parts = tag.split(separator: ",")
+                    if parts.count == 2,
+                       let ms = Double(parts[0]),
+                       Double(parts[1]) != nil {
+                        times.append(ms / 1000)
+                        rest = String(rest[rest.index(after: close)...])
+                    }
+                }
                 while rest.hasPrefix("["),
                       let close = rest.firstIndex(of: "]") {
                     let tag = String(
@@ -1100,11 +1141,15 @@ final class IDMusicPlayer: NSObject, ObservableObject {
                     }
                     rest = String(rest[rest.index(after: close)...])
                 }
-                // 逐字歌词内嵌 <mm:ss.xx> 时间标签剥掉只留字。
+                // 逐字歌词内嵌 <mm:ss.xx>/<start,dur>/(start,dur)
+                // 时间标签剥掉只留字。
                 while let lt = rest.firstIndex(of: "<"),
                       let gt = rest.firstIndex(of: ">"), lt < gt {
                     rest.removeSubrange(lt...gt)
                 }
+                rest = rest.replacingOccurrences(
+                    of: "\\(\\d+,\\d+\\)", with: "",
+                    options: .regularExpression)
                 let text = rest.trimmingCharacters(in: .whitespaces)
                 if times.isEmpty {
                     if !text.isEmpty { plain.append(text) }

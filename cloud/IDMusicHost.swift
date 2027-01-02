@@ -496,10 +496,74 @@ final class IDMusicHost {
 
     func lyrics(song: IDMJSON) async -> IDMJSON? {
         guard let sourceID = song["source"] as? String else { return nil }
-        let raw = try? await call(
-            sourceID: sourceID, capability: "lyrics@1",
-            method: "getLyrics", args: [song])
-        return raw as? IDMJSON
+        do {
+            let raw = try await call(
+                sourceID: sourceID, capability: "lyrics@1",
+                method: "getLyrics", args: [song], timeout: 30)
+            let norm = Self.normalizeLyrics(raw)
+            if norm == nil {
+                NSLog("[IDMusicHost] lyrics empty source=%@ shape=%@",
+                      sourceID, String(describing: type(of: raw as Any)))
+            }
+            return norm
+        } catch {
+            NSLog("[IDMusicHost] lyrics failed source=%@ %@",
+                  sourceID, error.localizedDescription)
+            return nil
+        }
+    }
+    /// 插件歌词返回形状不一:纯字符串/{lrc}/{data:{...}}/
+    /// {lines:[{time,text}]}/逐字字段 yrc/qrc/krc,统一成 lrc+tlyric。
+    nonisolated static func normalizeLyrics(_ raw: Any?) -> IDMJSON? {
+        if let str = raw as? String {
+            return str.isEmpty ? nil : ["lrc": str]
+        }
+        if let arr = raw as? [IDMJSON] {
+            let lrc = linesToLRC(arr)
+            return lrc.isEmpty ? nil : ["lrc": lrc]
+        }
+        guard let dict = raw as? IDMJSON else { return nil }
+        for key in ["data", "result", "lyrics", "lyricInfo"] {
+            if let nested = normalizeLyrics(dict[key]) { return nested }
+        }
+        var out: IDMJSON = [:]
+        for key in ["lrc", "lyric", "text", "content", "words",
+                    "yrc", "qrc", "krc", "lrcx"] {
+            if let v = dict[key] as? String, !v.isEmpty {
+                out["lrc"] = v; break
+            }
+        }
+        for key in ["tlyric", "translation", "lyricTranslation",
+                    "trans", "translated"] {
+            if let v = dict[key] as? String, !v.isEmpty {
+                out["tlyric"] = v; break
+            }
+        }
+        if out["lrc"] == nil {
+            for key in ["lines", "list", "items"] {
+                if let arr = dict[key] as? [IDMJSON] {
+                    let lrc = linesToLRC(arr)
+                    if !lrc.isEmpty { out["lrc"] = lrc; break }
+                }
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+    nonisolated static func linesToLRC(_ arr: [IDMJSON]) -> String {
+        arr.compactMap { row -> String? in
+            let text = (row["text"] as? String)
+                ?? (row["lyric"] as? String)
+                ?? (row["content"] as? String) ?? ""
+            var t = (row["time"] as? NSNumber)?.doubleValue
+                ?? (row["start"] as? NSNumber)?.doubleValue
+                ?? (row["timestamp"] as? NSNumber)?.doubleValue ?? 0
+            if let ms = (row["startMs"] as? NSNumber)?.doubleValue
+                ?? (row["timeMs"] as? NSNumber)?.doubleValue {
+                t = ms / 1000
+            } else if t > 36000 { t /= 1000 }
+            let m = Int(t) / 60, sec = t - Double(m * 60)
+            return String(format: "[%02d:%05.2f]%@", m, sec, text)
+        }.joined(separator: "\n")
     }
 
     func userPlaylists(sourceID: String) async throws -> [IDMJSON] {

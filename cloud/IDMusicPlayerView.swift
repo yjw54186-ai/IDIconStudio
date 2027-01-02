@@ -1163,6 +1163,7 @@ struct IDMusicPlayerView: View {
                 expandedLyrics.toggle()
             }
         }
+        .onAppear { player.ensureLyricsLoaded() }
         .accessibilityLabel(expandedLyrics ? "收起完整歌词" : "展开完整歌词")
         .accessibilityAddTraits(.isButton)
     }
