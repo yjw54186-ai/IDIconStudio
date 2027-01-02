@@ -358,6 +358,39 @@ test("记录持久化与旧记忆迁移",()=>{const c=load({
     [["旧问题","旧回答"],"不准吵架"]);
   run(c,`apiGroupAddMsg("user","新问题")`);
   ok(JSON.parse(c.__store.get("ids-api-group-v2")).messages.some(m=>m.text==="新问题"));});
+test("旧记录本轮小结系统消息恢复时过滤且不删正常消息",()=>{
+  const c=load({"ids-api-group-v2":JSON.stringify({messages:[
+    {id:"a",role:"user",text:"本轮小结是什么",t:1},
+    {id:"b",role:"sys",text:"本轮小结：大家聊了爬山",t:2},
+    {id:"c",role:"ai",ai:1,text:"我来做本轮小结吧",t:3},
+    {id:"d",role:"sys",text:"📝【本轮小结】豆包占上风",t:4},
+    {id:"e",role:"sys",text:"主持人本轮小结：结论一致",t:5},
+    {id:"f",role:"sys",text:"群聊总结：用户问爬山",t:6},
+    {id:"g",role:"sys",text:"已停止本轮群聊",t:7},
+    {id:"h",role:"sys",text:"提醒：本轮小结功能已关闭",t:8}]})});
+  eq(run(c,`API_GROUP.messages.map(m=>m.id)`),["a","c","f","g","h"],
+    "只过滤系统小结，用户/AI原话与普通系统消息保留");});
+test("旧记忆迁移同样过滤本轮小结",()=>{
+  const c=load({"ids-group-memory-v1":JSON.stringify([
+    {who:"用户",text:"旧问题",t:1},
+    {who:"系统",text:"本轮小结：旧结论",t:2},
+    {who:"豆包",text:"旧回答",t:3}])});
+  eq(run(c,`API_GROUP.messages.map(m=>m.text)`),["旧问题","旧回答"]);});
+test("渲染时兜底过滤本轮小结",()=>{const c=load();
+  const box=new El("main");c.__reg["#agMsgs"]=box;
+  run(c,`API_GROUP.messages.push(
+    {id:"s1",role:"sys",ai:-1,text:"本轮小结：不该出现",t:1,reactions:{},mine:[]},
+    {id:"u1",role:"user",ai:-1,text:"正常一条",t:2,reactions:{},mine:[]});
+    apiGroupRenderAll();`);
+  ok(!box.innerHTML.includes("不该出现")&&box.innerHTML.includes("正常一条"),
+    "渲染不应出现本轮小结，正常消息照常显示");});
+test("/总结命令保留且不再新增本轮小结",async()=>{const c=load();allApi(c);
+  run(c,`apiGroupAddMsg("user","周六爬山");`);
+  eq(run(c,`apiGroupAddMsg("sys","本轮小结：新生成")`),null);
+  await run(c,`apiGroupSend("/总结")`);
+  ok(run(c,`API_GROUP.messages.some(m=>m.role==="sys"
+    &&m.text.startsWith("群聊总结："))`),"/总结应照常给出群聊总结");
+  ok(run(c,`!API_GROUP.messages.some(m=>m.text.includes("本轮小结"))`));});
 test("清空记录",()=>{const c=load();run(c,`apiGroupAddMsg("user","x");apiGroupClear();`);
   eq(run(c,`API_GROUP.messages.length`),0);});
 test("导出走saveMedia且不带密钥",()=>{const c=load();allApi(c);
