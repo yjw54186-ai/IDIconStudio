@@ -19,6 +19,7 @@
   var HOME = 'https://muse.ai/';
 
   var lastHash = '', lastConvHash = '', lastDiagByKind = {};
+  var lastDiagAtByKind = {}, diagSuppressedByKind = {};
   var lastLoginState = '', lastLoginCheckAt = 0;
   var sentTexts = [];
   var sentAttNames448 = []; /* build448 本轮发出附件名锚点 */
@@ -37,6 +38,8 @@
   var loginConfirmSince458 = 0, loginConfirmHref458 = '';
   var loginCodeEditAt458 = 0;
   var lastMerged458 = null, lastMergedCid458 = '';
+  var mergedSuspect458 = 0; /* 骤降且锚点对不上:疑似半截刮取轮数 */
+  var mergedSuspectKey458 = '', mergedSuspectAt458 = 0;
   var fileSending443 = false; /* 附件注入/chip等待/纯附件验证在途 */
   var sendBusySince443 = 0;
 
@@ -70,8 +73,22 @@
     var m = /^(\S+)(?:\s+([^\s=]+))?/.exec(key);
     var kind = m ? (m[1] + ' ' + (m[2] || '')) : key;
     if (lastDiagByKind[kind] === key) return;
+    /* 例行计数类diag(刮取门/头像/会话数/合并)值随流式每轮变,
+       exact去重恒不命中=刷屏;同类10s只报一条并累计suppressed,
+       状态翻转类(发送/登录/异常)不节流照常即报。 */
+    var routine = /^(build320门|build319 avatar|build333 conversations|build333 sideItems|build458 桥侧合并防吞|build458 刮取骤降保留旧表)/.test(kind);
+    var nowD = Date.now();
+    if (routine && lastDiagAtByKind[kind] &&
+        nowD - lastDiagAtByKind[kind] < 10000) {
+      diagSuppressedByKind[kind] =
+        (diagSuppressedByKind[kind] || 0) + 1;
+      return;
+    }
     lastDiagByKind[kind] = key;
-    post('diagnostic', s);
+    lastDiagAtByKind[kind] = nowD;
+    var sup = diagSuppressedByKind[kind] || 0;
+    diagSuppressedByKind[kind] = 0;
+    post('diagnostic', sup ? s + ' suppressed=' + sup : s);
   }
   function norm(s) {
     /* 零宽/BOM/软连字符不算内容:只含这类字符的叶子曾造空气泡 */
@@ -1049,21 +1066,27 @@
          消失连续两拍/气泡稳定1.2s/框清空+新停止思考且已等
          1.2s(气泡刮不到的兜底)。 */
       var waitedNow443 = Date.now() - verifyStart443;
-      var confirmed443 = !st443.pending && !st443.failed &&
-        !attPartial443 && (
+      /* 及时确认:pending行陈旧不消失但用户条已上屏+框已清+
+         助手真增长持续8s,证据已闭环,不再等15s stuck定案
+         (更不等原生42s timeout-scrape)。failed在场仍不确认。 */
+      var confirmed443 = !st443.failed && !attPartial443 && (
+        (!st443.pending && (
         (asstGrew443 &&
           (users > beforeUsers || (cleared && !baseLatched443))) ||
         (users > beforeUsers &&
          ((sawPending443 && pendingClear443 >= 2) ||
           Date.now() - bubbleAt443 >= 1200)) ||
         (cleared && !baseStopThink443 && waitedNow443 >= 1200 &&
-         (stopButton() || thinkingEl())));
+         (stopButton() || thinkingEl())))) ||
+        (st443.pending && users > beforeUsers && cleared &&
+         asstGrew443 && waitedNow443 >= 8000));
       if (confirmed443) {
         clNewRound443(); /* 发送成功=新一轮清锁存 */
         sending = false;
         post('sendResult', { turnId: turnId443, ok: true, method: attempts[idx].name,
           detail: '证据确认 users=' + users +
-            (sawPending443 ? ' pending-cleared' : '') +
+            (st443.pending ? ' pending-stale-asst' :
+             sawPending443 ? ' pending-cleared' : '') +
             (asstGrew443 ? ' asst-grew' : '') });
         scrapeMessages(true);
         return;
@@ -3011,32 +3034,63 @@
   function merge458(list, cid) {
     if (!list.length || cid !== lastMergedCid458 || !lastMerged458 ||
         !lastMerged458.length) {
-      if (list.length) { lastMerged458 = list; lastMergedCid458 = cid; }
+      if (list.length) {
+        lastMerged458 = list; lastMergedCid458 = cid;
+        mergedSuspect458 = 0;
+      }
       return list;
     }
     var old = lastMerged458, n = old.length, m = list.length;
-    if (m >= n && fp458(list[m - 1]) !== fp458(old[n - 1])) {
-      lastMerged458 = list; return list; /* 真增长/新尾,直报 */
-    }
-    var bestK = n - m, bestScore = -1, k, j, i, score;
-    for (k = -(m - 1); k <= n - 1; k++) {
-      score = 0;
-      for (j = 0; j < m; j++) {
-        i = k + j;
-        if (i >= 0 && i < n && fp458(old[i]) === fp458(list[j])) score++;
-      }
+    /* 锚点对齐改投票计数(O(n+m)):旧版m>=n且尾指纹变就直报,
+       虚拟窗平移(丢头+新尾)时窗前历史整段被直报表吞掉;
+       现任何条数都先对齐合并,对不上才按骤降嫌疑处理。 */
+    var oldFp = old.map(fp458), listFp = list.map(fp458);
+    var posByFp = {};
+    oldFp.forEach(function (f, i) {
+      (posByFp[f] = posByFp[f] || []).push(i);
+    });
+    var votes = {}, bestK = n - m, bestScore = -1;
+    listFp.forEach(function (f, j) {
+      (posByFp[f] || []).forEach(function (i) {
+        var k = i - j;
+        votes[k] = (votes[k] || 0) + 1;
+      });
+    });
+    Object.keys(votes).forEach(function (ks) {
+      var k = Number(ks), score = votes[ks];
       if (score > bestScore ||
           (score === bestScore && k === n - m)) {
         bestScore = score; bestK = k;
       }
-    }
+    });
     var need = Math.max(1, Math.floor(Math.min(n, m) / 2));
-    if (bestScore < need) { lastMerged458 = list; return list; }
-    var out = [];
+    if (bestScore < need) {
+      /* 条数骤降且锚点对不上=半截渲染/虚拟窗抖动嫌疑:先保留
+         旧表不提交缩表、不污染合并基线;连续3轮都对不上才认
+         真删/真替换接受新表,防旧表永久盖住新内容。 */
+      var suspectKey458 = m + '|' + bestScore + '|' +
+        (listFp[0] || '') + '|' + (listFp[m - 1] || '');
+      var suspectNow458 = Date.now();
+      if (suspectKey458 !== mergedSuspectKey458 ||
+          suspectNow458 - mergedSuspectAt458 >= 900) {
+        mergedSuspectKey458 = suspectKey458;
+        mergedSuspectAt458 = suspectNow458;
+        mergedSuspect458++;
+      } /* post/evaluate双路同表不重复计数 */
+      if (m < n && mergedSuspect458 < 3) {
+        diag('build458 刮取骤降保留旧表 刮回=' + m + ' 基线=' + n +
+             ' score=' + bestScore + ' suspect=' + mergedSuspect458);
+        return old;
+      }
+      mergedSuspect458 = 0;
+      lastMerged458 = list; return list;
+    }
+    mergedSuspect458 = 0;
+    var out = [], i, j;
     for (i = 0; i < bestK && i < n; i++) out.push(old[i]);
     for (j = 0; j < m; j++) {
       i = bestK + j;
-      if (i >= 0 && i < n && fp458(old[i]) === fp458(list[j]) &&
+      if (i >= 0 && i < n && oldFp[i] === listFp[j] &&
           String(old[i].content || '').length >
             String(list[j].content || '').length)
         out.push(old[i]); /* 变体缩水取长,不回退首段 */
@@ -3238,6 +3292,24 @@
     }
     return null;
   }
+  /* 登录态单一口径(与原生探针统一,消除login=unknown而原生
+     loggedIn=1矛盾):Muse无游客聊天,底部聊天输入框在场+
+     无密码框/登录钮=已登录(原生comp+bottom强判同口径);
+     账号入口在场也算;密码框/强登录钮在场优先判need(原生
+     Muse路同步加lb守卫)。checkLogin与pageDiag共用此函数,
+     不再各判各的。搜索框不算composer证据。 */
+  function museComposerBottom() {
+    var c = composer();
+    if (!c || /搜索|search/i.test(label(c))) return false;
+    var r = rect(c), ih = window.innerHeight || 0;
+    return r.width > 120 && r.height > 0 && ih > 0 &&
+      r.bottom >= ih * 0.62;
+  }
+  function museLoginState() {
+    if (visiblePwd431() || strongLoginBtn431()) return 'need';
+    if (clAccountEvidence443() || museComposerBottom()) return 'in';
+    return '';
+  }
   /* Muse安全码已提交但页面不跳转:只认安全码页+验证码填满+
      「正在确认」禁用钮三证据同现。正在输入/未填满/已进聊天
      一律清计时,持续满5秒才刷新;同页5分钟最多刷2次防循环。 */
@@ -3354,18 +3426,12 @@
          (/验证码|captcha|verify you are human/i.test(bodyText) &&
           (pwd || loginBtn))) && !comp)
       state = 'blocked';
-    else if (pwd || loginBtn) state = 'need';
-    else if (clAccountEvidence443()) {
-      state = 'in';
-      loginEvidenceAt431 = Date.now(); /* 只有账号强证据续证据 */
-    } else if (comp) {
-      /* build443 弱证据收紧:有输入框+没找到登录钮不得判已
-         登录(登录钮可能藏侧栏未渲染),报unknown配合宿主
-         上次已知确认中,不post loggedIn、不拦刮取 */
-      state = '';
-    } else if (loginEvidenceAt431 &&
-               Date.now() - loginEvidenceAt431 > 120000) {
-      state = 'need'; /* 证据过期:旧消息在场不续命 */
+    else {
+      state = museLoginState();
+      if (state === 'in') loginEvidenceAt431 = Date.now();
+      else if (!state && loginEvidenceAt431 &&
+          Date.now() - loginEvidenceAt431 > 120000)
+        state = 'need'; /* 证据过期:旧消息在场不续命 */
     }
     var flipped = state !== lastLoginState;
     lastLoginState = state;
@@ -3771,8 +3837,16 @@
       if (typeof lastLoginState !== 'undefined' &&
           lastLoginState === 'in') return;
     } catch (e) {}
+    window.__daLoginPollN347 = 0;
     window.__daLoginPoll347 = setInterval(function () {
       try {
+        /* unknown稳定降频:前30s每5s探,之后每15s探一轮
+           (刮取路checkLogin与原生探针仍在,翻转不靠此轮询
+           独撑);need态用户登录中保持5s及时发现完成。 */
+        window.__daLoginPollN347++;
+        if (lastLoginState === '' &&
+            window.__daLoginPollN347 > 6 &&
+            window.__daLoginPollN347 % 3 !== 0) return;
         var need347 = checkLogin();
         var logged347 = window.__daLoginState286 === 1;
         try {
@@ -4862,9 +4936,14 @@
     daEnsureLoginPoll347(); /*347 登录轮询单例*/
     daEnsureLoginConfirmWatch458();
     if (!pollTimer) {
+      var pollTickIdle = 0;
       pollTimer = setInterval(function () {
         /* 生成中force一刮即可:旧版先false再true背靠背双刮,
-           第二刮还把相同表重复post给原生 */
+           第二刮还把相同表重复post给原生。空闲降频:非生成
+           非发送时隔一轮刮(7s),DOM变化有observer 200ms路,
+           原生evaluate路也在刮,桥内轮询只作兜底不抢主线程。 */
+        pollTickIdle++;
+        if (!wasGen && !sending && (pollTickIdle & 1)) return;
         scrapeMessages(wasGen);
         /* 生成心跳:长思考无变异时也报进展,看门狗按进展判活 */
         try {
@@ -4880,20 +4959,17 @@
   }
   /* build335 页面落点诊断(只读,不改刮取):视口尺寸/UA类/登录态/
      可见性随scrapeJSON回原生心跳,区分登录页/移动版错版/机器人
-     拦截/错误路由。login: in=有composer无密码框, need=密码框或
-     登录钮无composer, unknown=两者皆无。 */
+     拦截/错误路由。login与checkLogin共用museLoginState单一
+     口径:in=账号入口或底部输入框且无登录证据,need=密码框/
+     强登录钮,unknown=两者皆无。 */
   function pageDiag335() {
     var ua = navigator.userAgent || '';
-    var comp = !!composer();
-    var pwd = !!visiblePwd431();
-    var loginBtn = !!strongLoginBtn431();
     return {
       vw: window.innerWidth || 0, vh: window.innerHeight || 0,
       dpr: window.devicePixelRatio || 1,
       ua: (/Mobile|iPhone|Android/i.test(ua) ? 'mobile' : 'desktop') +
           (/Safari/i.test(ua) ? '/safari' : '/wk'),
-      login: (pwd || loginBtn) ? 'need'
-        : (clAccountEvidence443() ? 'in' : 'unknown'),
+      login: museLoginState() || 'unknown',
       vis: document.visibilityState || '?'
     };
   }
@@ -5766,6 +5842,9 @@
           var fb = innerTextFallback320();
           if (fb.length) core.list = fb;
         }
+        /* evaluate直取是原生1.5s轮询主路,旧版不走merge458,
+           虚拟窗抖动条数骤降直达原生守卫震荡;与post路同合并。 */
+        if (!IN_FRAME) core.list = merge458(core.list, cid333);
         var gs = generatingState(core.list, cid333, core.thinkHint);
         lastGroups = core.groups;
         return JSON.stringify({ list: core.list,

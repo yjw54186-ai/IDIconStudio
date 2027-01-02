@@ -260,6 +260,9 @@ static BOOL daNumValue(id v, double *out) {
 - (NSString *)downloadName460:(NSURL *)url suggested:(NSString *)suggested;
 - (void)noteDownload460:(id)download;
 - (void)toggleCalibration460:(NSString *)why;
+- (void)museLoginLogKind:(NSString *)kind line:(NSString *)line;
+- (void)museScrapeConfirm:(NSArray *)messages generating:(BOOL)gen
+                      cid:(NSString *)cid;
 @end
 
 @implementation DAWebBridge
@@ -588,6 +591,103 @@ NSMutableDictionary *daBridgeState347Map = nil;
         [daBridgeState347Map setObject:st forKey:pid];
     }
     return st;
+}
+/* Muse登录诊断日志降频:弱证据/未知不覆盖等同类30s一条
+   (探针2.5-3s一轮曾刷屏);非Muse照旧直记不改行为。 */
+- (void)museLoginLogKind:(NSString *)kind line:(NSString *)line {
+    if (!_isMuse318) { DABootLog(line); return; }
+    NSMutableDictionary *st = [self state347];
+    NSMutableDictionary *at = [st objectForKey:@"museLogAt"];
+    if (!at) {
+        at = [NSMutableDictionary dictionary];
+        [st setObject:at forKey:@"museLogAt"];
+    }
+    double now = [[NSDate date] timeIntervalSince1970];
+    double last = [[at objectForKey:kind] doubleValue];
+    if (last > 0 && now - last < 30.0) return;
+    [at setObject:[NSNumber numberWithDouble:now] forKey:kind];
+    DABootLog(line);
+}
+/* Muse发送及时确认:刮取表(evaluate/post两路)里本轮用户条
+   较发送前基线新增,且生成中/助手增长/气泡持续>=1.2s两轮
+   在场,即确认送达,不等原生42s timeout-scrape或桥ok后
+   10-14s验证窗降级。基线未知(发送前没刮过)只认生成/助手
+   增长+持续在场,不拿历史同文冒充本轮。 */
+- (void)museScrapeConfirm:(NSArray *)messages generating:(BOOL)gen
+                      cid:(NSString *)cid {
+    if (!_isMuse318) return;
+    NSMutableDictionary *counts = [NSMutableDictionary dictionary];
+    NSInteger asstN = 0; unsigned long asstChars = 0;
+    for (NSUInteger i = 0; i < [messages count]; i++) {
+        DAMessage *m = [messages objectAtIndex:i];
+        if ([m.role isEqualToString:@"user"]) {
+            NSString *f = [self normTitle347:m.content ?: @""];
+            if ([f length])
+                [counts setObject:[NSNumber numberWithInteger:
+                    [[counts objectForKey:f] integerValue] + 1]
+                    forKey:f];
+        } else {
+            asstN++;
+            asstChars += [m.content length] + [m.thinking length];
+        }
+    }
+    double now = [[NSDate date] timeIntervalSince1970];
+    NSArray *entries = [[_sendVerify332 copy] autorelease];
+    for (NSUInteger i = 0; i < [entries count]; i++) {
+        NSMutableDictionary *en = [entries objectAtIndex:i];
+        if ([en objectForKey:@"timeoutSent"]) continue;
+        NSString *flat = [self normTitle347:
+            [en objectForKey:@"text"] ?: @""];
+        if (![flat length]) continue;
+        NSInteger userN = [[counts objectForKey:flat] integerValue];
+        if (!userN) { /* 附件名后缀拼进用户条时前缀匹配兜底 */
+            for (NSString *f in counts)
+                if ([f hasPrefix:flat])
+                    userN += [[counts objectForKey:f] integerValue];
+        }
+        BOOL baseKnown = [en objectForKey:@"museBaseUserN"] != nil;
+        NSInteger base = [[en objectForKey:@"museBaseUserN"]
+            integerValue];
+        BOOL grew = baseKnown ? (userN > base) : (userN > 0);
+        if (!grew) {
+            [en removeObjectForKey:@"museHitAt"];
+            continue;
+        }
+        if (![en objectForKey:@"museHitAt"])
+            [en setObject:[NSNumber numberWithDouble:now]
+                   forKey:@"museHitAt"];
+        double hitAge = now - [[en objectForKey:@"museHitAt"]
+            doubleValue];
+        BOOL asstGrew = [en objectForKey:@"museBaseAsstN"] &&
+            (asstN > [[en objectForKey:@"museBaseAsstN"]
+                integerValue] ||
+             asstChars > (unsigned long)
+                [[en objectForKey:@"museBaseAsstChars"]
+                    unsignedLongValue]);
+        BOOL confirm = baseKnown
+            ? (gen || asstGrew || hitAge >= 1.2)
+            : ((gen || asstGrew) && hitAge >= 1.2);
+        if (!confirm) continue;
+        [_sendVerify332 removeObject:en];
+        BOOL bridgeOk = [en objectForKey:@"resultOk"] &&
+            [[en objectForKey:@"resultOk"] boolValue];
+        [self forwardSendResult332:YES
+            method:bridgeOk ? ([en objectForKey:@"resultMethod"]
+                ?: @"muse-scrape-confirm") : @"muse-scrape-confirm"
+            detail:[NSString stringWithFormat:
+                @"刮取及时确认 users=%ld%@%@",
+                (long)userN, gen ? @" generating" : @"",
+                asstGrew ? @" asst-grew" : @""]
+            turnId:[en objectForKey:@"turnId443"]];
+    }
+    NSMutableDictionary *st = [self state347];
+    [st setObject:counts forKey:@"museUserCounts"];
+    [st setObject:cid ?: @"" forKey:@"museCountsCid"];
+    [st setObject:[NSNumber numberWithInteger:asstN]
+           forKey:@"museAsstN"];
+    [st setObject:[NSNumber numberWithUnsignedLong:asstChars]
+           forKey:@"museAsstChars"];
+    [self flushQueueFail443];
 }
 - (BOOL)isVirtual347:(NSString *)cid {
     /* build347 虚拟键local:menu-no-item:<hash>:无真实会话,只本地清 */
@@ -1336,9 +1436,10 @@ _loginVisible = YES;
        已确认态不被未知覆盖(下方未知口径不变)。 */
     if (state == 1 && !strong) {
         _loginWeakState332 = -2; _loginWeakStreak332 = 0;
-        DABootLog([NSString stringWithFormat:
+        [self museLoginLogKind:@"weak-not-login" line:
+            [NSString stringWithFormat:
             @"login443 弱证据不判已登录 %@ src=%@ confirmed=%ld",
-            _provider.providerId, src, (long)_loginProbeState291]);
+            _provider.providerId, src, (long)_loginProbeState291]];
         return NO;
     }
     /* build431 证据过期口径统一:近120s有强实证(回复/历史/
@@ -1349,11 +1450,12 @@ _loginVisible = YES;
         _loginStrongEvidenceAt332 > 0 &&
         [[NSDate date] timeIntervalSince1970] -
             _loginStrongEvidenceAt332 < 120) {
-        DABootLog([NSString stringWithFormat:
+        [self museLoginLogKind:@"evidence-fresh" line:
+            [NSString stringWithFormat:
             @"build431 登录证据未过期拦截 %@ state0忽略 src=%@ evidenceAge=%.0fs",
             _provider.providerId, src,
             [[NSDate date] timeIntervalSince1970] -
-                _loginStrongEvidenceAt332]);
+                _loginStrongEvidenceAt332]];
         return NO;
     }
     if (state == _loginProbeState291) { _loginWeakState332 = -2; _loginWeakStreak332 = 0;
@@ -1363,10 +1465,11 @@ _loginVisible = YES;
         if (_loginWeakState332 == state) _loginWeakStreak332++;
         else { _loginWeakState332 = state; _loginWeakStreak332 = 1; }
         if (_loginWeakStreak332 < 2) {
-            DABootLog([NSString stringWithFormat:
+            [self museLoginLogKind:@"weak-streak" line:
+                [NSString stringWithFormat:
                 @"build332 登录弱证据待连核 %@ state=%ld streak=%ld src=%@ confirmed=%ld",
                 _provider.providerId, (long)state, (long)_loginWeakStreak332, src,
-                (long)_loginProbeState291]);
+                (long)_loginProbeState291]];
             return NO;
         }
     }
@@ -1487,7 +1590,10 @@ _loginVisible = YES;
             if (pwd || (loginForm && lb) || (loginPage291 && !comp)) { state = 0; strong = YES; }
             else if (comp && acct && !lb && !loginForm && !loginPage291) { state = 1; strong = YES; }
             else if (anon291 && comp && lb && !acct && !loginForm && !loginPage291) { state = 0; } /* 游客:登录钮在场无账号入口,弱判连核 */
-            else if (!anon291 && comp && bottom && !loginForm && !loginPage291) { state = 1; strong = YES; }
+            /* Muse与桥museLoginState统一:登录钮在场不判已登录
+               (桥need优先),豆包残留登录字样口径不变 */
+            else if (!anon291 && comp && bottom && !loginForm && !loginPage291 &&
+                     !(me->_isMuse318 && lb)) { state = 1; strong = YES; }
             /* 匿名/游客家底部输入框+无登录钮、非底部输入框:
                都是弱证据,只报未知(state 保持 -1)不判已登录,
                等账号入口/历史实证等强证据;登录钮被收进菜单
@@ -1513,18 +1619,20 @@ _loginVisible = YES;
                          me->_loginStrongEvidenceAt332 > 900);
                 if ((me->_loginProbeState291 == 0 ||
                      me->_loginProbeState291 == 1) && !stale431) {
-                    DABootLog([NSString stringWithFormat:
+                    [me museLoginLogKind:@"unknown-keep" line:
+                        [NSString stringWithFormat:
                         @"build332 登录未知不覆盖 %@ hint=%ld confirmed=%ld comp=%ld lb=%ld path=%@",
                         me->_provider.providerId, (long)me->_loginHint332,
-                        (long)me->_loginProbeState291, (long)comp, (long)lb, path]);
+                        (long)me->_loginProbeState291, (long)comp, (long)lb, path]];
                     me->_loginHint332 = -2; applied = YES;
                 } else if (me->_loginHint332 == 1) {
                     /* 桥 loggedIn 提示+原生未知=弱证据,不判已登录
                        只报未知;清提示继续探,等强证据落定 */
-                    DABootLog([NSString stringWithFormat:
+                    [me museLoginLogKind:@"hint-weak" line:
+                        [NSString stringWithFormat:
                         @"login443 桥提示弱证据不判已登录 %@ comp=%ld lb=%ld acct=%ld path=%@",
                         me->_provider.providerId, (long)comp, (long)lb,
-                        (long)acct, path]);
+                        (long)acct, path]];
                     me->_loginHint332 = -2;
                 } else if ([[NSDate date] timeIntervalSince1970] - me->_loginHintAt332 < 15) {
                     applied = [me applyLogin332:me->_loginHint332 strong:NO
@@ -1752,6 +1860,8 @@ _loginVisible = YES;
     }
     if ([cid isEqualToString:@"/"]) cid = @"muse-main"; /* build333 主聊天稳定cid */
     if ([cid length]) self.currentConversationId = cid; /* build325 cid空不覆盖 */
+    [self museScrapeConfirm:messages generating:gen
+                        cid:self.currentConversationId];
     if ([_delegate respondsToSelector:
             @selector(bridge:didUpdateMessages:conversationId:generating:)])
         [_delegate bridge:self didUpdateMessages:messages
@@ -2728,6 +2838,30 @@ _loginVisible = YES;
     [en setObject:[NSNumber numberWithInteger:(NSInteger)[files count]] forKey:@"files"];
     [en setObject:[NSNumber numberWithDouble:[[NSDate date] timeIntervalSince1970]] forKey:@"at"];
     [en setObject:[NSNumber numberWithInteger:-1] forKey:@"baseOcc"];
+    if (_isMuse318) { /* 发送前刮取基线,供及时确认比对新增用户条 */
+        NSMutableDictionary *st = [self state347];
+        NSDictionary *counts = [st objectForKey:@"museUserCounts"];
+        /* 基线只认同会话刮取,切会话后旧计数不挡本轮确认 */
+        if (![[st objectForKey:@"museCountsCid"]
+                isEqualToString:_currentConversationId ?: @""])
+            counts = nil;
+        NSString *flat = [self normTitle347:text ?: @""];
+        if (counts && [flat length]) {
+            NSInteger baseN = [[counts objectForKey:flat] integerValue];
+            if (!baseN)
+                for (NSString *f in counts)
+                    if ([f hasPrefix:flat])
+                        baseN += [[counts objectForKey:f] integerValue];
+            [en setObject:[NSNumber numberWithInteger:baseN]
+                   forKey:@"museBaseUserN"];
+            [en setObject:[st objectForKey:@"museAsstN"]
+                ?: [NSNumber numberWithInteger:0]
+                   forKey:@"museBaseAsstN"];
+            [en setObject:[st objectForKey:@"museAsstChars"]
+                ?: [NSNumber numberWithUnsignedLong:0]
+                   forKey:@"museBaseAsstChars"];
+        }
+    }
     [_sendVerify332 addObject:en];
     DAWebBridge *me = self;
     [_webView evaluateJavaScript:[self sendSnapshotJS332:text]
@@ -2759,6 +2893,23 @@ _loginVisible = YES;
         NSMutableDictionary *en = [entries objectAtIndex:i];
         double at = [[en objectForKey:@"at"] doubleValue];
         BOOL hasResult = [en objectForKey:@"resultOk"] != nil;
+        /* Muse及时刮取确认:无回执6s/桥ok无证据4s先刮一轮核对
+           (刮取表新增用户条即在museScrapeConfirm确认),不等
+           42s timeout-scrape;其余家口径不变。 */
+        if (_isMuse318 && !hasResult && now - at > 6 &&
+            ![en objectForKey:@"museEarlyScrapeAt"]) {
+            [en setObject:[NSNumber numberWithDouble:now]
+                   forKey:@"museEarlyScrapeAt"];
+            [self scrapeMessages];
+        }
+        if (_isMuse318 && hasResult &&
+            [[en objectForKey:@"resultOk"] boolValue] &&
+            now - [[en objectForKey:@"resultAt"] doubleValue] > 4 &&
+            ![en objectForKey:@"museEarlyScrapeAt"]) {
+            [en setObject:[NSNumber numberWithDouble:now]
+                   forKey:@"museEarlyScrapeAt"];
+            [self scrapeMessages];
+        }
         /* 无回执先刮取核对再定案:42s 触发一轮 scrape,50s 仍无
            DOM 证据才明示超时;不自动重发防双发。 */
         if (!hasResult && now - at > 42 && ![en objectForKey:@"timeoutScrapeAt"]) {
@@ -3539,6 +3690,8 @@ _loginVisible = YES;
               if (![mm332.role isEqualToString:@"user"] && [mm332.content length]) asst332 = YES;
           }
           if (asst332) [self noteLoginEvidence332:@"messages"]; }
+        if (_isMuse318) [self museScrapeConfirm:list
+            generating:generating cid:_currentConversationId];
         if ([_delegate respondsToSelector:@selector(bridge:didUpdateMessages:conversationId:generating:)])
             [_delegate bridge:self didUpdateMessages:list conversationId:_currentConversationId generating:generating];
     } else if ([action isEqualToString:@"genProgress443"]) {

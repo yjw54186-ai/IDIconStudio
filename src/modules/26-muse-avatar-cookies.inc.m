@@ -203,7 +203,7 @@ static const char *kDbAvatarWebJS =
     "document.addEventListener('DOMContentLoaded',function(){window.__ceAvatarNoKeyboard();});"
     "else window.__ceAvatarNoKeyboard();}catch(_){}"
     "if(window.top!==window){window.__ceAvatarKeepAlive=function(){if(window.__ceAvatarPause)return;try{var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){var v=vs[i],r=v.getBoundingClientRect();if(r.width<30||r.width>120||r.top+r.height/2>110)continue;if(v.paused){v.muted=true;v.playsInline=true;var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}var host=v.parentElement||v;var ans=host.getAnimations?host.getAnimations({subtree:true}):[];for(var j=0;j<ans.length;j++)if(ans[j].playState==='paused')ans[j].play();}}catch(_){}};window.__ceAvatarResume=function(){window.__ceAvatarPause=0;window.__ceAvatarKeepAlive();};setInterval(window.__ceAvatarKeepAlive,500);window.__ceAvatarKeepAlive();return;}" /* avatar.live:内层frame保活+恢复,暂停后video/WebAnimations自动续播 */
-    "var K=1,TX=0,TY=0,lastKey='',locked=0,lockCx=0,lockCy=0,lockW=0,lastDiag='',missSince=0,tickN=0,lastEl=null;"
+    "var K=1,TX=0,TY=0,lastKey='',locked=0,lockCx=0,lockCy=0,lockW=0,lastDiag='',missSince=0,tickN=0,lastEl=null,lastPostAt=0,lastPostF=-1;"
     "var lockEl=null,lockScore=0,lockVW=0,lockTF='',lockTick=0,lastPlateN=0,plateEls=[],lockH=0,driftN=0,pendEl=null,pendN=0,pinErr=0,pinOn=0;"   /* 逐帧闭环钉位 avatar.pinframe:pinErr=最近一帧纠偏量pt,进diag验收+-1pt */   /* 状态顶头像 avatar.state:锁定高+持续偏移计数,防越切越歪 */   /* 性能 avatar.perf:锁定时刻+名字牌缓存,稳态跳过全页扫描 */   /* 身份锁定 avatar.flash:锁住同一个头像元素,不随候选评分换人 */
     /* 头像被键盘顶 avatar.kbfixed:键盘判定双路——原生同步
        __ceAvatarKb,或 visualViewport 比 innerHeight 矮>120 自检
@@ -243,8 +243,15 @@ static const char *kDbAvatarWebJS =
     "document.body.style.transform=lockTF;"
     "}catch(_){}}"
     "function pinStart(){if(pinOn)return;pinOn=1;requestAnimationFrame(pinFrame);}"
-    "function post(f,d){var key=f+'|'+(d||'');if(key===lastKey)return;lastKey=key;"
-    "try{window.webkit.messageHandlers.ceAvatar.postMessage({found:f,diag:d||''});}catch(_){}}"
+        /* 未定位/已定位刷屏降频:diag含pin/nokb/anim/plate等易变
+       字段,exact去重恒不命中,tick 350ms一条post+原生crumb。
+       key剥易变字段与near坐标;同found最少10s一条,found翻转
+       立即报(原生ready/回退判定不延迟)。 */
+    "function post(f,d){var key=f+'|'+String(d||'').replace(/(pin|nokb|anim|plate|vp)=[^ ]+/g,'').replace(/@\\d+,\\d+/g,'@');"
+    "var nowP=Date.now();if(key===lastKey)return;"
+    "if(f===lastPostF&&nowP-lastPostAt<10000)return;"
+    "lastKey=key;lastPostAt=nowP;lastPostF=f;"
+    "try{window.webkit.messageHandlers.ceAvatar.postMessage({found:f,diag:d||''});}catch(_){}}" 
     "function vis(e){var r=e.getBoundingClientRect();"
     "if(r.width<8||r.height<8)return 0;var st=getComputedStyle(e);"
     "return st.display!=='none'&&st.visibility!=='hidden'&&"
@@ -286,9 +293,9 @@ static const char *kDbAvatarWebJS =
     "var w=r.width/K,h=r.height/K,cx=(r.left+r.width/2-TX)/K,cy=(r.top+r.height/2-TY)/K;"
     "if(w>=24&&w<=220&&h>=24&&h<=220&&cy>=0&&cy<340)"
     "near.push({d:Math.abs(cx-LW/2),t:e.tagName+':'+Math.round(w)+'@'+Math.round(cx)+','+Math.round(cy)});"
-    "if(w<30||w>120||h<30||h>120)continue;var ratio=w/h;"   /* 聊天大图150+不入选 avatar.hop */
+    "if(w<24||w>140||h<24||h>140)continue;var ratio=w/h;"   /* 聊天大图150+不入选 avatar.hop;24-140放宽区下方须头像语义/圆角才入选 */
     "if(ratio<0.8||ratio>1.25)continue;"
-    "if(cy>110||cy<16)continue;"   /* 只认顶部头像区:聊天里的QQ大图居中也会入选,变换锁到它头像就被顶没 avatar.qqimg avatar.hop */
+    "if(cy>150||cy<16)continue;"   /* 只认顶部头像区:聊天里的QQ大图居中也会入选,变换锁到它头像就被顶没 avatar.qqimg avatar.hop;cy110-150放宽区须头像语义/圆角 */
     "if(Math.abs(cx-LW/2)>Math.max(36,LW*0.20))continue;"
     "if(!vis(e)||badBtn(e)||badAnc(e))continue;"   /* 消息区元素不冒充头像 avatar.hop */   /* 只剩顶部居中候选才查样式/aria avatar.perf */
     "if(e.tagName==='CANVAS'&&w<40)continue;"
@@ -301,7 +308,9 @@ static const char *kDbAvatarWebJS =
     "var meta=((e.alt||'')+' '+(e.className||'')+' '+src).toLowerCase();"
     "if(/file|document|attachment|download|zip|ipa|json|\\.txt|\\.pdf/.test(meta))continue;"
     "var wrap=(e.tagName!=='IMG'&&e.tagName!=='VIDEO'&&e.tagName!=='CANVAS'&&e.querySelector&&e.querySelector('img,video,canvas'))?1:0;"   /* 带边距外层容器含媒体本体,重扣分 avatar.innermost avatar.nowhite */
-    "var sc=1000-Math.abs(cx-LW/2)*3-cy*0.5-Math.abs(w-56)*6-(w>90?(w-90)*4:0)-(wrap?500:0)+((e.tagName==='IMG'||e.tagName==='VIDEO'||e.tagName==='CANVAS')?300:0);"   /* 大尺寸反扣分 avatar.hop;最内层媒体优先,56为原版头像规格 avatar.innermost */
+    "var relaxed=(cy>110||w>120||w<30||h>120||h<30)?1:0;"
+    "if(relaxed&&!/avatar|profile|assistant|agent|muse/.test(meta)&&!roundish(e,{width:w,height:h}))continue;"   /* 放宽区定位:状态头像cy90-150/规格漂移可定位,无语义无圆角的聊天图仍排除 */
+    "var sc=1000-Math.abs(cx-LW/2)*3-cy*0.5-Math.abs(w-56)*6-(w>90?(w-90)*4:0)-(wrap?500:0)-(relaxed?220:0)+((e.tagName==='IMG'||e.tagName==='VIDEO'||e.tagName==='CANVAS')?300:0);"   /* 大尺寸反扣分 avatar.hop;最内层媒体优先,56为原版头像规格 avatar.innermost */
     "if(roundish(e,{width:w,height:h}))sc+=180;"
     "if(/avatar|profile|assistant|agent|muse/.test(meta))sc+=260;"
     "if(e.tagName==='VIDEO')sc+=40;"
@@ -333,6 +342,7 @@ static const char *kDbAvatarWebJS =
        旧锁定变换纹丝不动,偏移一轮轮累积。降频tick只量锁定元素一个
        rect:中心偏离锁定点>4或尺寸变>45%就落到全查纠偏,不等2.1秒。 */
     "var driftNow=0;"   /* 关自适应 avatar.noadapt:不再量偏移触发纠偏 */
+    "if(!locked&&missSince&&Date.now()-missSince>5000&&tickN%6!==0)return;"   /* 未定位降频:全页find扫描350ms->约2.1s,头像出现最迟2.1s定位,不刷主线程 */
     "if(locked&&tickN%6!==0){if(lastEl&&lastEl.tagName==='VIDEO'&&lastEl.paused){"
     "try{lastEl.muted=true;var pp=lastEl.play();if(pp&&pp.catch)pp.catch(function(){});}catch(_){}}return;}"
     "var m=document.querySelector('meta[name=viewport]');"
@@ -384,8 +394,8 @@ static const char *kDbAvatarWebJS =
     "else{pendEl=null;pendN=0;}}"
     "if(!b){/* 闪屏迟滞 avatar.noflash avatar.flash:已锁定后找不到先"
     "不报0不解锁,变换和身份都留着等它回来;持续9秒找不到才报0 */"
-    "if(locked){if(!missSince)missSince=Date.now();"
-    "if(Date.now()-missSince<9000)return;}"
+    "if(!missSince)missSince=Date.now();"
+    "if(locked&&Date.now()-missSince<9000)return;"
     "post(0,lastDiag+' VW='+VW);return;}missSince=0;"
     /* 整页浏览器裁切 avatar.fullpage:日志定案68小窗里near=空,页面不渲染
        头像(主窗同页能找到56x56头像)。浏览器改整页宽高正常渲染,原生
@@ -528,20 +538,36 @@ static const char *kDbAvatarIframeHTML =
     "allow='autoplay; encrypted-media' scrolling='no'></iframe>"
     "<script>window.__ceAvatarS8=1;"
     "var f=document.getElementById('ceAvatarFrame');"
-    "var t0=Date.now(),loaded=0,loadAt=0,lastKey='',wasFound=0,missSince=0;"
-    "function post(found,diag){var k=found+'|'+diag;if(k===lastKey)return;lastKey=k;"
-    "try{window.webkit.messageHandlers.ceAvatar.postMessage({found:found,diag:diag});}catch(e){}}"
+    "var t0=Date.now(),loaded=0,loadAt=0,lastKey='',wasFound=0,missSince=0,lastPostAt=0,lastPostF=-1;"
+    /* 同found降频10s:verified diag的ox/oy/K/nk/loadElapsed
+       每查都变,exact去重失效刷屏;key剥易变数,found翻转与
+       终局verdict(回退直载触发)立即报不延迟。 */
+    "function post(found,diag){var k=found+'|'+String(diag).replace(/(ox|oy|ow|K|innerNokb|loadElapsed)=[^ ]+/g,'$1=');"
+    "var nowP=Date.now();if(k===lastKey)return;"
+    "var terminal=/cross-origin|suspected-blocked|timeout-no-load|load-ok-no-avatar|iframe-error/.test(diag);"
+    "if(!terminal&&found===lastPostF&&nowP-lastPostAt<10000)return;"
+    "lastKey=k;lastPostAt=nowP;lastPostF=found;"
+    "try{window.webkit.messageHandlers.ceAvatar.postMessage({found:found,diag:diag});}catch(e){}}" 
     "function elS(){return Math.round((Date.now()-t0)/1000);}"
-    "function cand(doc){var els=doc.querySelectorAll('img,video,canvas');var best=null;"
+    "function cand(doc){var els=doc.querySelectorAll('img,video,canvas,div[style*=background],span[style*=background],[class*=avatar],[class*=Avatar]');var best=null;"   /* 定位放宽同直载:背景图/头像容器也入选,下方语义/规格门把关 */
     "for(var i=0;i<els.length;i++){var e=els[i];var r=e.getBoundingClientRect();"
     "var w=r.width,h=r.height,cx=r.left+w/2,cy=r.top+h/2;"
-    "if(w<30||w>120||h<30||h>120)continue;"
-    "if(Math.abs(cx-220)>36)continue;if(cy<16||cy>110)continue;"
+    "if(w<24||w>140||h<24||h>140)continue;if(w/h<0.75||w/h>1.33)continue;"
+    "if(Math.abs(cx-220)>48)continue;if(cy<16||cy>150)continue;" 
     "var st=null;try{st=doc.defaultView.getComputedStyle(e);}catch(_){continue;}"
     "if(!st||st.display==='none'||st.visibility==='hidden'||parseFloat(st.opacity||'1')<=0.05)continue;"
     "if(e.tagName==='IMG'){var s=e.currentSrc||e.src||'';"
     "if(!s||s.indexOf('data:image/svg')===0)continue;}"
-    "var sc=1000-Math.abs(cx-220)*3-Math.abs(w-56)*6+(e.tagName==='VIDEO'?40:0);"
+    "var meta=((e.alt||'')+' '+(e.className||'')+' '+(e.currentSrc||e.src||'')).toLowerCase();"
+    "if(/file|document|attachment|download|zip|ipa|json/.test(meta))continue;"
+    "var ancM=0,an=e;for(var ai=0;ai<7&&an;ai++){var ac=((an.className||'')+'').toLowerCase();if(/message|bubble|markdown|article|prose/.test(ac)){ancM=1;break;}an=an.parentElement;}"
+    "if(ancM)continue;"
+    "if(e.tagName!=='IMG'&&e.tagName!=='VIDEO'&&e.tagName!=='CANVAS'){var bg='';try{bg=doc.defaultView.getComputedStyle(e).backgroundImage||'';}catch(_){}"
+    "if(!/url\\(/.test(bg)&&!/avatar/i.test(e.className||''))continue;}"
+    "var relaxed=(cy>110||w>120||w<30)?1:0;"
+    "if(relaxed&&!/avatar|profile|assistant|agent|muse/.test(meta))continue;"
+    "var wrap=(e.tagName!=='IMG'&&e.tagName!=='VIDEO'&&e.tagName!=='CANVAS'&&e.querySelector&&e.querySelector('img,video,canvas'))?1:0;"
+    "var sc=1000-Math.abs(cx-220)*3-cy*0.5-Math.abs(w-56)*6-(relaxed?220:0)-(wrap?500:0)+((e.tagName==='IMG'||e.tagName==='VIDEO'||e.tagName==='CANVAS')?300:0)+(e.tagName==='VIDEO'?40:0);" 
     "if(!best||sc>best.sc)best={e:e,sc:sc,cx:cx,cy:cy,w:w,h:h};}return best;}"
 
     /* build292 切换头像根因:变换写死cy=40/w=56,真机另一状态cy=90/w=64,
@@ -575,7 +601,7 @@ static const char *kDbAvatarIframeHTML =
     "window.__ceAvatarPoster292=function(){poster292(1);};"
     "function keepAlive(){try{var d=f.contentDocument;if(!d)return;var vs=d.querySelectorAll('video');for(var i=0;i<vs.length;i++){var v=vs[i],r=v.getBoundingClientRect();if(r.width<30||r.width>120||r.top+r.height/2>110)continue;if(v.paused){v.muted=true;v.playsInline=true;var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}var host=v.parentElement||v;var ans=host.getAnimations?host.getAnimations({subtree:true}):[];for(var j=0;j<ans.length;j++)if(ans[j].playState==='paused')ans[j].play();}}catch(_){}}" /* avatar.live:外层保活内层头像video/动画 */
     "window.__ceAvatarResume=function(){window.__ceAvatarPause=0;try{if(f.contentWindow){f.contentWindow.__ceAvatarPause=0;if(f.contentWindow.__ceAvatarResume)f.contentWindow.__ceAvatarResume();}}catch(_){}keepAlive();check();};" /* avatar.live:外层恢复定义,暂停后必续播 */
-    "var chkN=0;function check(){if(window.__ceAvatarPause)return;chkN++;keepAlive();if(wasFound&&(chkN%4)!==0)return;var el=elS();" /* avatar.live:每500ms保活不降频,检测判定仍2s一查 */
+    "var chkN=0;function check(){if(window.__ceAvatarPause)return;chkN++;keepAlive();if(wasFound&&(chkN%4)!==0)return;var el=elS();if(!wasFound&&el>20&&(chkN%6)!==0)return;" /* avatar.live:每500ms保活不降频,检测判定仍2s一查;未定位超20s检测降到3s一查 */
     "if(!loaded){if(el>=12)post(0,'avatar.iframe verdict=timeout-no-load elapsed>=12s suspected=XFO/CSP-or-network');"
     "else post(0,'avatar.iframe verdict=waiting-load');return;}"
     "var doc=null,href='';"
@@ -934,6 +960,8 @@ static int dbAvatarBridgeOriginOk(id_t frame) {
            (hn > dn && host[hn - dn - 1] == '.' &&
             !strcmp(host + hn - dn, "muse.ai"));
 }
+void daHostState(int aiIdx, int generating, int loggedIn,
+                 const char *title); /* 36b 实现,头像实证登录走统一落态 */
 static void dbScriptMessage(id_t self, SEL_T cmd, id_t ucc, id_t msg) {
     (void)self; (void)cmd; (void)ucc;
     const char *handler = (msg && respondsTo(msg, "name"))
@@ -953,7 +981,26 @@ static void dbScriptMessage(id_t self, SEL_T cmd, id_t ucc, id_t msg) {
         diag = utf8(m1(body, "objectForKey:", ns("diag")));
         if (!diag) diag = "";
     }
-    crumbLog("双浏览器头像: JS定位 found=%d %s avatar.web avatar.loc", found, diag);
+    { /* 原生侧日志降频兜底(JS侧已降频):found/verdict翻转即记,
+         同态30s一条并带suppressed;poster/回退/ready逻辑不受影响 */
+      static int lastFoundLog = -1, suppressedLog;
+      static char lastVerdictLog[64];
+      static double lastLogAt;
+      char verdict[64] = "";
+      const char *vp = diag ? strstr(diag, "verdict=") : NULL;
+      if (vp) snprintf(verdict, sizeof(verdict), "%.40s", vp + 8);
+      else snprintf(verdict, sizeof(verdict), "%.40s", diag ?: "");
+      double nowLog = dbNow();
+      if (found != lastFoundLog ||
+          strcmp(verdict, lastVerdictLog) ||
+          nowLog - lastLogAt >= 30.0) {
+          crumbLog("双浏览器头像: JS定位 found=%d %s suppressed=%d avatar.web avatar.loc",
+                   found, diag, suppressedLog);
+          lastFoundLog = found;
+          snprintf(lastVerdictLog, sizeof(lastVerdictLog), "%s", verdict);
+          lastLogAt = nowLog; suppressedLog = 0;
+      } else suppressedLog++;
+    }
     if (g_dbTitleAvatar && diag && strstr(diag, "avatar.iframe"))
         v1(g_dbTitleAvatar, "setAccessibilityLabel:",
            ns(found ? "Muse 头像" : "Muse 头像 iframe 未验证"));
@@ -970,10 +1017,11 @@ static void dbScriptMessage(id_t self, SEL_T cmd, id_t ucc, id_t msg) {
             ((void (*)(id_t, SEL_T, long, id_t))objc_msgSend)(
                 ud291, S("setInteger:forKey:"), 2L, ns("ceAiLoggedIn282_0"));
         if (aiCurIdx() == 0 && g_dbLoggedIn != 1) {
-            g_dbLoggedIn = 1;
             crumbLog("build291 头像实证Muse已登录 ox=%.0f oy=%.0f ow=%.0f iw=%.0f",
                      g_dbAvatarOx291, g_dbAvatarOy291, g_dbAvatarOw291, g_dbAvatarIw291);
-            dbChatStatusRefresh();
+            /* 统一落态:旧版只写g_dbLoggedIn,面板态g_aiStateLoggedIn
+               与落盘不同步=登录态多处矛盾;走daHostState同口径 */
+            daHostState(0, g_dbGen ? 1 : 0, 1, g_dbCurTitle);
         }
     }
     /* build292 poster直提落盘:canvas/fetch dataURL解码验真才写,

@@ -473,6 +473,11 @@ static void daStateSyncToHost(int idx) {
     if (!g_dbGen) g_dbGenStartAt = 0;
     g_dbLoggedIn = mBool0(vc, "loggedInKnown")
                  ? (mBool0(vc, "loggedIn") ? 1 : 0) : -1;
+    /* Muse登录态统一:VC未知(-1)不冲掉已确认态(同daHostState
+       build286口径),免显示态与面板/桥三处互相矛盾 */
+    if (idx == 0 && g_dbLoggedIn == -1 &&
+        g_aiStateLoggedIn[0] != -1)
+        g_dbLoggedIn = g_aiStateLoggedIn[0];
     id_t t = m0(vc, "currentTitle");
     const char *ts = t ? utf8(t) : NULL;
     snprintf(g_dbCurTitle, sizeof(g_dbCurTitle), "%s", ts ? ts : "");
@@ -599,8 +604,13 @@ void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
     /* build286 登录态:未知(-1)不覆盖已确认态。旧版每次notifyState
        (发送/生成/切换)都带-1把已登录冲回确认中,面板永远确认不完 */
     if (loggedIn == -1 && g_aiStateLoggedIn[aiIdx] != -1) {
-        crumbLog("build286 登录态未知不覆盖 ai=%d keep=%d cur=%d",
-                 aiIdx, g_aiStateLoggedIn[aiIdx], g_daCur);
+        /* Muse未知不覆盖日志降频:notifyState密发时同条30s一条 */
+        static double lastUnknownLogAt;
+        if (aiIdx != 0 || dbNow() - lastUnknownLogAt >= 30.0) {
+            if (aiIdx == 0) lastUnknownLogAt = dbNow();
+            crumbLog("build286 登录态未知不覆盖 ai=%d keep=%d cur=%d",
+                     aiIdx, g_aiStateLoggedIn[aiIdx], g_daCur);
+        }
         loggedIn = g_aiStateLoggedIn[aiIdx];
     }
     if (g_aiStateLoggedIn[aiIdx] != loggedIn)

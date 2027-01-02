@@ -2377,6 +2377,61 @@ static void dbVoiceTapReqRelease(id_t req) {
     dbVoiceTapUnlock();
     v0(req, "release");
 }
+/* 0字重试底座:录音 tap 同步缓存一份 PCM16 单声道。流式识别
+   0字/中途报错时,松手后拿这份音频走文件识别反向重试
+   (首轮强制端侧→重试服务器,首轮非端侧→重试端侧),不再
+   只能提示重说。缓冲在 Begin 主线程预分配(125s 上限与
+   120s 录音上限对齐),tap 只在锁内写入不 realloc;
+   主线程清理同锁,音频线程不会碰到已释放缓冲。peak/errCode
+   只进日志判静音/识别报错,不记转写内容。 */
+static short *g_dbVoicePcm;
+static size_t g_dbVoicePcmN, g_dbVoicePcmCap;
+static int g_dbVoicePcmRate, g_dbVoiceOnDevice, g_dbVoiceRetried;
+static int g_dbVoiceStreamDead;
+static double g_dbVoicePeak;
+static long long g_dbVoiceErrCode;
+static char g_dbVoiceRetryPath[512];
+static void dbVoicePcmClear(void) {
+    dbVoiceTapLock();
+    free(g_dbVoicePcm); g_dbVoicePcm = NULL;
+    g_dbVoicePcmN = 0; g_dbVoicePcmCap = 0; g_dbVoicePcmRate = 0;
+    g_dbVoicePeak = 0;
+    dbVoiceTapUnlock();
+    if (g_dbVoiceRetryPath[0]) { unlink(g_dbVoiceRetryPath);
+        g_dbVoiceRetryPath[0] = 0; }
+}
+static void dbVoicePcmReset(int rate) {
+    dbVoicePcmClear();
+    if (rate < 8000 || rate > 96000) return;
+    size_t cap = (size_t)rate * 125;
+    short *buf = (short *)malloc(cap * sizeof(short));
+    if (!buf) { crumbLog("dbVoicePcm 预分配失败,本轮无0字重试音频"); return; }
+    dbVoiceTapLock();
+    g_dbVoicePcm = buf; g_dbVoicePcmN = 0;
+    g_dbVoicePcmCap = cap; g_dbVoicePcmRate = rate;
+    dbVoiceTapUnlock();
+}
+static void dbVoicePcmAppend(int gen, float *ch0, unsigned int frames) {
+    if (!ch0 || !frames) return;
+    dbVoiceTapLock();
+    if (gen == g_dbVoiceGen && g_dbVoiceState == 1 && g_dbVoicePcm) {
+        size_t room = g_dbVoicePcmCap - g_dbVoicePcmN;
+        size_t n = frames < room ? frames : room;
+        for (size_t i = 0; i < n; i++) {
+            double v = ch0[i];
+            double av = v < 0 ? -v : v;
+            if (av > g_dbVoicePeak) g_dbVoicePeak = av;
+            if (v > 1.0) v = 1.0; else if (v < -1.0) v = -1.0;
+            g_dbVoicePcm[g_dbVoicePcmN + i] = (short)(v * 32767.0);
+        }
+        g_dbVoicePcmN += n;
+    }
+    dbVoiceTapUnlock();
+}
+static double dbVoicePcmSeconds(void) {
+    return g_dbVoicePcmRate > 0
+        ? (double)g_dbVoicePcmN / (double)g_dbVoicePcmRate : 0;
+}
 /* teardown 逐项隔离:每步独立 @try,一项抛异常不跳过后续清理;
    全局先摘空再清理,异常/重入都不二次 release 同一对象。 */
 static void dbVoiceTeardown(int cancelTask) {
@@ -2413,6 +2468,116 @@ static void dbVoiceTeardown(int cancelTask) {
         ceAudioPlaybackSpeaker("voice-teardown");
     } @catch (...) { crumbLog("dbVoiceTeardown 会话恢复异常已隔离 cancel=%d", cancelTask); }
 }
+/* 0字文件重试:缓存 PCM 写 WAV,SFSpeechURLRecognitionRequest
+   重新识别,端侧设置与首轮反向(首轮端侧无果→服务器;
+   首轮非端侧无果→端侧,设备不支持则仍服务器)。成功返回1,
+   结果经同一 g_dbVoiceText/g_dbVoiceFinal 回主线程,tick
+   state=4 等 final/超时后走 dbVoiceApply 落框或提示;
+   失败返回0由 Apply 按0字提示,不直发空。对象入全局与
+   首轮同口径,teardown/cancel 统一释放。 */
+static int dbVoiceRetryStart(int gen) {
+    @try {
+    if (!g_dbVoicePcm || g_dbVoicePcmRate <= 0 || g_dbVoicePcmN == 0)
+        return 0;
+    void *hSp = dlopen("/System/Library/Frameworks/Speech.framework/Speech", 2);
+    id_t recogCls = K("SFSpeechRecognizer");
+    id_t reqCls = K("SFSpeechURLRecognitionRequest");
+    if (!hSp || !recogCls || !reqCls) {
+        crumbLog("dbVoiceRetry 识别类不可用 speech=%d recog=%d urlReq=%d",
+                 hSp != NULL, recogCls != NULL, reqCls != NULL);
+        return 0;
+    }
+    const char *tmp = getenv("TMPDIR");
+    if (!tmp || !tmp[0]) tmp = "/tmp";
+    snprintf(g_dbVoiceRetryPath, sizeof(g_dbVoiceRetryPath),
+             "%s/idvoice-retry-%d.wav", tmp, gen);
+    FILE *fp = fopen(g_dbVoiceRetryPath, "wb");
+    if (!fp) { g_dbVoiceRetryPath[0] = 0; return 0; }
+    unsigned int rate = (unsigned int)g_dbVoicePcmRate;
+    unsigned int dataBytes = (unsigned int)(g_dbVoicePcmN * sizeof(short));
+    unsigned char hdr[44];
+    memset(hdr, 0, sizeof(hdr));
+    memcpy(hdr, "RIFF", 4);
+    unsigned int riff = 36 + dataBytes;
+    memcpy(hdr + 4, &riff, 4); memcpy(hdr + 8, "WAVEfmt ", 8);
+    unsigned int fmtLen = 16; memcpy(hdr + 16, &fmtLen, 4);
+    unsigned short audioFmt = 1, chans = 1, bits = 16;
+    memcpy(hdr + 20, &audioFmt, 2); memcpy(hdr + 22, &chans, 2);
+    memcpy(hdr + 24, &rate, 4);
+    unsigned int byteRate = rate * 2; memcpy(hdr + 28, &byteRate, 4);
+    unsigned short blockAlign = 2; memcpy(hdr + 32, &blockAlign, 2);
+    memcpy(hdr + 34, &bits, 2); memcpy(hdr + 36, "data", 4);
+    memcpy(hdr + 40, &dataBytes, 4);
+    int wok = fwrite(hdr, 1, sizeof(hdr), fp) == sizeof(hdr) &&
+              fwrite(g_dbVoicePcm, sizeof(short), g_dbVoicePcmN, fp)
+                  == g_dbVoicePcmN;
+    fclose(fp);
+    if (!wok) { unlink(g_dbVoiceRetryPath); g_dbVoiceRetryPath[0] = 0;
+        return 0; }
+    id_t locale = m1(K("NSLocale"), "localeWithLocaleIdentifier:", ns("zh_CN"));
+    id_t recog = ((id_t(*)(id_t, SEL_T, id_t))objc_msgSend)(
+        m0(recogCls, "alloc"), S("initWithLocale:"), locale);
+    if (!recog || !mBool0(recog, "isAvailable")) {
+        if (recog) v0(recog, "release");
+        recog = m0(m0(recogCls, "alloc"), "init");
+    }
+    if (!recog || !mBool0(recog, "isAvailable")) {
+        if (recog) v0(recog, "release");
+        crumbLog("dbVoiceRetry 识别服务不可用");
+        return 0;
+    }
+    id_t url = m1(K("NSURL"), "fileURLWithPath:", ns(g_dbVoiceRetryPath));
+    id_t req = url ? ((id_t(*)(id_t, SEL_T, id_t))objc_msgSend)(
+        m0(reqCls, "alloc"), S("initWithURL:"), url) : NULL;
+    if (!req) { v0(recog, "release"); return 0; }
+    if (respondsTo(req, "setShouldReportPartialResults:"))
+        vBool(req, "setShouldReportPartialResults:", 1);
+    int wantOnDevice = g_dbVoiceOnDevice ? 0 : 1;
+    if (wantOnDevice &&
+        !(respondsTo(recog, "supportsOnDeviceRecognition") &&
+          mBool0(recog, "supportsOnDeviceRecognition")))
+        wantOnDevice = 0;
+    if (respondsTo(req, "setRequiresOnDeviceRecognition:"))
+        vBool(req, "setRequiresOnDeviceRecognition:", wantOnDevice);
+    crumbLog("dbVoiceRetry 文件识别 gen=%d 时长=%.1fs 首轮端侧=%d 重试端侧=%d",
+             gen, dbVoicePcmSeconds(), g_dbVoiceOnDevice, wantOnDevice);
+    g_dbVoiceRecog = recog; g_dbVoiceReq = req;
+    void *resultHandler = _Block_copy(^(id_t result, id_t error) {
+            char *txDup = NULL; int isFinal = 0, hasErr = error != NULL;
+            long long errCode = hasErr && respondsTo(error, "code")
+                ? mLL(error, "code") : 0;
+            @try {
+                if (result) {
+                    id_t best = m0(result, "bestTranscription");
+                    const char *tx = best ? utf8(m0(best, "formattedString")) : "";
+                    if (tx && tx[0]) txDup = dbDup(tx);
+                    if (mBool0(result, "isFinal")) isFinal = 1;
+                }
+            } @catch (...) { }
+            dbVoiceOnMain(^{
+                char *tx2 = txDup;
+                if (gen == g_dbVoiceGen && g_dbVoiceState == 4) {
+                    if (tx2) { free(g_dbVoiceText); g_dbVoiceText = tx2;
+                        tx2 = NULL; }
+                    if (hasErr) g_dbVoiceErrCode = errCode;
+                    if (isFinal || hasErr) g_dbVoiceFinal = 1;
+                }
+                free(tx2);
+            });
+        });
+    id_t task = ((id_t(*)(id_t, SEL_T, id_t, void *))objc_msgSend)(
+        recog, S("recognitionTaskWithRequest:resultHandler:"), req,
+        resultHandler);
+    _Block_release(resultHandler);
+    g_dbVoiceTask = task ? m0(task, "retain") : NULL;
+    if (!task) { dbVoiceTeardown(1); return 0; }
+    return 1;
+    } @catch (...) {
+        crumbLog("dbVoiceRetry 异常已隔离 gen=%d", gen);
+        dbVoiceTeardown(1);
+        return 0;
+    }
+}
 /* 全路径统一失败回滚:状态/代次/文字/暂停/UI 一次收干净,不卡录音条。
    调用前本地未入全局的对象由调用方先 release;已入全局的 teardown 释放。 */
 static void dbVoiceFail(const char *title, const char *body) {
@@ -2422,6 +2587,7 @@ static void dbVoiceFail(const char *title, const char *body) {
     g_dbVoiceLevel = 0; g_dbVoiceStartAt = 0; g_dbVoiceFinishAt = 0;
     free(g_dbVoiceText); g_dbVoiceText = NULL;
     dbVoiceTeardown(1);
+    dbVoicePcmClear();
     dbVoicePauseRelease();   /* 清理完才恢复容器计时,不提前放行整合 */
     if (g_wuiVoiceOn) { g_wuiVoiceOn = 0;
         wuiVoiceResult("", 0, title ? title : "录音失败"); }
@@ -2429,18 +2595,54 @@ static void dbVoiceFail(const char *title, const char *body) {
     dbSendBtnRefresh(); dbChatLayoutAnimated();
 }
 static void dbVoiceApply(void) {
-    g_dbVoiceGen++; /* build349 迟到回调作废不写脏 */
     int sendAfter = g_dbVoiceSendAfter;
     char *text = g_dbVoiceText; g_dbVoiceText = NULL;
+    const char *t0 = text ? text : "";
+    while (*t0 == ' ' || *t0 == '\n' || *t0 == '\t') t0++;
+    double pcmSec = dbVoicePcmSeconds();
+    double peak = g_dbVoicePeak;
+    /* 0字自动重试一次:有足够音频(>=0.4s)就拿缓存 PCM 走
+       文件识别反向重试,sendAfter/网页回结果/容器暂停全保留,
+       重试有字照常落框或直发,仍0字才提示且绝不直发空。
+       太短(<0.4s,日志两轮同秒松手)不重试,直接提示按住说完。 */
+    if (!t0[0] && !g_dbVoiceRetried && pcmSec >= 0.4 && peak >= 0.01) {
+        g_dbVoiceRetried = 1;
+        g_dbVoiceGen++; /* 首轮迟到回调作废 */
+        int gen = g_dbVoiceGen;
+        g_dbVoiceFinal = 0; g_dbVoiceStreamDead = 0;
+        dbVoiceTeardown(1);
+        if (dbVoiceRetryStart(gen)) {
+            g_dbVoiceState = 4;   /* 文件重试识别中 */
+            g_dbVoiceFinishAt = dbNow(); g_dbVoiceLevel = 0;
+            appLog("语音转写0字自动重试: 时长=%.1fs peak=%.3f err=%lld 直接发送=%d",
+                   pcmSec, peak, g_dbVoiceErrCode, sendAfter);
+            g_dbVoiceErrCode = 0;
+            dbNote("没听清，正在重试转写…");
+            free(text);
+            dbLater("doMuseVoiceTick:",
+                    mLong(K("NSNumber"), "numberWithInt:", gen), 0.12);
+            return;
+        }
+        crumbLog("dbVoiceRetry 没启动,按0字提示 时长=%.1fs peak=%.3f",
+                 pcmSec, peak);
+    }
+    g_dbVoiceGen++; /* build349 迟到回调作废不写脏 */
     g_dbVoiceState = 0; g_dbVoiceSendAfter = 0; g_dbVoiceFinal = 0;
     /* 容器暂停不在此提前释放:等转写落进输入框后(发送前)再放,
        容器 2 秒计时从文字齐了才重计,不丢尾/不抢先整合 */
     g_dbVoiceLevel = 0; g_dbVoiceStartAt = 0;
     dbVoiceTeardown(1); /* build349 超时也cancel防迟到UAF */
-    const char *t = text ? text : "";
-    while (*t == ' ' || *t == '\n' || *t == '\t') t++;
+    const char *t = t0;
     int has = t[0] != 0;
-    appLog("语音转写完成: 字数=%d 直接发送=%d", dbUtf8Count(t), sendAfter);
+    appLog("语音转写完成: 字数=%d 直接发送=%d 时长=%.1fs peak=%.3f 重试=%d err=%lld",
+           dbUtf8Count(t), has ? sendAfter : 0, pcmSec, peak,
+           g_dbVoiceRetried, g_dbVoiceErrCode);
+    const char *emptyNote = pcmSec > 0 && pcmSec < 0.4
+        ? "说话时间太短，按住说完再松手"
+        : (pcmSec >= 0.4 && peak < 0.01
+            ? "没收到声音，检查麦克风后重试"
+            : "没听清，再按住说一次");
+    dbVoicePcmClear();
     if (has) {
         const char *cur = g_dbInput ? utf8(m0(g_dbInput, "text")) : "";
         char *joined;
@@ -2461,12 +2663,14 @@ static void dbVoiceApply(void) {
         else { sendAfter = 0; dbNote("语音文字没拼上，内存不足，再说一次"); }
         free(joined);
     } else {
-        dbNote("没听清，再点麦克风说一次"); /* db115 空转写不误发旧内容 */
+        dbNote(emptyNote); /* db115 空转写不误发旧内容,也不直发空 */
         /* beta1死规矩:没听清不自动弹键盘 */
     }
     if (g_wuiVoiceOn) { g_wuiVoiceOn = 0;
         dbVoicePauseRelease();
-        wuiVoiceResult(has ? t : "", sendAfter, has ? NULL : "没听清，再说一次");
+        /* 0字回网页 send 恒0:网页侧只提示重试,不触发发送 */
+        wuiVoiceResult(has ? t : "", has ? sendAfter : 0,
+                       has ? NULL : emptyNote);
         free(text); return; }
     free(text);
     dbSendBtnRefresh(); dbChatLayoutAnimated();
@@ -2494,7 +2698,18 @@ static void onMuseVoiceTick(id_t self, SEL_T cmd, id_t obj) {
         dbVoiceUiSync();
         dbLater("doMuseVoiceTick:", mLong(K("NSNumber"), "numberWithInt:", gen), 0.12);
     } else if (g_dbVoiceState == 2) {
-        if (g_dbVoiceFinal || dbNow() - g_dbVoiceFinishAt > 1.4) dbVoiceApply();
+        /* 有字1.4s收尾;0字等 final 放宽到4s(服务器识别尾巴
+           慢,旧版1.4s就 cancel 任务,final 迟到被作废=0字);
+           流已报错且0字不等,立刻 Apply 走文件重试 */
+        int hasText = g_dbVoiceText && g_dbVoiceText[0];
+        double wait = hasText ? 1.4 : 4.0;
+        if (g_dbVoiceFinal || (g_dbVoiceStreamDead && !hasText) ||
+            dbNow() - g_dbVoiceFinishAt > wait) dbVoiceApply();
+        else dbLater("doMuseVoiceTick:", mLong(K("NSNumber"), "numberWithInt:", gen), 0.12);
+    } else if (g_dbVoiceState == 4) {
+        /* 文件重试:等 final/报错,最长8s,超时按已有文字/0字收尾 */
+        if (g_dbVoiceFinal || dbNow() - g_dbVoiceFinishAt > 8.0)
+            dbVoiceApply();
         else dbLater("doMuseVoiceTick:", mLong(K("NSNumber"), "numberWithInt:", gen), 0.12);
     }
 }
@@ -2506,7 +2721,8 @@ static void dbVoiceFinish(int sendAfter) {
     /* 松手不提前释放容器暂停:state=2 还在等 final 转写(最长1.4s),
        提前放行会让容器计时抢先整合/发送,语音尾巴丢在外面。
        暂停由 dbVoiceApply 落框后释放;state=0 的残留暂停在此清掉。 */
-    if (g_dbVoiceState == 2) { g_dbVoiceSendAfter = sendAfter; return; }
+    if (g_dbVoiceState == 2 || g_dbVoiceState == 4) {
+        g_dbVoiceSendAfter = sendAfter; return; } /* 收尾/重试中只更新直发意图 */
     if (g_dbVoiceState != 1) {
         if (g_dbVoiceState == 0) dbVoicePauseRelease();
         return;
@@ -2527,7 +2743,9 @@ static void dbVoiceFinish(int sendAfter) {
         @try { v0(g_dbVoiceEngine, "stop"); }
         @catch (...) { crumbLog("dbVoiceFinish engine stop 异常已隔离,仍走收尾计时"); }
     }
-    appLog("语音停录收尾: 直接发送=%d", sendAfter);
+    appLog("语音停录收尾: 直接发送=%d 时长=%.1fs peak=%.3f 流报错=%d err=%lld",
+           sendAfter, dbVoicePcmSeconds(), g_dbVoicePeak,
+           g_dbVoiceStreamDead, g_dbVoiceErrCode);
     dbVoiceUiSync();
     dbLater("doMuseVoiceTick:",
             mLong(K("NSNumber"), "numberWithInt:", g_dbVoiceGen), 0.12);
@@ -2539,6 +2757,7 @@ static void dbVoiceCancel(int note) {
     g_dbVoiceLevel = 0; g_dbVoiceStartAt = 0;
     free(g_dbVoiceText); g_dbVoiceText = NULL;
     dbVoiceTeardown(1);
+    dbVoicePcmClear();   /* 取消含重试态:缓存音频/重试文件一并清 */
     dbVoicePauseRelease();   /* 取消清理完才恢复容器计时,不提前放行 */
     if (g_wuiVoiceOn) g_wuiVoiceOn = 0; /* 网页取消不回结果 */
     appLog("语音录音已取消");
@@ -2619,10 +2838,13 @@ static void dbVoiceBegin(int gen) {
     }
     id_t req = m0(m0(reqCls, "alloc"), "init");
     if (req) vBool(req, "setShouldReportPartialResults:", 1);
+    g_dbVoiceOnDevice = 0;
     if (req && respondsTo(recog, "supportsOnDeviceRecognition") &&
         mBool0(recog, "supportsOnDeviceRecognition") &&
-        respondsTo(req, "setRequiresOnDeviceRecognition:"))
+        respondsTo(req, "setRequiresOnDeviceRecognition:")) {
         vBool(req, "setRequiresOnDeviceRecognition:", 1);
+        g_dbVoiceOnDevice = 1;   /* 0字重试反向走服务器 */
+    }
     id_t engine = m0(m0(engineCls, "alloc"), "init");
     id_t input = engine ? m0(engine, "inputNode") : NULL;
     id_t format = input ? ((id_t(*)(id_t, SEL_T, unsigned long))objc_msgSend)(
@@ -2653,9 +2875,13 @@ static void dbVoiceBegin(int gen) {
     g_dbVoiceRecog = recog; g_dbVoiceReq = req; g_dbVoiceEngine = engine;
     free(g_dbVoiceText); g_dbVoiceText = NULL;
     g_dbVoiceFinal = 0; g_dbVoiceLevel = 0;
+    g_dbVoiceRetried = 0; g_dbVoiceStreamDead = 0; g_dbVoiceErrCode = 0;
+    dbVoicePcmReset((int)(sampleRate + 0.5)); /* 0字重试音频缓存 */
     void *resultHandler = _Block_copy(^(id_t result, id_t error) {
             /* 回调线程不定:先同步摘出文字/标志,再回主线程碰UI与全局 */
             char *txDup = NULL; int isFinal = 0, hasErr = error != NULL;
+            long long errCode = hasErr && respondsTo(error, "code")
+                ? mLL(error, "code") : 0;
             @try {
                 if (result) {
                     id_t best = m0(result, "bestTranscription");
@@ -2669,11 +2895,18 @@ static void dbVoiceBegin(int gen) {
                 if (gen == g_dbVoiceGen) {
                     if (tx2) { free(g_dbVoiceText); g_dbVoiceText = tx2; tx2 = NULL; }
                     if (isFinal) g_dbVoiceFinal = 1;
+                    if (hasErr) {
+                        g_dbVoiceErrCode = errCode;
+                        g_dbVoiceStreamDead = 1;
+                    }
                     if (hasErr && g_dbVoiceState == 2) g_dbVoiceFinal = 1;
                     if (hasErr && g_dbVoiceState == 1) {
-                        appLog("语音识别中断: 已有字数=%d",
+                        /* 流式识别中途报错不再截断录音(旧版立刻
+                           finish(0) 丢直发意图且后续话全丢=0字):
+                           只标记,PCM 继续缓存,松手后0字走文件重试 */
+                        appLog("语音识别中断: err=%lld 已有字数=%d 继续录音待重试",
+                               errCode,
                                dbUtf8Count(g_dbVoiceText ? g_dbVoiceText : ""));
-                        dbVoiceFinish(0);
                     }
                 }
                 free(tx2);
@@ -2704,6 +2937,8 @@ static void dbVoiceBegin(int gen) {
             unsigned int frames = respondsTo(buffer, "frameLength")
                 ? ((unsigned int(*)(id_t, SEL_T))objc_msgSend)(
                       buffer, S("frameLength")) : 0;
+            if (ch && ch[0] && frames)
+                dbVoicePcmAppend(gen, ch[0], frames); /* 0字重试缓存 */
             if (ch && ch[0] && frames) {
                 double sum = 0; unsigned int cnt = 0;
                 for (unsigned int i = 0; i < frames; i += 16) {
@@ -2748,7 +2983,8 @@ static void dbVoiceBegin(int gen) {
     }
 }
 static void dbVoiceStart(void) {
-    if (g_dbVoiceState == 1 || g_dbVoiceState == 2) return;
+    if (g_dbVoiceState == 1 || g_dbVoiceState == 2 ||
+        g_dbVoiceState == 4) return; /* 4=0字文件重试中,不叠新录音 */
     if (g_dbVoiceState == 3) { dbNote("正在请求语音权限…"); return; }
     /* 生成中挡录音认当前助手(同 dbSendBtnRefresh 口径):旧版只挡 Muse
        g_dbGen,其他 AI 生成中录音会与发送/整合打架。非 Muse 用

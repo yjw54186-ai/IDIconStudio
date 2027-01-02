@@ -6026,10 +6026,18 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
             line:[NSString stringWithFormat:
           @"build324 Muse轮询timer活着 bridge=%@", _bridge ? @"有" : @"nil"]];
     /* build331 心跳节流:同状态只记一次,evaluate心跳在接口层 */
-    /* build435 空闲降频:非生成时隔一轮刮(3s),生成中1.5s;
-       旧版恒1.5s与桥内刮取叠加抢页面主线程致evaluate超时 */
-    static int idleSkip435;
-    if (!_generating && (++idleSkip435 & 1)) return;
+    /* build435 空闲降频:生成中/发送在途1.5s;空闲先3s一刮,
+       持续空闲退到7.5s一刮(桥observer+post路仍实时报变化,
+       本轮询只作evaluate兜底,不恒抢页面主线程)。任一生成/
+       在途发送立即回1.5s。 */
+    static int idleTicks435;
+    if (_generating || [self pendingActiveCount347] > 0) {
+        idleTicks435 = 0;
+    } else {
+        idleTicks435++;
+        int every435 = idleTicks435 <= 4 ? 2 : 5;
+        if (idleTicks435 % every435) return;
+    }
     [_bridge scrapeMessages]; /* build323 无条件刮,空表也记心跳计数 */
 }
 

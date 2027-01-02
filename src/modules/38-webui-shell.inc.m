@@ -8529,30 +8529,30 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "codaPrev")) wuiCodaControl("prev");
     else if (!strcmp(action, "codaSearch")) wuiCodaSearch(body);
     else if (!strcmp(action, "codaPlaySearch")) wuiCodaPlaySearch(body);
-    else if (!strcmp(action, "codaOpen")) {
-        /* build415 Coda 播放器:云编译版含 Swift 桥 IDMusicBridge;本地包无此类时静默 */
-        id_t codaBridge = K("IDMusicBridge");
-        if (codaBridge && ceSafeSel(codaBridge, "presentWithX:y:w:h:")) {
+    else if (!strcmp(action, "musicPlayerOpen")) {
+        /* 自有音乐播放器:云编译版含 Swift 桥 IDMusicBridge;本地包无此类时静默 */
+        id_t musicBridge = K("IDMusicBridge");
+        if (musicBridge && ceSafeSel(musicBridge, "presentWithX:y:w:h:")) {
             id_t xv=m1(body,"objectForKey:",ns("x")),yv=m1(body,"objectForKey:",ns("y")),
                  wv=m1(body,"objectForKey:",ns("w")),hv=m1(body,"objectForKey:",ns("h"));
             double px=xv?mDouble(xv,"doubleValue"):0,py=yv?mDouble(yv,"doubleValue"):0,
                    pw=wv?mDouble(wv,"doubleValue"):0,ph=hv?mDouble(hv,"doubleValue"):0;
             ((void (*)(id_t,SEL_T,double,double,double,double))objc_msgSend)
-                (codaBridge,S("presentWithX:y:w:h:"),px,py,pw,ph);
-        } else if (codaBridge && ceSafeSel(codaBridge, "present"))
-            v0(codaBridge, "present");
+                (musicBridge,S("presentWithX:y:w:h:"),px,py,pw,ph);
+        } else if (musicBridge && ceSafeSel(musicBridge, "present"))
+            v0(musicBridge, "present");
         else {
             /* 桥缺失不静默:明示播放器未就绪 */
             wuiToast("播放器未就绪，稍后再试");
-            crumbLog("webui codaOpen 桥缺失 webui.music");
+            crumbLog("webui musicPlayerOpen 桥缺失 webui.music");
         }
-        crumbLog("webui codaOpen webui.music");
+        crumbLog("webui musicPlayerOpen webui.music");
     }
-    else if (!strcmp(action, "codaOpenCancel")) {
+    else if (!strcmp(action, "musicPlayerOpenCancel")) {
         /* 切界面取消播放器待呈现重试,防在新界面突然弹播放器 */
-        id_t codaBridge = K("IDMusicBridge");
-        if (codaBridge && ceSafeSel(codaBridge, "cancelPendingPresent"))
-            v0(codaBridge, "cancelPendingPresent");
+        id_t musicBridge = K("IDMusicBridge");
+        if (musicBridge && ceSafeSel(musicBridge, "cancelPendingPresent"))
+            v0(musicBridge, "cancelPendingPresent");
     }
     else if (!strcmp(action, "openURL")) {
         const char *uk[2] = { "url", "link" };
@@ -8967,17 +8967,46 @@ static void wuiOnTick(id_t self, SEL_T cmd, id_t sender);
 /* build411 键盘双算根治:日志校准差357=键盘高,输入栏底241/键盘顶598。
    WKWebView 聚焦后自动把主 scrollView 滚了约一个键盘高(scrollEnabled=0
    挡不住程序滚动),与网页 #app 压缩叠加。钉死 offset=0,每 tick 查。 */
+static int g_wuiPinningScroll; /* 钉回触发 KVO 重入守卫 */
 static void wuiPinWebScroll(void){
-    if(!g_wuiWeb)return;
+    if(!g_wuiWeb||g_wuiPinningScroll)return;
     id_t sv=respondsTo(g_wuiWeb,"scrollView")?m0(g_wuiWeb,"scrollView"):NULL;
     if(!sv)return;
     CGPoint_t off=contentOffsetOf(sv);
     if(off.x!=0||off.y!=0){
+        g_wuiPinningScroll=1;
         ((void(*)(id_t,SEL_T,CGPoint_t,signed char))objc_msgSend)(
             sv,S("setContentOffset:animated:"),(CGPoint_t){0,0},0);
-        crumbLog("webui 键盘钉回 offset=%.0f,%.0f webui.keyboard",off.x,off.y);
+        g_wuiPinningScroll=0;
+        /* KVO 逐帧钉回时只记明显上抬,防日志刷屏 */
+        if(off.y>40||off.y<-40||off.x>40||off.x<-40)
+            crumbLog("webui 键盘钉回 offset=%.0f,%.0f webui.keyboard",off.x,off.y);
     }
 }
+/* 整屏上抬根治:旧版只靠 tick 每 0.15~0.4s 钉回 contentOffset,
+   聚焦/打字时 WebKit 为露光标逐帧程序滚动主 scrollView
+   (scrollEnabled=0 挡不住),两次 tick 之间顶栏/背景/消息区
+   整屏被抬起、再 snap 回,输入时尤其明显。改 KVO 监听
+   contentOffset,偏移一出现同帧钉回 0;主网页是全屏 App 壳,
+   页面本身永不合法滚动(各屏内列表各自滚),恒钉无副作用。
+   输入栏由网页悬浮层抬到键盘上方,不需要系统滚页露光标。
+   bridge 与 webview 均全局 retain 永不释放,无需移除观察者。 */
+static void wuiOnScrollOffset(id_t self, SEL_T cmd, id_t keyPath,
+                              id_t object, id_t change, void *context) {
+    (void)self; (void)cmd; (void)keyPath; (void)object;
+    (void)change; (void)context;
+    wuiPinWebScroll();
+}
+/* 键盘状态帧去重:WillChangeFrame/WillHide/DidHide 三通知
+   同一收起各报一帧 h=0(日志同毫秒双帧+约170ms 后第三帧,
+   键盘已收/回前台也连报三帧),旧版逐帧注入网页,JS 反复
+   重跑收起几何/恢复焦点判定并烧配额。原生只报状态跃迁:
+   同态 h=0 或同高(±2pt)开帧丢弃;DidHide 是收起终帧,
+   若 0.6s 内已报过 h=0,即使中间键盘已重开也是上一轮
+   迟到帧,一并丢弃,防聚焦刚恢复又被迟到 h=0 收掉。
+   DidHide 独自到达(WillHide 丢失)时无近期 h=0,照常上报。 */
+static double g_wuiKbLast = -1, g_wuiKbLastTop, g_wuiKbLastView;
+static double g_wuiKbLastHideAt;
 static void wuiOnKeyboard(id_t self, SEL_T cmd, id_t note) {
     (void)self; (void)cmd;
     if (!note || !g_wuiWeb) return;
@@ -9012,7 +9041,29 @@ static void wuiOnKeyboard(id_t self, SEL_T cmd, id_t note) {
     double kb = viewH - topY;
     if (kb < 0) kb = 0;
     if (!docked || kb > viewH * 0.8) { kb = 0; topY = viewH; } /* 异常/浮动帧不采信 */
+    if (kb <= 40) { kb = 0; topY = viewH; } /* 与网页 <=40 收起口径对齐后去重 */
     if (!(dur >= 0 && dur <= 1.0)) dur = 0.25;
+    {   /* 状态帧去重(见 g_wuiKbLast 注释):只报跃迁不报重复 */
+        double nowKb = dbNow();
+        const char *nname = respondsTo(note, "name")
+            ? utf8(m0(note, "name")) : NULL;
+        int isDidHide = nname &&
+            !strcmp(nname, "UIKeyboardDidHideNotification");
+        if (kb == 0 && isDidHide && g_wuiKbLastHideAt > 0 &&
+            nowKb - g_wuiKbLastHideAt < 0.6)
+            return;   /* 上一轮收起的迟到终帧,不收刚重开的键盘 */
+        if (g_wuiKbLast >= 0) {
+            double dKb = kb - g_wuiKbLast; if (dKb < 0) dKb = -dKb;
+            double dTop = topY - g_wuiKbLastTop; if (dTop < 0) dTop = -dTop;
+            double dView = viewH - g_wuiKbLastView; if (dView < 0) dView = -dView;
+            int sameState = (kb == 0 && g_wuiKbLast == 0) ||
+                (kb > 40 && g_wuiKbLast > 40 && dKb < 2 &&
+                 dTop < 2 && dView < 2);
+            if (sameState) return;
+        }
+        g_wuiKbLast = kb; g_wuiKbLastTop = topY; g_wuiKbLastView = viewH;
+        if (kb == 0) g_wuiKbLastHideAt = nowKb;
+    }
     /* build404:另传键盘顶边绝对 Y 与全高。只传高度时网页拿
        baseIH-键盘高,baseIH 若被收键盘动画期的矮 innerHeight
        污染就重复扣减,输入栏悬空大片空白。顶边绝对值不依赖基线。 */
@@ -9081,6 +9132,8 @@ static id_t wuiBridgeEnsure(void) {
                         (void *)wuiOnCreateWebView, "@48@0:8@16@24@32@40");
         class_addMethod(cls, S("wuiTick:"), (void *)wuiOnTick, "v24@0:8@16");
         class_addMethod(cls, S("wuiKeyboard:"), (void *)wuiOnKeyboard, "v24@0:8@16");
+        class_addMethod(cls, S("observeValueForKeyPath:ofObject:change:context:"),
+                        (void *)wuiOnScrollOffset, "v48@0:8@16@24@32^v40");
         class_addMethod(cls, S("wuiRetryLoad:"), (void *)wuiOnRetryLoad, "v24@0:8@16");
         class_addMethod(cls, S("wuiReinject:"), (void *)wuiOnReinject, "v24@0:8@16");
         class_addMethod(cls, S("wuiRefreshPacks:"), (void *)wuiOnRefreshPacks, "v24@0:8@16");
@@ -9177,6 +9230,11 @@ static id_t wuiWebEnsure(void) {
             v1Long(scroll, "setContentInsetAdjustmentBehavior:", 2); /* never */
         vBool(scroll, "setShowsVerticalScrollIndicator:", 0);
         vBool(scroll, "setShowsHorizontalScrollIndicator:", 0);
+        /* contentOffset KVO:系统滚页露光标同帧钉回,不等 tick */
+        if (respondsTo(scroll, "addObserver:forKeyPath:options:context:"))
+            ((void (*)(id_t, SEL_T, id_t, id_t, unsigned long, void *))objc_msgSend)(
+                scroll, S("addObserver:forKeyPath:options:context:"),
+                g_wuiBridge, ns("contentOffset"), 0UL, NULL);
     }
     crumbLog("webui WKWebView 已建 webui.install");
     wuiObserveKeyboard();
