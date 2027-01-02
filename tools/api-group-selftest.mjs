@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* 全 API 群聊自测：主持人选人、@、依次回复、互@、失败、插话、记忆、UI。 */
+/* 全 API 群聊自测：主持人选人、@、并行回复、互@、失败、插话、记忆、UI。 */
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -108,6 +108,14 @@ function sse(text){
         'data: {"choices":[{"delta":{"content":'+JSON.stringify(text)+'}}]}\n')};}})}};
 }
 
+function jsonResp(content){
+  return{ok:true,status:200,headers:{get:()=> "application/json"},
+    json:async()=>({choices:[{message:{content}}]})};}
+const tick=()=>new Promise(r=>setTimeout(r,0));
+async function until(fn){
+  for(let i=0;i<200;i++){if(fn())return;await tick();}
+  throw new Error("等待条件超时");}
+
 test("成员只认已接入API",()=>{const c=load();eq(run(c,`apiGroupMembers()`),[]);
   run(c,`API_CFG.ais.doubao={key:"k",model:"m"};`);
   eq(run(c,`apiGroupMembers()`),[1]);});
@@ -125,7 +133,7 @@ test("主持人JSON解析容忍代码块/名字/下标/未知/截断",()=>{const
 test("主持人提示词只选人不答题",()=>{const c=load();allApi(c);
   const m=run(c,`apiGroupHostMessages("聊代码",apiGroupMembers())`);
   ok(m[0].content.includes("只负责选人")&&m[1].content.includes("deepseek=DeepSeek"));});
-test("没@由主持人模型选人并依次回复",async()=>{const c=load();allApi(c);const seen=[];
+test("没@由主持人模型选人并同时回复",async()=>{const c=load();allApi(c);const seen=[];
   c.__fetch=jsonFetch(body=>{
     if(body.messages[0].content.includes("只负责选人"))return'{"speakers":["kimi","doubao"],"reason":"相关"}';
     return body.model==="kimi-latest"?"Kimi先说":"豆包接上";},seen);
@@ -133,12 +141,17 @@ test("没@由主持人模型选人并依次回复",async()=>{const c=load();allA
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>[m.ai,m.text])`),
     [[3,"Kimi先说"],[1,"豆包接上"]]);
   eq(seen.length,3);});
-test("后说者看到先说者原话",async()=>{const c=load();allApi(c);const seen=[];
+test("同波并行互不见对方回复",async()=>{const c=load();allApi(c);const seen=[];
   c.__fetch=jsonFetch(body=>{
     if(body.messages[0].content.includes("只负责选人"))return'{"speakers":["kimi","doubao"]}';
     return body.model==="kimi-latest"?"第一句观点":"第二句";},seen);
   await run(c,`apiGroupSend("讨论")`);
-  ok(seen[2].body.messages[1].content.includes("Kimi：第一句观点"));});
+  const kimi=seen.find(s=>s.body.model==="kimi-latest");
+  const doubao=seen.find(s=>s.body.model==="doubao-seed-1-6");
+  ok(!doubao.body.messages[1].content.includes("第一句观点"),
+    "同波豆包不应看到 Kimi 的回复");
+  ok(!kimi.body.messages[1].content.includes("第二句"),
+    "同波 Kimi 不应看到豆包的回复");});
 test("@谁只发被@且不调用主持人",async()=>{const c=load();allApi(c);const seen=[];
   c.__fetch=jsonFetch(()=> "豆包答",seen);
   await run(c,`apiGroupSend("@豆包 在吗")`);
@@ -148,17 +161,137 @@ test("@未接入成员明示且不顶替",async()=>{const c=load();
   let fetched=0;c.__fetch=async()=>{fetched++;throw new Error("x");};
   await run(c,`apiGroupSend("@豆包 在吗")`);
   eq(fetched,0);ok(run(c,`API_GROUP.messages.some(m=>m.text.includes("还没接入 API"))`));});
-test("@所有人全部依次回复",async()=>{const c=load();allApi(c);let n=0;
+test("@所有人全部同时回复",async()=>{const c=load();allApi(c);let n=0;
   c.__fetch=jsonFetch(()=> "答"+(++n));
   await run(c,`apiGroupSend("@所有人 报到")`);
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),[0,1,2,3,4,5,6]);});
-test("AI互@入队且整轮上限5",async()=>{const c=load();allApi(c);const seen=[];
+test("AI互@入下一波且整轮上限5",async()=>{const c=load();allApi(c);const seen=[];
   c.__fetch=jsonFetch(body=>{
     if(body.messages[0].content.includes("只负责选人"))return'{"speakers":["doubao"]}';
     if(body.model==="doubao-seed-1-6")return"@Kimi @DeepSeek @Gemini @ChatGPT @千问 @Muse 都来";
     return body.model+"到";},seen);
   await run(c,`apiGroupSend("开聊")`);
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").length`),5);});
+test("主持人选出的成员同时发起不等先回者",async()=>{const c=load();allApi(c);
+  const started=[],pending=new Map();
+  c.__fetch=(url,opts)=>{
+    const body=JSON.parse(opts.body);
+    if(body.messages[0].content.includes("只负责选人"))
+      return Promise.resolve(jsonResp('{"speakers":["kimi","doubao"]}'));
+    started.push(body.model);
+    return new Promise(res=>pending.set(body.model,res));};
+  const p=run(c,`apiGroupSend("聊聊长文")`);
+  await until(()=>started.length===2);
+  eq(started,["kimi-latest","doubao-seed-1-6"],"两人应在谁都没回时都已发起");
+  eq(run(c,`API_GROUP.speaking`),[3,1]);
+  pending.get("doubao-seed-1-6")(sse("豆包先回完"));
+  await until(()=>run(c,
+    `API_GROUP.messages.some(m=>m.ai===1&&m.text==="豆包先回完")`));
+  eq(run(c,`API_GROUP.messages.find(m=>m.ai===3).text`),"…",
+    "Kimi 还没回时豆包正文应已上屏");
+  eq(run(c,`API_GROUP.speaking`),[3]);
+  pending.get("kimi-latest")(sse("Kimi后回完"));
+  await p;
+  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>[m.ai,m.text])`),
+    [[3,"Kimi后回完"],[1,"豆包先回完"]],"逆序回完显示顺序仍按选人顺序");
+  eq(run(c,`[API_GROUP.active,API_GROUP.speaking.length]`),[false,0]);});
+test("@所有人七人同时发起",async()=>{const c=load();allApi(c);
+  const started=[],pending=new Map();
+  c.__fetch=(url,opts)=>{
+    const body=JSON.parse(opts.body);started.push(body.model);
+    return new Promise(res=>pending.set(body.model,res));};
+  const p=run(c,`apiGroupSend("@所有人 报到")`);
+  await until(()=>started.length===7);
+  eq(run(c,`API_GROUP.speaking`),[0,1,2,3,4,5,6],
+    "七人应在谁都没回时都已发起");
+  for(const model of [...started].reverse())
+    pending.get(model)(jsonResp(model+"到"));
+  await p;
+  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),
+    [0,1,2,3,4,5,6]);});
+test("AI互@下一波并行且看到上一波原话",async()=>{const c=load();allApi(c);
+  const started=[],pending=new Map(),seen=[];
+  c.__fetch=(url,opts)=>{
+    const body=JSON.parse(opts.body);seen.push(body);
+    if(body.messages[0].content.includes("只负责选人"))
+      return Promise.resolve(jsonResp('{"speakers":["doubao"]}'));
+    if(body.model==="doubao-seed-1-6")
+      return Promise.resolve(jsonResp("@Kimi @DeepSeek 你们看"));
+    started.push(body.model);
+    return new Promise(res=>pending.set(body.model,res));};
+  const p=run(c,`apiGroupSend("开聊")`);
+  await until(()=>started.length===2);
+  eq(started,["kimi-latest","deepseek-chat"],
+    "被互@的两人应在谁都没回时都已发起");
+  for(const model of started){
+    const req=seen.find(b=>b.model===model
+      &&b.messages[0].content.includes("你正在一个 AI 群聊"));
+    ok(req.messages[1].content.includes("豆包：@Kimi @DeepSeek 你们看"),
+      model+" 应看到上一波豆包原话");}
+  pending.get("deepseek-chat")(jsonResp("DeepSeek到"));
+  pending.get("kimi-latest")(jsonResp("Kimi到"));
+  await p;
+  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),
+    [1,3,2]);});
+test("并行一人失败不影响其他人",async()=>{const c=load();allApi(c);
+  const started=[];let releaseDoubao=null;
+  c.__fetch=(url,opts)=>{
+    const body=JSON.parse(opts.body);started.push(body.model);
+    if(body.model==="kimi-latest")
+      return Promise.resolve({ok:false,status:401,
+        headers:{get:()=> "application/json"},
+        json:async()=>({error:{message:"bad key"}})});
+    return new Promise(res=>releaseDoubao=res);};
+  const p=run(c,`apiGroupSend("@Kimi @豆包 一起说")`);
+  await until(()=>run(c,`API_GROUP.messages.some(m=>m.ai===3&&m.error)`));
+  eq(started,["kimi-latest","doubao-seed-1-6"]);
+  eq(run(c,`API_GROUP.speaking`),[1],"Kimi 失败后豆包应仍在回复");
+  releaseDoubao(sse("豆包照常"));
+  await p;
+  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>[m.ai,m.error])`),
+    [[3,true],[1,false]]);
+  eq(run(c,`API_GROUP.messages.find(m=>m.ai===1).text`),"豆包照常");});
+test("停止取消全部并行回复",async()=>{const c=load();allApi(c);
+  const started=[];let aborted=0;
+  c.__fetch=(url,opts)=>new Promise((resolve,reject)=>{
+    started.push(JSON.parse(opts.body).model);
+    opts.signal.addEventListener("abort",()=>{aborted++;
+      const e=new Error("aborted");e.name="AbortError";reject(e);});});
+  const p=run(c,`apiGroupSend("@Kimi @豆包 一起说")`);
+  await until(()=>started.length===2);
+  run(c,`apiGroupInterrupt(true)`);await p;
+  eq(aborted,2,"停止应取消全部在途请求");
+  eq(run(c,`[API_GROUP.active,API_GROUP.speaking.length,
+    API_GROUP.messages.filter(m=>m.role==="ai").length,
+    API_GROUP.messages.some(m=>m.text.includes("已停止"))]`),
+    [false,0,0,true]);});
+test("插话取消全部并行回复且新消息优先",async()=>{const c=load();allApi(c);
+  const started=[];let aborted=0;
+  c.__fetch=(url,opts)=>new Promise((resolve,reject)=>{
+    started.push(JSON.parse(opts.body).model);
+    if(started.length>2){resolve(sse("新回复"));return;}
+    opts.signal.addEventListener("abort",()=>{aborted++;
+      const e=new Error("aborted");e.name="AbortError";reject(e);});});
+  const p1=run(c,`apiGroupSend("@Kimi @豆包 第一条")`);
+  await until(()=>started.length===2);
+  const p2=run(c,`apiGroupSend("@豆包 第二条")`);
+  await Promise.all([p1,p2]);
+  eq(aborted,2,"插话应取消旧轮全部在途请求");
+  ok(run(c,`API_GROUP.messages.some(m=>m.text==="新回复")`));
+  eq(run(c,`[API_GROUP.active,
+    API_GROUP.messages.some(m=>m.text==="…")]`),[false,false]);});
+test("切到群聊自动滚到底部",async()=>{const c=load();allApi(c);
+  const room=new El("section"),box=new El("main");
+  box.scrollHeight=5000;box.scrollTop=0;
+  c.__reg["#apiGroupRoom"]=room;c.__reg["#agMsgs"]=box;
+  run(c,`apiGroupBuilt=true;apiGroupAddMsg("user","最新一条");`);
+  run(c,`openApiGroup()`);
+  eq(box.scrollTop,5000,"切入时应立刻滚到底");
+  box.scrollHeight=8000;
+  await until(()=>box.scrollTop===8000);
+  box.scrollHeight=9000;
+  await new Promise(r=>setTimeout(r,460));
+  eq(box.scrollTop,9000,"入场过渡后内容变高应补滚到底");});
 test("主持人失败按话题兜底并明示",async()=>{const c=load();allApi(c);
   c.__fetch=jsonFetch(body=>{
     if(body.messages[0].content.includes("只负责选人"))return{__status:500,__msg:"host down"};

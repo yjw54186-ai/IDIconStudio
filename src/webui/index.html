@@ -10682,9 +10682,10 @@ let chatTurnSeq=0;
 /* ===== API 群聊（全新重写）=====
    不再复用单聊界面壳、网页刮取、第二账号或旧导演引擎。
    独立全屏群聊房只走各成员已接入的 OpenAI 兼容 API：
-   主持人模型先读共享上下文并以 JSON 决定本轮谁回、顺序；
-   @成员/@所有人走硬规则；成员依次流式回复，后说者看先说者；
-   AI 互@入队，整轮最多 5 位（@所有人除外）。API 失败明示，
+   主持人模型先读共享上下文并以 JSON 决定本轮谁回；
+   @成员/@所有人走硬规则；选出的成员同时流式回复、互不等待，
+   同一波看不到彼此的回复；AI 互@的人在下一波再同时回复，
+   整轮最多 5 位（@所有人除外）。API 失败明示且不影响其他人，
    不回退网页版。界面沿用现有主题变量、液态玻璃、圆角与头像。 */
 const chatSessions=new Map();
 const CHAT_FAILED_AT={},CHAT_EVIDENCE={};
@@ -10743,7 +10744,7 @@ const API_GROUP_AFFINITY={
   chatgpt:["代码","写作","翻译","分析","计划","学习","英语"],
   qianwen:["中文","生活","办公","表格","总结","推荐"]};
 let API_GROUP={open:false,active:false,phase:"",round:0,
-  queue:[],spoken:[],current:-1,abort:null,hostKey:"",
+  queue:[],spoken:[],current:-1,speaking:[],abort:null,hostKey:"",
   announcement:"",summary:"",messages:[]};
 function apiGroupId(){return "g"+Date.now().toString(36)+"-"
   +Math.random().toString(36).slice(2,8);}
@@ -10881,7 +10882,8 @@ function apiGroupHostMessages(text,members){
   const roster=members.map(i=>AIS[i].key+"="+AIS[i].name).join("、");
   return [
     {role:"system",content:"你是 AI 群聊的主持人，只负责选人，不回答问题。"
-      +"根据用户这句话和群上下文，从已接入 API 的成员中选 1 到 3 位最适合接话的人并排顺序。"
+      +"根据用户这句话和群上下文，从已接入 API 的成员中选 1 到 3 位最适合接话的人，"
+      +"他们会同时回复、互不等待，数组顺序只决定显示顺序。"
       +"像真人群聊：不是所有人都回；被明确点名的人优先；话题相关者优先；"
       +"普通闲聊通常 1 到 2 人，讨论/征求意见可 2 到 3 人。"
       +"只输出 JSON，不要解释：{\"speakers\":[\"成员key\"],\"reason\":\"简短理由\"}。"},
@@ -10896,7 +10898,7 @@ function apiGroupMemberMessages(idx,text,prior){
   const priorText=(prior||[]).map(x=>AIS[x.ai].name+"："+x.text).join("\n");
   return [
     {role:"system",content:"你正在一个 AI 群聊里，你是"+AIS[idx].name+"。"
-      +"群成员："+roster+"。主持人选了你接话。"
+      +"群成员："+roster+"。主持人选了你和大家同时接话，你看不到同轮其他人的回复。"
       +"只围绕群里正在聊的话题，像真人群聊一样简短口语化地说话，通常几句话以内；"
       +"可以回应用户、附和或反驳前面成员、补充新观点，不要重复别人说过的。"
       +"想让某个已接入成员接话时可在话里 @他的名字；不想点名就别 @。"
@@ -10905,8 +10907,8 @@ function apiGroupMemberMessages(idx,text,prior){
       +(API_GROUP.summary?"\n群记忆摘要："+API_GROUP.summary:"")},
     {role:"user",content:"最近群聊：\n"+(apiGroupRecentText(24)||"（暂无）")
       +"\n\n用户刚说："+String(text||"").slice(0,4000)
-      +(priorText?"\n\n本轮前面已经有人回了：\n"+priorText.slice(0,4000):"")
-      +"\n\n现在轮到你直接说话。"}];}
+      +(priorText?"\n\n前面已经有人回了：\n"+priorText.slice(0,4000):"")
+      +"\n\n现在请你直接说话。"}];}
 async function apiGroupCall(idx,messages,opts={}){
   const cfg=apiCfgFor(idx);
   if(!cfg)throw new Error(AIS[idx].name+" 还没接入 API");
@@ -11060,40 +11062,75 @@ async function apiGroupRunRound(text,round){
   const all=apiGroupAllMention(text);
   const spoken=[],seen=new Set();
   API_GROUP.queue=queue.slice();API_GROUP.spoken=spoken;
-  while(API_GROUP.queue.length&&round===API_GROUP.round){
-    const idx=API_GROUP.queue.shift();
-    if(seen.has(idx)||!apiCfgFor(idx))continue;
-    seen.add(idx);API_GROUP.current=idx;API_GROUP.phase="speaking";
+  /* 按波并行：首波是主持人选出/@到的人，全部同时发起、各自流式上屏，
+     谁先回完都不等谁；回复里互@到的人组成下一波再同时回复。
+     整轮上限保留：非 @所有人 时累计最多 5 位发言（含失败者）。 */
+  let wave=queue.slice();
+  while(wave.length&&round===API_GROUP.round){
+    const batch=wave.filter(idx=>!seen.has(idx)&&apiCfgFor(idx));
+    wave=[];
+    if(!batch.length)break;
+    for(const idx of batch)seen.add(idx);
+    API_GROUP.queue=[];API_GROUP.speaking=batch.slice();
+    API_GROUP.current=batch[0];API_GROUP.phase="speaking";
     apiGroupSyncChrome();
-    const m=apiGroupAddMsg("ai","…",idx);
-    let shown="";
-    try{
-      const reply=await apiGroupCall(idx,
-        apiGroupMemberMessages(idx,text,spoken),
-        {stream:true,signal:ctl.signal,controller:ctl,timeout:120000,
-         onText:t=>{shown=t;if(m){m.text=t;apiGroupPaintMsg(m);}}});
-      if(round!==API_GROUP.round){
-        if(m&&shown){m.text=shown;apiGroupSave();apiGroupPaintMsg(m);}
-        else if(m)apiGroupRemoveMsg(m);
-        return;}
-      if(m){m.text=reply;apiGroupSave();apiGroupPaintMsg(m);}
-      spoken.push({ai:idx,text:reply});
-      apiGroupAutoReact(m);
-      const tagged=apiGroupMentions(reply,members)
-        .filter(i=>i!==idx&&!seen.has(i)&&!API_GROUP.queue.includes(i));
-      for(const t of tagged){
-        if(!all&&seen.size+API_GROUP.queue.length>=5)break;
-        API_GROUP.queue.push(t);}
-    }catch(e){
-      if(e&&e.name==="AbortError"){
-        if(m&&shown){m.text=shown;apiGroupSave();apiGroupPaintMsg(m);}
-        else if(m)apiGroupRemoveMsg(m);
-        return;}
-      if(round!==API_GROUP.round)return;
-      if(m){m.text=AIS[idx].name+" 这次没接上："
-          +String(e.message||e).slice(0,180);
-        m.error=true;apiGroupSave();apiGroupPaintMsg(m);}
-    }
+    /* 先用同一份上下文快照给全波人组提示词（只含上一波已回完的话），
+       再建占位气泡并同时发起请求，同波彼此看不到对方的回复。 */
+    const prior=spoken.slice();
+    const prompts=batch.map(idx=>apiGroupMemberMessages(idx,text,prior));
+    const bubbles=batch.map(idx=>apiGroupAddMsg("ai","…",idx));
+    const results=await Promise.all(batch.map(async(idx,i)=>{
+      const m=bubbles[i];let shown="";
+      /* 每人一个子控制器挂在本轮控制器下：插话/停止取消本轮即取消全部，
+         但某人超时只取消他自己，不误伤同波其他人。 */
+      const child=new AbortController();
+      const onAbort=()=>{try{child.abort();}catch(e){}};
+      if(ctl.signal.aborted)onAbort();
+      else ctl.signal.addEventListener("abort",onAbort,{once:true});
+      try{
+        const reply=await apiGroupCall(idx,prompts[i],
+          {stream:true,signal:child.signal,controller:child,timeout:120000,
+           onText:t=>{shown=t;
+             if(m&&round===API_GROUP.round){m.text=t;apiGroupPaintMsg(m);}}});
+        if(round!==API_GROUP.round){
+          if(m&&shown){m.text=shown;apiGroupSave();apiGroupPaintMsg(m);}
+          else if(m)apiGroupRemoveMsg(m);
+          return null;}
+        if(m){m.text=reply;apiGroupSave();apiGroupPaintMsg(m);}
+        apiGroupAutoReact(m);
+        return {ai:idx,text:reply};
+      }catch(e){
+        if(round!==API_GROUP.round||ctl.signal.aborted){
+          /* 插话/停止：保留已流出的半截，没流出就撤掉占位。 */
+          if(m&&shown){m.text=shown;apiGroupSave();apiGroupPaintMsg(m);}
+          else if(m)apiGroupRemoveMsg(m);
+          return null;}
+        /* 本人失败（含本人超时）只标记本人，同波其他人照常回复。 */
+        if(m){m.text=AIS[idx].name+" 这次没接上："
+            +(e&&e.name==="AbortError"?"回复超时"
+              :String(e.message||e).slice(0,180));
+          m.error=true;apiGroupSave();apiGroupPaintMsg(m);}
+        return null;
+      }finally{
+        try{ctl.signal.removeEventListener("abort",onAbort);}catch(e){}
+        if(round===API_GROUP.round){
+          API_GROUP.speaking=API_GROUP.speaking.filter(x=>x!==idx);
+          API_GROUP.current=API_GROUP.speaking[0]??-1;
+          apiGroupSyncChrome();}
+      }
+    }));
+    if(round!==API_GROUP.round)return;
+    API_GROUP.speaking=[];API_GROUP.current=-1;
+    for(const r of results)if(r)spoken.push(r);
+    /* 互@按发言人显示顺序、话里 @ 的顺序收集去重，截到整轮上限。 */
+    const tagged=[];
+    for(const r of results){
+      if(!r)continue;
+      for(const t of apiGroupMentions(r.text,members))
+        if(t!==r.ai&&!seen.has(t)&&!tagged.includes(t))tagged.push(t);}
+    wave=all?tagged:tagged.slice(0,Math.max(0,5-seen.size));
+    API_GROUP.queue=wave.slice();
+    apiGroupSyncChrome();
   }
   if(round===API_GROUP.round&&spoken.length)apiGroupUpdateSummary();}
 async function apiGroupSend(raw){
@@ -11107,13 +11144,14 @@ async function apiGroupSend(raw){
   if(tool){
     apiGroupAddMsg("sys",tool);
     API_GROUP.active=false;API_GROUP.phase="";API_GROUP.current=-1;
-    apiGroupSyncChrome();return true;}
+    API_GROUP.speaking=[];apiGroupSyncChrome();return true;}
   apiGroupSyncChrome();
   try{await apiGroupRunRound(text,round);}
   finally{
     if(round===API_GROUP.round){
       API_GROUP.active=false;API_GROUP.phase="";
-      API_GROUP.current=-1;API_GROUP.queue=[];API_GROUP.abort=null;
+      API_GROUP.current=-1;API_GROUP.speaking=[];
+      API_GROUP.queue=[];API_GROUP.abort=null;
       apiGroupSyncChrome();}}
   return true;}
 function apiGroupInterrupt(notify=true){
@@ -11121,7 +11159,7 @@ function apiGroupInterrupt(notify=true){
   API_GROUP.round++;
   try{API_GROUP.abort?.abort();}catch(e){}
   API_GROUP.active=false;API_GROUP.phase="";API_GROUP.current=-1;
-  API_GROUP.queue=[];API_GROUP.abort=null;
+  API_GROUP.speaking=[];API_GROUP.queue=[];API_GROUP.abort=null;
   if(notify)apiGroupAddMsg("sys","已停止本轮群聊");
   apiGroupSyncChrome();
   return true;}
@@ -11207,7 +11245,14 @@ function openApiGroup(){
   room.classList.add("show");
   document.body.classList.add("api-group-open");
   apiGroupRenderAll();apiGroupSyncChrome();
-  requestAnimationFrame(()=>apiGroupScrollBottom(true));}
+  /* 切进来就落到最新一条：先立刻滚到底，再等两帧布局稳定、入场过渡
+     结束时各补滚一次（图片/字体/视口高度后到都会改变总高）；
+     期间用户自己上滑则 apiGroupFollow 变 false，不再把他拽回底部。 */
+  apiGroupScrollBottom(true);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    if(API_GROUP.open&&apiGroupFollow)apiGroupScrollBottom(true);}));
+  setTimeout(()=>{
+    if(API_GROUP.open&&apiGroupFollow)apiGroupScrollBottom(true);},420);}
 function closeApiGroup(){
   API_GROUP.open=false;
   $("#apiGroupRoom")?.classList.remove("show");
@@ -11222,8 +11267,8 @@ function apiGroupSyncChrome(){
   const sub=$("#agSub");
   if(sub)sub.textContent=!members.length?"还没有成员接入 API"
     :API_GROUP.phase==="host"?"主持人 "+AIS[host].name+" 正在选人…"
-    :API_GROUP.phase==="speaking"&&API_GROUP.current>=0
-      ?AIS[API_GROUP.current].name+" 正在说话…"
+    :API_GROUP.phase==="speaking"&&API_GROUP.speaking.length
+      ?API_GROUP.speaking.map(i=>AIS[i].name).join("、")+" 正在同时回复…"
       :members.length+" 位 API 成员 · 主持人 "+AIS[host].name;
   const strip=$("#agMembers");
   const stripSig=members.join(",")+"|"+host;
@@ -11315,7 +11360,7 @@ function apiGroupRenderAll(){
     ?API_GROUP.messages.map(apiGroupRowHTML).join("")
     :`<div class="agEmpty"><div class="agEmptyAvas">${
         AIS.slice(0,4).map(a=>`<img decoding="async" class="ai-ava" src="${a.img}" alt="">`).join("")}</div>
-      <b>AI茶话会</b><span>主持人会按话题选 1–3 位 API 成员接话，<br>@谁谁回，@所有人全回。</span></div>`;
+      <b>AI茶话会</b><span>主持人会按话题选 1–3 位 API 成员同时接话，<br>@谁谁回，@所有人全回。</span></div>`;
   for(const m of API_GROUP.messages)apiGroupPaintReactions(m);
   apiGroupSyncChrome();apiGroupScrollBottom(true);}
 function openApiGroupAt(){
@@ -11323,7 +11368,7 @@ function openApiGroupAt(){
   if(!members.length){toast("还没有成员接入 API");return;}
   const s=showSheet(`<h3>提及成员</h3>
     <button class="aiRow" data-ag-at="所有人"><span class="am"><b>@所有人</b>
-      <span>${members.length} 位 API 成员依次回复</span></span></button>
+      <span>${members.length} 位 API 成员同时回复</span></span></button>
     ${members.map(i=>`<button class="aiRow" data-ag-at="${esc(AIS[i].name)}">
       <img decoding="async" class="ai-ava" src="${AIS[i].img}" alt="">
       <span class="am"><b>@${esc(AIS[i].name)}</b><span>只让它回复</span></span></button>`).join("")}`,
@@ -11338,7 +11383,7 @@ function openApiGroupMenu(){
   const members=apiGroupMembers(),host=apiGroupHostIdx(members);
   const s=showSheet(`<h3>AI茶话会</h3>
     <p style="font-size:13px;line-height:1.65;color:var(--sub);margin:0 0 10px">
-      全 API 群聊：主持人模型选人，成员依次回复，不走网页版。
+      全 API 群聊：主持人模型选人，成员同时回复，不走网页版。
       当前 ${members.length} 位接入${host>=0?"，主持人 "+esc(AIS[host].name):""}。</p>
     <div class="sec-t">主持人</div>
     ${members.map(i=>`<button class="aiRow ${i===host?"on":""}" data-ag-host="${i}">
