@@ -62,7 +62,7 @@
     NSString *_revealKey248; NSInteger _revealShown248; NSInteger _revealRow248; BOOL _revealActive248; DAMessage *_revealDisp248; NSInteger _revealDispShown248; /* build248 逐字追赶:全量预加载缓冲,显示层慢追 */
     NSMutableArray *_revealQueue250; NSMutableSet *_revealDone250; /* build250 收消息全存容器逐个释放 */
     NSArray *_buffered251; NSMutableArray *_attQueue251; BOOL _uiPending251; BOOL _attActive251; /* build251 单条流式队列:模型先提交/UI合并/附件串行 */
-    double _lastMsgAt281; int _genWatch281; BOOL _genWatchArmed320; BOOL _musePollArmed320; BOOL _isCurrent323; id _claudePollTimer323; /* build323 Muse常驻轮询 */ /* build320 看门狗防重置+原生主动轮询刮取 */ /* build281 Muse生成看门狗:无消息回调超时强刮/释放生成态 */
+    double _lastMsgAt281; int _genWatch281; BOOL _genWatchArmed320; BOOL _musePollArmed320; BOOL _isCurrent323; id _claudePollTimer323; int _idleTicks482; /* build323 Muse常驻轮询 */ /* build320 看门狗防重置+原生主动轮询刮取 */ /* build281 Muse生成看门狗:无消息回调超时强刮/释放生成态 */
     NSString *_lastCid327; NSInteger _sendTry327; double _newConvVerifiedAt481; /* build327 Muse统一提交门/发送同步重试 */
     id _flightLink328; UIView *_flightClone328; double _flightT0_328; CGFloat _flightSlim328; CGRect _flightDest328; NSUInteger _flightGen328; /* build328 气泡与粒子同轨迹逐帧飞行 */
     BOOL _clearLatch313; BOOL _clearFresh313; NSString *_clearCid313; NSArray *_clearBan313; NSInteger _clearBase313; /* build313 清除闩锁epoch:清除前旧消息永不复活 */

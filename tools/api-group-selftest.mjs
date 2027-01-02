@@ -199,7 +199,7 @@ test("旁聊地址存下复用不重建",()=>{
   ok(shell.includes('"/thread/"')&&shell.includes("https://muse.ai")
     &&shell.includes("wuiRoleSidePath474"),
     "只认muse.ai真会话地址,首页主聊天不存");
-  ok(shell.includes("wuiRoleSideCaptureAll474(); /* 旁聊地址捕获/复用验证 */")
+  ok(shell.includes("lastCapture482")&&shell.includes("wuiRoleSideCaptureAll474();")
     &&shell.includes("角色旁聊地址已存"),
     "轮询捕获新旁聊地址并落盘");
   ok(shell.includes("角色旁聊切回已存地址复用")
@@ -444,7 +444,7 @@ test("记录持久化与旧记忆迁移",()=>{const c=load({
   "ids-group-announce-v1":"不准吵架"});
   eq(run(c,`[API_GROUP.messages.map(m=>m.text),API_GROUP.announcement]`),
     [["旧问题","旧回答"],"不准吵架"]);
-  run(c,`apiGroupAddMsg("user","新问题")`);
+  run(c,`apiGroupAddMsg("user","新问题");apiGroupSave(true);`);
   ok(JSON.parse(c.__store.get("ids-api-group-v2")).messages.some(m=>m.text==="新问题"));});
 test("旧记录本轮小结系统消息恢复时过滤且不删正常消息",()=>{
   const c=load({"ids-api-group-v2":JSON.stringify({messages:[
@@ -481,8 +481,10 @@ test("/总结由老大真总结且不新增本轮小结",async()=>{const c=load(
   ok(run(c,`!API_GROUP.messages.some(m=>m.text.includes("本轮小结"))`));
   ok(!html.includes("apiGroupUpdateSummary")&&!html.includes("群记忆摘要"),
     "伪摘要已删除");});
-test("清空记录并重置旁聊",()=>{const c=load();run(c,`apiGroupAddMsg("user","x");apiGroupClear();`);
-  eq(run(c,`API_GROUP.messages.length`),0);
+test("清空记录并重置旁聊",()=>{const c=load();
+  run(c,`API_GROUP.announcement="群主点歌";apiGroupAddMsg("user","x");apiGroupClear();`);
+  eq(run(c,`[API_GROUP.messages.length,API_GROUP.announcement]`),[0,""],
+    "清空同时清旧公告,不再续话题");
   eq(c.__bridges.filter(b=>b.action==="groupResetRoles").length,1);});
 test("导出txt纯文本走saveMedia且不带密钥",()=>{const c=load();allApi(c);
   run(c,`apiGroupAddMsg("user","周六爬山");apiGroupExport();`);
@@ -569,7 +571,13 @@ test("上下文去重不含当前句占位错误系统",()=>{const c=load();
     {id:"2",role:"ai",ai:2,text:"…",t:2,reactions:{},mine:[],pending:true},
     {id:"3",role:"ai",ai:3,text:"失败",t:3,reactions:{},mine:[],error:true},
     {id:"4",role:"sys",ai:-1,text:"系统",t:4,reactions:{},mine:[]}];`);
-  eq(run(c,`apiGroupRecentText(12)`),"用户：旧问题");});
+  eq(run(c,`apiGroupRecentText(8)`),"用户：旧问题");
+  run(c,`API_GROUP.messages.push(
+    {id:"5",role:"ai",ai:2,text:"群主点歌吧",t:5,reactions:{},mine:[]},
+    {id:"6",role:"ai",ai:3,text:"群主点歌吧",t:6,reactions:{},mine:[]},
+    {id:"7",role:"ai",ai:4,text:"群主点歌吧",t:7,reactions:{},mine:[]});`);
+  eq(run(c,`apiGroupRecentText(8).match(/群主点歌吧/g).length`),1,
+    "复读旧话题只注入一次");});
 test("占位气泡重启不永久…",()=>{const c=load({"ids-api-group-v2":
   JSON.stringify({messages:[{id:"p",role:"ai",ai:2,text:"…",t:1,pending:true}]})});
   eq(run(c,`API_GROUP.messages[0].text`),"（上次回复被中断）");});
@@ -590,6 +598,19 @@ test("原生第二账号隔离懒建重置落位真校验",()=>{
   ok(shell.includes("wuiGroupResetRoles474")&&shell.includes("groupResetRoles"));
   ok(shell.includes("角色旁聊落位失败不派活"),"落位失败不派活");
   ok(shell.includes("只认已存地址本身"),"不收养普通对话");});
+test("群聊卡顿节流与原生隔离",()=>{
+  ok(html.includes("apiGroupPaintTimers")&&html.includes("md.textContent=m.text"),
+    "流式节流纯文本,定稿才Markdown");
+  ok(html.includes("apiGroupSaveTimer")&&html.includes("slice(-120)"),
+    "存盘合并+DOM只渲最近120");
+  const shell=fs.readFileSync(path.join(root,"src/modules/38-webui-shell.inc.m"),"utf8");
+  const vc=fs.readFileSync(path.join(root,"src/dualchat/DAChatViewController.m"),"utf8");
+  ok(shell.includes("群里不预热私聊")&&shell.includes("lastCapture482"),
+    "群里停私聊预热+地址捕获节流");
+  ok(shell.includes("落位后重抓基线")&&shell.includes("不留轮询认旧回复"),
+    "旧回复不冒充本轮");
+  ok(vc.includes("_idleTicks482")&&!vc.includes("static int idleTicks435"),
+    "轮询空闲计数按窗口实例");});
 for(const [name,fn] of tests){
   try{await fn();pass++;}catch(e){fail++;console.log("FAIL "+name+" :: "+(e.stack||e));}
 }

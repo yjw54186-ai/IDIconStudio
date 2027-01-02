@@ -1231,6 +1231,13 @@ static void wuiWarmNext474(void) {
         return;
     }
     int idx = g_wuiWarmQ474[g_wuiWarmPos474++];
+    /* build482 群聊卡顿修:群开着只核第二账号,私聊七家预热
+       暂停,不与六条角色旁聊抢主线程/内存;退群后下轮补探。 */
+    if (g_wuiGroupOn474 && idx < 7) {
+        dispatch_after(dispatch_time(0, 100LL * 1000000LL),
+                       (void *)&_dispatch_main_q, ^{ wuiWarmNext474(); });
+        return;
+    }
     id_t vc = g_daVC[idx];
     if (vc && mBool0(vc, "generating")) {
         /* 正在生成不打断、不 deactivate,下一家 */
@@ -1260,6 +1267,7 @@ static void wuiWarmAllLogin474(void) {
     double now = caNow();
     int n = 0;
     for (int i = 0; i < 8; i++) {
+        if (g_wuiGroupOn474 && i < 7) continue; /* 群里不预热私聊 */
         if (i == 7 && !g_daVC[7] && wuiLastKnownLogin474(7) != 1)
             continue; /* 第二账号从未登录不白建 */
         id_t vc = g_daVC[i];
@@ -2026,6 +2034,19 @@ static void wuiChatSend(id_t body) {
         __block void (^poll481)(void) = NULL;
         void (^step481)(void) = ^{
             if (wuiRoleSideLanded481(slotSend474, vc474)) {
+                /* build482 落位后重抓基线:发送前基线是切旁聊前
+                   的页面,页面恢复旧历史时同文旧回复(日志多角色
+                   done 同为 47 字节)会冒充本轮并续旧话题。 */
+                free(g_wuiChatBase[slotSend474]);
+                g_wuiChatBase[slotSend474] =
+                    wuiDup(utf8(m0(vc474, "latestAssistantText")));
+                g_wuiChatBaseTurn[slotSend474] = wuiChatTurnOf(vc474);
+                free(g_wuiChatBaseThink[slotSend474]);
+                g_wuiChatBaseThink[slotSend474] =
+                    wuiDup(wuiChatThinkOf(vc474));
+                free(g_wuiChatBaseSearch[slotSend474]);
+                g_wuiChatBaseSearch[slotSend474] =
+                    wuiDup(wuiChatSearchOf(vc474));
                 g_wuiRoleSideSent481[slotSend474] = 1;
                 crumbLog("webui 角色旁聊已落位派活 slot=%s webui.chat",
                          daKeyOf(slotSend474));
@@ -2048,6 +2069,7 @@ static void wuiChatSend(id_t body) {
                 g_wuiRoleSide474[slotSend474] = 0;
                 wuiEmitChat(slotSend474, "error",
                     "旁聊没切好,没有发送,请重试");
+                wuiChatClearPoll(slotSend474); /* 不留轮询认旧回复 */
                 crumbLog("webui 角色旁聊落位失败不派活 slot=%s webui.chat",
                          daKeyOf(slotSend474));
                 free(copy474); free(turn474);
@@ -2666,7 +2688,13 @@ static void wuiDrainSendFailures443(void) {
 }
 static void wuiChatPollTick(void) {
     wuiDrainSendFailures443();
-    wuiRoleSideCaptureAll474(); /* 旁聊地址捕获/复用验证 */
+    /* build482 地址捕获 1s 节流:150ms tick 每轮六窗 URL 归一化
+       纯耗主线程;落位门控另有 0.5s 轮询,不靠这里。 */
+    static double lastCapture482;
+    if (caNow() - lastCapture482 >= 1.0) {
+        lastCapture482 = caNow();
+        wuiRoleSideCaptureAll474();
+    }
     double now = caNow();
     for (int idx = 0; idx < 14; idx++) { /* 含第二账号/角色窗口 */
         if (!g_wuiChatOn[idx]) continue;

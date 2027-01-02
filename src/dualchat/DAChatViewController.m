@@ -6063,13 +6063,14 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
        持续空闲退到7.5s一刮(桥observer+post路仍实时报变化,
        本轮询只作evaluate兜底,不恒抢页面主线程)。任一生成/
        在途发送立即回1.5s。 */
-    static int idleTicks435;
+    /* build482 空闲计数按窗口实例:旧 static 被主聊+第二账号+
+       六角色窗共享,八个 timer 同拍刮 DOM 抢帧;生成中仍 1.5s。 */
     if (_generating || [self pendingActiveCount347] > 0) {
-        idleTicks435 = 0;
+        _idleTicks482 = 0;
     } else {
-        idleTicks435++;
-        int every435 = idleTicks435 <= 4 ? 2 : 10; /* perf470 持续空闲15s一刮(原7.5s),桥observer实时路不变 */
-        if (idleTicks435 % every435) return;
+        _idleTicks482++;
+        int every435 = _idleTicks482 <= 4 ? 2 : 10;
+        if (_idleTicks482 % every435) return;
     }
     [_bridge scrapeMessages]; /* build323 无条件刮,空表也记心跳计数 */
 }
