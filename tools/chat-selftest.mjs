@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-/* AI茶话会群聊 + 单聊纯逻辑自测:从 src/webui/index.html 按标记抽取
+/* AI茶话会群聊(导演模型:decideSpeakers 选1-3人依次发言,@必回只发被@,
+   @所有人全回依次,没@按话题相关性选人,后说者看先说者,AI互@上限5,
+   AI可点表情反应 groupAiReactions;GROUP.phase=director/speaking/"",
+   GROUP.winner 废弃恒-1) + 单聊纯逻辑自测:从 src/webui/index.html 按标记抽取
    真实函数段,在 Node vm 桩环境(DOM/localStorage/桥/定时器)里跑。
    用法: node tools/chat-selftest.mjs [--verbose]
    退出码 0=全过,1=有失败。只读源码,不推不编译。 */
@@ -88,7 +91,18 @@ class El {
   }
   get textContent() { return this._textContent; }
   set textContent(v) { this._textContent = String(v); }
+  _matchSel(sel) {
+    return sel.split(",").some(part => {
+      part = part.trim();
+      if (part.startsWith("#")) return this.id === part.slice(1);
+      const cls = part.split(".").filter(Boolean);
+      return cls.length && cls.every(c => this._cls.has(c)); }); }
+  _desc() { const out = [];
+    for (const c of this.children) { out.push(c, ...c._desc()); }
+    return out; }
   querySelector(sel) {
+    const hit = this._desc().find(e => e._matchSel(sel));
+    if (hit) return hit;
     if (this._q[sel]) return this._q[sel];
     if (/^#api/.test(sel)) { const e = new El("input"); e.parent = this; this._q[sel] = e; return e; }
     if (/^\[data-/.test(sel) || /^\.(retryBtn|stallBox|errLine|grpReact|thinkBox|searchLine|typing|md|bubble|stT|thHead|thT|thSec|thBody|lpMenu)/.test(sel)) {
@@ -96,7 +110,9 @@ class El {
     }
     return null;
   }
-  querySelectorAll(sel) { return this._qa[sel] || []; }
+  querySelectorAll(sel) {
+    const hits = this._desc().filter(e => e._matchSel(sel));
+    return hits.length ? hits : (this._qa[sel] || []); }
   appendChild(c) { if (c.parent) c.parent.children = c.parent.children.filter(x => x !== c);
     c.parent = this; c.removed = false; this.children.push(c); return c; }
   insertBefore(c, ref) { c.parent = this; this.children.unshift(c); return c; }
@@ -163,6 +179,7 @@ function load() {
     __reg: registry, __store: store, __El: El, __created: [],
     __docListeners: {}, __execCopy: true,
     navigator: {}, innerWidth: 390, innerHeight: 844,
+    matchMedia: () => ({ matches: true }),
     addEventListener: () => {},
     __fetch: async () => { throw new Error("no fetch stub"); },
   };
@@ -253,9 +270,71 @@ function onlineAll(ctx, except = []) {
     : `ACCOUNT.ais[${i}]={idx:${i},known:true,loggedIn:false,onlineState:-1,lastKnown:0,lastKnownAt:Date.now()/1000};`);
 }
 
+
+/* ===== 导演模型测试助手 =====
+   契约:groupPickSpeakers(text) 同步返回导演选定的发言顺序(下标数组);
+   @指定按@的先后、去重、只含在线被@者;@所有人=全部在线依次;
+   没@=按话题相关性选1-3名在线成员(相关性高者靠前);
+   parseDirectorDecision(文本) 解析导演决策(JSON,如
+   {"speakers":["Kimi","豆包"]}),容忍返回下标数组/名字数组/
+   {speakers:[...]},去重、丢未知名字、截断到3人,垃圾输入返回空。 */
+const AI_NAMES = ["Muse", "豆包", "DeepSeek", "Kimi", "Gemini", "ChatGPT", "千问"];
+const AI_KEYS = ["muse", "doubao", "deepseek", "kimi", "gemini", "chatgpt", "qianwen"];
+function directorIdx(r) {
+  let arr = Array.isArray(r) ? r
+    : (r && (r.speakers || r.speaker || r.order || r.ai || r.ids)) || [];
+  if (!Array.isArray(arr)) arr = [arr];
+  return arr.map(x => {
+    if (x && typeof x === "object")
+      x = x.ai ?? x.idx ?? x.index ?? x.name ?? x.key;
+    if (typeof x === "number") return x;
+    const t = String(x).trim();
+    let i = AI_NAMES.indexOf(t);
+    if (i < 0) i = AI_KEYS.indexOf(t.toLowerCase());
+    return i;
+  }).filter(i => i >= 0 && i < AI_NAMES.length);
+}
+/* 依次驱动一整轮:同一时刻至多一位群成员在发言,逐个定稿,
+   返回实际发言顺序与每位发言者收到的提示词(sendText)。 */
+function driveGroup(c, makeText, maxSteps = 12) {
+  const order = [], prompts = [];
+  for (let step = 0; step < maxSteps; step++) {
+    c.__advance(4000);
+    const cur = run(c, `(()=>{const x=groupSess();return x
+      ?{ai:x.ai,sendText:x.sendText||"",turnId:x.turnId}:null;})()`);
+    if (!cur) { if (!run(c, `GROUP.active`)) break; continue; }
+    eq(run(c, `groupSessions().length`), 1, "导演模型同一时刻只派一位发言");
+    order.push(cur.ai); prompts.push(cur.sendText);
+    const text = makeText ? makeText(cur.ai, order.length - 1)
+      : AI_NAMES[cur.ai] + "观点" + (order.length - 1);
+    run(c, `handleNativeChat({ai:${cur.ai},state:"done",
+      text:${JSON.stringify(text)},turnId:${JSON.stringify(cur.turnId)}});`);
+  }
+  c.__advance(4000);
+  return { order, prompts };
+}
+/* AI表情反应计数:用户没点过,任何计数都来自AI。
+   store=GROUP_REACT 落盘口径,bar=气泡下反应条按钮显示口径。 */
+function reactionTotals(c) {
+  return run(c, `(()=>{let store=0;
+    try{for(const v of Object.values(GROUP_REACT||{}))
+      for(const n of Object.values(v||{}))store+=Number(n)||0;}catch(e){}
+    let bar=0;
+    for(const row of __reg["#msgs"].children)
+      for(const e of row._desc())
+        if(e.classList&&e.classList.contains("grpReact"))
+          for(const b of e.children){
+            const m=String(b.textContent).match(/([0-9]+)\\s*$/);
+            if(m)bar+=Number(m[1]);}
+    return {store,bar};})()`);
+}
 /* ================= 群聊:选人/@/在线 ================= */
-test("群:@指定在线成员必回且只回被@的", () => { const c = load(); onlineAll(c);
-  eq(run(c, `groupPickSpeakers("@豆包 @千问 你们看")`), [1, 6]); });
+
+test("群:@指定在线成员必回且只回被@的,按@顺序依次", () => { const c = load(); onlineAll(c);
+  eq(run(c, `groupPickSpeakers("@豆包 @千问 你们看")`), [1, 6]);
+  eq(run(c, `groupPickSpeakers("@千问 @豆包 你们看")`), [6, 1], "发言顺序=@的先后");
+  eq(run(c, `groupPickSpeakers("@豆包 @豆包 在吗")`), [1], "重复@去重只说一次"); });
+
 test("群:@所有人=全部在线成员", () => { const c = load(); onlineAll(c, [2]);
   eq(run(c, `groupPickSpeakers("@所有人 开会")`), [0, 1, 3, 4, 5, 6]); });
 test("群:只@离线成员不随机顶替", () => { const c = load(); onlineAll(c, [1]);
@@ -266,30 +345,75 @@ test("群:英文名@大小写不敏感", () => { const c = load(); onlineAll(c);
   eq(run(c, `groupMentions("@deepseek @KIMI @chatgpt 来")`), [2, 3, 5]); });
 test("群:@中文名后跟汉字照常认,@英文名后跟字母不误认", () => { const c = load(); onlineAll(c);
   eq(run(c, `groupMentions("@豆包你好 @KimiX 来")`), [1]); });
-test("群:没@在线全收到不抽签", () => { const c = load(); onlineAll(c, [0, 4]);
-  eq(run(c, `groupPickSpeakers("有人吗")`), [1, 2, 3, 5, 6]);
-  eq(run(c, `groupPickSpeakers("聊聊代码")`), [1, 2, 3, 5, 6]); });
-test("群:没@全在线并行派活且气泡先隐藏", () => { const c = load(); onlineAll(c);
-  run(c, `GROUP.on=true;groupSend("有人吗");`); c.__advance(200);
-  eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").map(x=>x.p.ai)`),
-    [0, 1, 2, 3, 4, 5, 6], "在线全收到");
-  eq(run(c, `[chatSessions.size,GROUP.phase,GROUP.winner]`), [7, "race", -1]);
-  ok(run(c, `[...chatSessions.values()].every(x=>x.row.classList.contains("grpRaceWait"))`),
-    "未出正文不上屏"); });
-test("群:@所有人全回按到序上屏不取消其余", () => { const c = load(); onlineAll(c, [2]);
-  run(c, `GROUP.on=true;groupSend("@所有人 开会");`); c.__advance(200);
-  eq(run(c, `[chatSessions.size,GROUP.phase]`), [6, "all"]);
-  run(c, `__k=[...chatSessions.values()].find(x=>x.ai===3);
-    handleNativeChat({ai:3,state:"done",text:"Kimi先到",turnId:__k.turnId});`);
-  eq(run(c, `[chatSessions.size,__k.row.classList.contains("grpRaceWait")]`),
-    [5, false], "全回不取消其余");
-  run(c, `[...chatSessions.values()].forEach(x=>
-    handleNativeChat({ai:x.ai,state:"done",text:AIS[x.ai].name+"答",turnId:x.turnId}));`);
-  eq(run(c, `[GROUP.active,GROUP.log.length,GROUP.log[0].name]`),
-    [false, 6, "Kimi"]); });
+
+test("群:没@导演按话题选1-3在线成员,不再全收到", () => { const c = load();
+  onlineAll(c, [0, 4]);
+  for (const q of ["有人吗", "聊聊代码", "周末去哪玩"]) {
+    const picks = run(c, `groupPickSpeakers(${JSON.stringify(q)})`);
+    ok(picks.length >= 1 && picks.length <= 3,
+      "导演选人应1-3人,实际 " + JSON.stringify(picks));
+    ok(picks.every(i => [1, 2, 3, 5, 6].includes(i)),
+      "只能选在线成员,实际 " + JSON.stringify(picks));
+    eq(new Set(picks).size, picks.length, "选人不重复"); } });
+test("群:没@话题相关性决定选人顺序", () => { const c = load(); onlineAll(c);
+  const code = run(c, `groupPickSpeakers("代码编程算法数学推理逻辑计算技术")`);
+  eq(code[0], 2, "代码话题DeepSeek最相关应先说,实际 " + JSON.stringify(code));
+  ok(code.includes(2) && !code.includes(6),
+    "代码话题应选DeepSeek不选千问,实际 " + JSON.stringify(code));
+  const daily = run(c, `groupPickSpeakers("日常闲聊搞笑段子生活推荐吃什么玩")`);
+  eq(daily[0], 1, "日常话题豆包最相关应先说,实际 " + JSON.stringify(daily)); });
+test("群:没@在线不足3人时选人不超在线数", () => { const c = load();
+  onlineAll(c, [0, 2, 3, 4, 5]);
+  const picks = run(c, `groupPickSpeakers("有人吗")`);
+  ok(picks.length >= 1 && picks.length <= 2
+     && picks.every(i => [1, 6].includes(i)),
+    "只剩2人在线时选1-2人,实际 " + JSON.stringify(picks));
+  const c2 = load(); onlineAll(c2, [0, 1, 2, 3, 4, 5]);
+  eq(run(c2, `groupPickSpeakers("有人吗")`), [6], "只剩1人在线就他说"); });
+
+
+test("群:没@只派导演选定的第一位,其余依次等候不并行", () => { const c = load();
+  onlineAll(c);
+  run(c, `GROUP.on=true;groupSend("有人吗");`);
+  eq(run(c, `[GROUP.phase,GROUP.winner]`), ["director", -1],
+    "派活前是导演选人阶段,winner废弃恒-1");
+  c.__advance(1000);
+  const sent = run(c, `__bridges.filter(x=>x.p.action==="chatSend").map(x=>x.p.ai)`);
+  eq(sent.length, 1, "没@不再全收到竞速,只先派第一位,实际 " + JSON.stringify(sent));
+  eq(run(c, `[chatSessions.size,GROUP.phase,GROUP.winner,chatSession&&chatSession.ai]`),
+    [1, "speaking", -1, sent[0]]);
+  ok(!run(c, `chatSession.row.classList.contains("grpRaceWait")`),
+    "依次发言气泡直接上屏,不再竞速隐藏");
+  const { order } = driveGroup(c);
+  const full = order;
+  eq(full[0], sent[0], "第一位就是先派出的那位");
+  ok(full.length >= 1 && full.length <= 3,
+    "整轮发言1-3人,实际 " + JSON.stringify(full));
+  eq(new Set(full).size, full.length, "同一轮不重复发言");
+  eq(run(c, `[GROUP.active,GROUP.phase,GROUP.winner,GROUP.log.map(x=>x.name)]`),
+    [false, "", -1, full.map(i => AI_NAMES[i])], "轮次结束phase清空,log按发言顺序"); });
+
+
+test("群:@所有人全回依次发言,不并行不取消", () => { const c = load();
+  onlineAll(c, [2]);
+  run(c, `GROUP.on=true;groupSend("@所有人 开会");`); c.__advance(1000);
+  eq(run(c, `[chatSessions.size,GROUP.phase,chatSession&&chatSession.ai]`),
+    [1, "speaking", 0], "@所有人也依次:先派第一位");
+  const { order, prompts } = driveGroup(c);
+  eq(order, [0, 1, 3, 4, 5, 6], "全部在线成员依次说完");
+  ok(prompts[1].includes("Muse观点0"),
+    "第二位发言者提示应含先说者的话: " + prompts[1].slice(0, 160));
+  ok(!run(c, `__bridges.some(x=>x.p.action==="chatStop")`),
+    "依次发言不取消任何人");
+  eq(run(c, `[GROUP.active,GROUP.phase,GROUP.winner,GROUP.log.length,GROUP.log[0].name]`),
+    [false, "", -1, 6, "Muse"]); });
+
+
 test("群:@指定只发给被@的不全发", () => { const c = load(); onlineAll(c);
-  run(c, `GROUP.on=true;groupSend("@豆包 在吗");`); c.__advance(200);
-  eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").map(x=>x.p.ai)`), [1]); });
+  run(c, `GROUP.on=true;groupSend("@豆包 在吗");`); c.__advance(1000);
+  eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").map(x=>x.p.ai)`), [1]);
+  eq(run(c, `[chatSessions.size,GROUP.phase]`), [1, "speaking"]); });
+
 test("群:无人在线选人为空", () => { const c = load(); onlineAll(c, [0,1,2,3,4,5,6]);
   eq(run(c, `groupPickSpeakers("有人吗")`), []); });
 test("群:Muse只认第二账号不回退主账号", () => { const c = load(); onlineAll(c, [0]);
@@ -316,104 +440,255 @@ test("在线:群发前force刷新账号态不吃8s合并旧数据", () => { cons
   const b = run(c, `__bridges.find(x=>x.p.action==="accountInfo")`);
   ok(b && b.opts.force === true, "accountInfo应force,实际 " + JSON.stringify(b)); });
 
+
+/* ================= 群聊:导演决策/AI表情 ================= */
+test("导演:decideSpeakers/groupAiReactions 函数存在(导演模型入口)", () => {
+  const c = load();
+  eq(run(c, `[typeof decideSpeakers,typeof parseDirectorDecision,
+    typeof groupAiReactions,typeof groupPickSpeakers]`),
+    ["function", "function", "function", "function"]); });
+test("导演:parseDirectorDecision 解析JSON选人并保序", () => { const c = load();
+  onlineAll(c);
+  eq(directorIdx(run(c,
+    `parseDirectorDecision('{"speakers":["Kimi","豆包"]}')`)), [3, 1]);
+  eq(directorIdx(run(c,
+    `parseDirectorDecision('{"speakers":["豆包"]}')`)), [1]); });
+test("导演:parseDirectorDecision 去重/丢未知/截断3人", () => { const c = load();
+  onlineAll(c);
+  eq(directorIdx(run(c, `parseDirectorDecision(
+    '{"speakers":["豆包","豆包","不存在的人","Kimi","千问","Gemini"]}')`)),
+    [1, 3, 6], "去重、未知名字丢弃、最多3人"); });
+test("导演:parseDirectorDecision 垃圾/空输入返回空不抛错", () => { const c = load();
+  onlineAll(c);
+  eq(directorIdx(run(c, `parseDirectorDecision("")`)), []);
+  eq(directorIdx(run(c, `parseDirectorDecision("这不是导演决策")`)), []);
+  eq(directorIdx(run(c, `parseDirectorDecision('{"speakers":[]}')`)), []); });
+test("导演:phase 只取 director/speaking/空,winner恒-1", () => { const c = load();
+  onlineAll(c);
+  eq(run(c, `[GROUP.phase,GROUP.winner]`), ["", -1]);
+  run(c, `GROUP.on=true;groupSend("@豆包 说");`);
+  eq(run(c, `[GROUP.phase,GROUP.winner]`), ["director", -1], "选人阶段");
+  c.__advance(1000);
+  eq(run(c, `[GROUP.phase,GROUP.winner]`), ["speaking", -1], "发言阶段");
+  driveGroup(c);
+  eq(run(c, `[GROUP.phase,GROUP.winner,GROUP.active]`), ["", -1, false],
+    "轮次结束phase清空"); });
+test("群:AI也能点表情反应且计数(用户没点过)", () => { const c = load();
+  onlineAll(c);
+  run(c, `Math.random=()=>0.01;GROUP.on=true;groupSend("@豆包 说");`);
+  c.__advance(1000);
+  run(c, `handleNativeChat({ai:1,state:"done",text:"豆包说完了",
+    turnId:chatSession.turnId});`);
+  c.__advance(8000);
+  const t = reactionTotals(c);
+  ok(Math.max(t.store, t.bar) >= 1,
+    "应有AI给豆包的气泡点表情,实际 " + JSON.stringify(t));
+  ok(t.store <= 6 && t.bar <= 6,
+    "每位其他成员至多点一次且不给自己点(在线7人上限6),实际 "
+    + JSON.stringify(t)); });
 /* ================= 群聊:轮次/插话 ================= */
 test("在线:派活等账号态回传不用旧数据", () => { const c = load(); onlineAll(c);
   run(c, `__acctReply=false;ACCOUNT_AT=0;GROUP.on=true;groupSend("@豆包 说");`);
   c.__advance(300);
-  eq(run(c, `chatSession`), null, "账号态未回传前不派活");
+  eq(run(c, `chatSession`), null, "账号态未回传前不派活(导演阶段等在线态)");
   run(c, `ACCOUNT_AT=Date.now();`);
-  c.__advance(300);
+  c.__advance(2000);
   eq(run(c, `chatSession&&chatSession.ai`), 1); });
-test("群:先到先回上屏,其余取消后顺话带上文", () => { const c = load(); onlineAll(c);
-  run(c, `Math.random=()=>0.99;GROUP.on=true;groupSend("@豆包 @Kimi 讨论");`);
-  c.__advance(200);
-  eq(run(c, `chatSessions.size`), 2, "被@两家同时收到竞速");
-  run(c, `__kimi=[...chatSessions.values()].find(x=>x.ai===3);
-    __doubao=[...chatSessions.values()].find(x=>x.ai===1);
-    handleNativeChat({ai:3,state:"streaming",text:"Kimi先回",turnId:__kimi.turnId});`);
-  eq(run(c, `[GROUP.winner,__kimi.row.classList.contains("grpRaceWait"),
-    __doubao.row.removed,chatSessions.size]`), [3, false, true, 1],
-    "先出正文者上屏,落选者取消不上屏");
-  ok(run(c, `__bridges.some(x=>x.p.action==="chatStop"&&x.p.ai===1)`),
-    "落选者应下发停止");
-  run(c, `handleNativeChat({ai:3,state:"done",text:"Kimi观点",turnId:__kimi.turnId});`);
-  c.__advance(8000);
-  eq(run(c, `chatSession&&chatSession.ai`), 1, "落选者顺话");
-  ok(run(c, `chatSession.sendText.includes("Kimi观点")`), "顺话应带上文");
-  run(c, `chatSession.text="豆包顺话";finishSession();`);
-  c.__advance(3000);
-  eq(run(c, `[GROUP.active,chatSession,GROUP.log.map(x=>x.name)]`),
-    [false, null, ["Kimi", "豆包"]]); });
-test("群:竞速先失败不上屏,别人继续先到先回", () => { const c = load(); onlineAll(c);
-  run(c, `GROUP.on=true;groupSend("@豆包 @Kimi 说");`); c.__advance(200);
-  run(c, `__d=[...chatSessions.values()].find(x=>x.ai===1);
+
+test("群:@多人依次发言,后说者提示含先说者,不取消不竞速", () => {
+  const c = load(); onlineAll(c);
+  run(c, `GROUP.on=true;groupSend("@豆包 @Kimi 讨论");`); c.__advance(1000);
+  eq(run(c, `[chatSessions.size,chatSession&&chatSession.ai,GROUP.phase,GROUP.winner]`),
+    [1, 1, "speaking", -1], "只先派豆包,Kimi等候不并行收到");
+  eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").map(x=>x.p.ai)`), [1]);
+  run(c, `handleNativeChat({ai:1,state:"streaming",text:"豆包先说",
+    turnId:chatSession.turnId});`);
+  eq(run(c, `[chatSessions.size,chatSession.ai]`), [1, 1],
+    "先说者流式中不派下一位、更不取消谁");
+  ok(!run(c, `__bridges.some(x=>x.p.action==="chatStop")`), "无竞速取消");
+  run(c, `handleNativeChat({ai:1,state:"done",text:"豆包观点",
+    turnId:chatSession.turnId});`);
+  c.__advance(4000);
+  eq(run(c, `chatSession&&chatSession.ai`), 3, "豆包说完Kimi接着说");
+  ok(run(c, `chatSession.sendText.includes("豆包观点")`),
+    "后说者提示应含先说者的话");
+  ok(run(c, `chatSession.sendText.includes("豆包")`),
+    "后说者提示应标明先说者是谁");
+  run(c, `chatSession.text="Kimi接话";finishSession();`);
+  c.__advance(4000);
+  eq(run(c, `[GROUP.active,GROUP.phase,GROUP.winner,chatSession,
+    GROUP.log.map(x=>x.name)]`),
+    [false, "", -1, null, ["豆包", "Kimi"]]); });
+
+
+test("群:第一位发言失败不上屏,下一位依次继续", () => { const c = load();
+  onlineAll(c);
+  run(c, `GROUP.on=true;groupSend("@豆包 @Kimi 说");`); c.__advance(1000);
+  run(c, `__d=chatSession;
     handleNativeChat({ai:1,state:"error",reason:"network",turnId:__d.turnId});`);
-  eq(run(c, `[__d.row.removed,GROUP.active,chatSessions.size]`), [true, true, 1]);
+  eq(run(c, `[__d.row.removed,GROUP.active,GROUP.log.length]`), [true, true, 0],
+    "失败者气泡不上屏、不进log,轮次继续");
+  c.__advance(4000);
+  eq(run(c, `chatSession&&chatSession.ai`), 3, "Kimi依次接上");
   run(c, `handleNativeChat({ai:3,state:"done",text:"Kimi答",
-    turnId:[...chatSessions.values()][0].turnId});`);
-  eq(run(c, `[GROUP.winner,GROUP.log.map(x=>x.name)]`), [3, ["Kimi"]]); });
-test("群:竞速全失败明示收尾不留空泡", () => { const c = load(); onlineAll(c);
-  run(c, `GROUP.on=true;groupSend("@豆包 @Kimi 说");`); c.__advance(200);
-  run(c, `[...chatSessions.values()].forEach(x=>
-    handleNativeChat({ai:x.ai,state:"error",reason:"network",turnId:x.turnId}));`);
-  eq(run(c, `[GROUP.active,GROUP.phase,chatSessions.size]`), [false, "", 0]);
-  ok(run(c, `__reg["#msgs"].children.some(e=>/都没接上/.test(e.textContent))`)); });
+    turnId:chatSession.turnId});`);
+  c.__advance(4000);
+  eq(run(c, `[GROUP.active,GROUP.phase,GROUP.winner,GROUP.log.map(x=>x.name)]`),
+    [false, "", -1, ["Kimi"]]); });
+
+
+test("群:依次发言全失败明示收尾不留空泡", () => { const c = load(); onlineAll(c);
+  run(c, `GROUP.on=true;groupSend("@豆包 @Kimi 说");`); c.__advance(1000);
+  run(c, `handleNativeChat({ai:1,state:"error",reason:"network",
+    turnId:chatSession.turnId});`);
+  c.__advance(4000);
+  eq(run(c, `chatSession&&chatSession.ai`), 3, "第一位失败后仍派第二位");
+  run(c, `handleNativeChat({ai:3,state:"error",reason:"network",
+    turnId:chatSession.turnId});`);
+  c.__advance(4000);
+  eq(run(c, `[GROUP.active,GROUP.phase,GROUP.winner,chatSessions.size]`),
+    [false, "", -1, 0]);
+  ok(run(c, `__reg["#msgs"].children.some(e=>/都没接上|没接上/.test(e.textContent))`),
+    "全失败应明示收尾"); });
+
+
 test("群:AI互@入队接话且不重复已说", () => { const c = load(); onlineAll(c);
-  run(c, `GROUP.on=true;groupSend("@豆包 说");`); c.__advance(200);
+  run(c, `GROUP.on=true;groupSend("@豆包 说");`); c.__advance(1000);
   run(c, `chatSession.text="我觉得行 @千问 你呢 @豆包";finishSession();`);
-  c.__advance(8000);
-  eq(run(c, `chatSession&&chatSession.ai`), 6); });
+  c.__advance(4000);
+  eq(run(c, `chatSession&&chatSession.ai`), 6, "被AI@的千问入队接话");
+  ok(run(c, `chatSession.sendText.includes("我觉得行")`),
+    "互@接话者提示含@他的人的话");
+  run(c, `chatSession.text="千问答";finishSession();`);
+  c.__advance(4000);
+  eq(run(c, `[GROUP.active,GROUP.log.map(x=>x.name)]`),
+    [false, ["豆包", "千问"]], "自@不重复发言,轮次收尾"); });
+test("群:AI互@链式入队上限5人,超限收尾不无限接龙", () => { const c = load();
+  onlineAll(c);
+  const chain = { 1: "@Kimi", 3: "@千问", 6: "@Gemini", 4: "@ChatGPT",
+    5: "@DeepSeek", 2: "@Muse", 0: "@豆包" };
+  run(c, `GROUP.on=true;groupSend("@豆包 开始");`); c.__advance(1000);
+  const { order } = driveGroup(c,
+    ai => AI_NAMES[ai] + "说完 " + (chain[ai] || "") + " 你接着");
+  const full = order;
+  eq(full[0], 1, "从被@的豆包开始接龙");
+  ok(full.length <= 5,
+    "互@接龙整轮至多5人发言,实际 " + JSON.stringify(full));
+  eq(new Set(full).size, full.length, "互@不重复已说者");
+  eq(run(c, `[GROUP.active,GROUP.phase,GROUP.log.length]`),
+    [false, "", full.length], "到上限后轮次收尾"); });
+
+
 test("群:插话取消旧轮次以最后一条派活", () => { const c = load(); onlineAll(c);
-  run(c, `GROUP.on=true;groupSend("@豆包 第一");`); c.__advance(200);
+  run(c, `GROUP.on=true;groupSend("@豆包 第一");`); c.__advance(1000);
   run(c, `chatSession.text="说一半";groupSend("@Kimi 第二");`);
-  eq(run(c, `chatSession`), null, "插话应打断当前");
-  c.__advance(600);
-  eq(run(c, `[chatSession&&chatSession.ai,GROUP.userText]`), [3, "@Kimi 第二"]);
+  eq(run(c, `chatSession`), null, "插话应打断当前发言");
+  c.__advance(2500);
+  eq(run(c, `[chatSession&&chatSession.ai,GROUP.userText,GROUP.phase]`),
+    [3, "@Kimi 第二", "speaking"]);
   ok(run(c, `GROUP_MEM.some(x=>x.text.includes("说一半"))`), "被打断的半句应进记忆"); });
+
 test("群:同家插话不立刻重派同一家(竞态冷却)", () => { const c = load(); onlineAll(c);
   run(c, `GROUP.on=true;groupSend("@豆包 第一");`); c.__advance(200);
   run(c, `groupSend("@豆包 第二");`); c.__advance(600);
   eq(run(c, `chatSession`), null, "同家停止未确认前不应550ms就重发");
   c.__advance(4000);
   eq(run(c, `chatSession&&chatSession.ai`), 1, "冷却后应正常派活"); });
+
 test("群:连续插话只派最后一条", () => { const c = load(); onlineAll(c);
   run(c, `GROUP.on=true;groupSend("一");groupSend("二");groupSend("@千问 三");`);
-  c.__advance(1000);
-  eq(run(c, `[chatSession&&chatSession.ai,GROUP.userText]`), [6, "@千问 三"]); });
-test("群:startReply失败不静默跳过(明示+记失败+继续下一家)", () => { const c = load(); onlineAll(c);
+  c.__advance(3000);
+  eq(run(c, `[chatSession&&chatSession.ai,GROUP.userText]`), [6, "@千问 三"]);
+  eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").map(x=>x.p.ai)`), [6],
+    "被插话取代的轮次不派活"); });
+
+
+test("群:startReply失败不静默跳过(明示+记失败+继续下一家)", () => {
+  const c = load(); onlineAll(c);
   run(c, `GROUP.on=true;__hasBridge=false;groupSend("@豆包 @Kimi 说");`);
-  c.__advance(200); c.__advance(1000);
-  ok(run(c, `__toasts.length>0||__reg["#msgs"].children.some(e=>/豆包|Kimi|失败/.test(e.textContent))`),
+  c.__advance(4000);
+  ok(run(c, `__toasts.length>0||__reg["#msgs"].children.some(e=>/豆包|Kimi|失败|没接上/.test(e.textContent))`),
     "失败应明示");
-  ok(run(c, `!!GROUP.failedAt[1]`), "失败家应记failedAt冷却"); });
+  ok(run(c, `!!GROUP.failedAt[1]`), "失败家应记failedAt冷却");
+  eq(run(c, `[GROUP.active,GROUP.phase,chatSessions.size]`), [false, "", 0],
+    "依次都派不出去时轮次收尾不卡死"); });
+
+
 test("群:成员中途离线跳过且不卡死全群", () => { const c = load(); onlineAll(c);
-  run(c, `GROUP.on=true;groupSend("@豆包 @Kimi @千问 说");`); c.__advance(200);
-  run(c, `ACCOUNT.ais[3].onlineState=0;
-    __d=[...chatSessions.values()].find(x=>x.ai===1);
-    __d.text="好";finishSession(__d);`);
-  c.__advance(8000);
-  eq(run(c, `chatSession&&chatSession.ai`), 6, "离线Kimi不顺话,千问顺话"); });
-test("群:竞速成员150s看门狗淘汰且停原生防迟到串话", () => { const c = load(); onlineAll(c);
-  run(c, `GROUP.on=true;groupSend("@豆包 @Kimi 说");`); c.__advance(200);
+  run(c, `GROUP.on=true;groupSend("@豆包 @Kimi @千问 说");`); c.__advance(1000);
+  run(c, `chatSession.text="好";finishSession();ACCOUNT.ais[3].onlineState=0;`);
+  c.__advance(4000);
+  eq(run(c, `chatSession&&chatSession.ai`), 6, "离线Kimi跳过,千问依次接上"); });
+
+
+test("群:当前发言者150s看门狗淘汰且停原生,下一位继续", () => { const c = load();
+  onlineAll(c);
+  run(c, `GROUP.on=true;groupSend("@豆包 @Kimi 说");`); c.__advance(1000);
   c.__advance(151000);
-  ok(run(c, `__bridges.some(x=>x.p.action==="chatStop"&&x.p.ai===1)`), "看门狗应chatStop卡死家");
+  ok(run(c, `__bridges.some(x=>x.p.action==="chatStop"&&x.p.ai===1)`),
+    "看门狗应chatStop卡死的当前发言者");
   ok(run(c, `ignoreChatAi.has("g1")`), "卡死家迟到回调应被忽略");
-  eq(run(c, `[GROUP.active,chatSessions.size]`), [false, 0],
-    "竞速全卡死收尾不拖死"); });
+  c.__advance(4000);
+  eq(run(c, `chatSession&&chatSession.ai`), 3,
+    "当前发言者被淘汰后下一位依次发言,不拖死全轮");
+  c.__advance(151000);
+  eq(run(c, `[GROUP.active,GROUP.phase,chatSessions.size]`), [false, "", 0],
+    "依次全卡死收尾不拖死"); });
+
 test("群:停止清队列与pending", () => { const c = load(); onlineAll(c);
   run(c, `GROUP.on=true;groupSend("@豆包 说");stopChat();`);
   c.__advance(2000);
   eq(run(c, `[chatSession,GROUP.active,GROUP.pendingText]`), [null, false, ""]); });
-test("群:停止停全部竞速成员", () => { const c = load(); onlineAll(c);
-  run(c, `GROUP.on=true;groupSend("有人吗");`); c.__advance(200);
+
+test("群:停止只停当前发言者并清掉等候队列", () => { const c = load();
+  onlineAll(c);
+  run(c, `GROUP.on=true;groupSend("@所有人 开会");`); c.__advance(1000);
+  const cur = run(c, `chatSession&&chatSession.ai`);
   run(c, `stopChat();`);
-  eq(run(c, `__bridges.filter(x=>x.p.action==="chatStop").map(x=>x.p.ai).sort()`),
-    [0, 1, 2, 3, 4, 5, 6]);
-  c.__advance(3100);
-  eq(run(c, `[chatSessions.size,GROUP.active]`), [0, false]); });
+  eq(run(c, `__bridges.filter(x=>x.p.action==="chatStop").map(x=>x.p.ai)`),
+    [cur], "依次发言只有一个在生成,只停他");
+  c.__advance(6000);
+  eq(run(c, `[chatSessions.size,GROUP.active,GROUP.phase,
+    __bridges.filter(x=>x.p.action==="chatSend").length]`),
+    [0, false, "", 1], "停止后等候队列不再派活"); });
+
 test("群:排队间隙也能停(停止钮态)", () => { const c = load(); onlineAll(c);
   run(c, `GROUP.on=true;GROUP.active=true;__reg["#chatInput"].value="";syncSendBtn();`);
   ok(run(c, `__reg["#sendBtn"].classList.contains("stop")`), "群排队中应显示停止"); });
+
+test("群:生成结束红色停止钮恢复发送并隐藏", () => { const c = load();
+  onlineAll(c);
+  run(c, `GROUP.on=true;groupSend("@豆包 说");`); c.__advance(1000);
+  ok(run(c, `__reg["#sendBtn"].classList.contains("stop")`), "生成中应显示停止");
+  driveGroup(c);
+  eq(run(c, `[GROUP.active,GROUP.phase,chatSessions.size,
+    __reg["#sendBtn"].classList.contains("stop"),
+    __reg["#sendBtn"].classList.contains("wxShow"),
+    __reg["#sendBtn"].disabled]`), [false,"",0,false,false,true],
+    "整轮结束停止钮不得残留"); });
+
+test("群:无人在线派活失败停止钮不残留", () => { const c = load();
+  onlineAll(c, [0,1,2,3,4,5,6]);
+  run(c, `GROUP.on=true;GROUP.active=true;syncSendBtn();groupSend("有人吗");`);
+  c.__advance(1000);
+  eq(run(c, `[GROUP.active,__reg["#sendBtn"].classList.contains("stop")]`),
+    [false,false]); });
+
+test("群:@所有人全回结束停止钮不残留", () => { const c = load();
+  onlineAll(c, [0,2,3,4,5,6]);
+  run(c, `GROUP.on=true;groupSend("@所有人 开会");`); c.__advance(1000);
+  driveGroup(c);
+  eq(run(c, `[GROUP.active,GROUP.phase,GROUP.log.length,
+    __reg["#sendBtn"].classList.contains("stop"),
+    __reg["#sendBtn"].classList.contains("wxShow")]`),
+    [false,"",1,false,false]); });
+
+test("单聊:生成结束停止钮恢复发送", () => { const c = load(); onlineAll(c);
+  run(c, `startReply("问");`);
+  ok(run(c, `__reg["#sendBtn"].classList.contains("stop")`), "生成中应显示停止");
+  run(c, `handleNativeChat({ai:0,state:"done",text:"答",turnId:chatSession.turnId});`);
+  eq(run(c, `[chatSessions.size,__reg["#sendBtn"].classList.contains("stop")]`),
+    [0,false]); });
 test("并行:单聊生成中切群聊不打断,两边同时回复", () => { const c = load(); onlineAll(c);
   run(c, `startReply("单聊问");__st=chatSession.turnId;setGroupMode(true);
     groupSend("@豆包 群里说");`);
@@ -441,7 +716,7 @@ test("并行:同家非Claude单群同页冲突时群等单聊完再派不跳过"
   eq(run(c, `[chatSessions.size,GROUP.active,!!GROUP.failedAt[1]]`),
     [1, true, false], "同家冲突应等待不失败跳过");
   run(c, `handleNativeChat({ai:1,state:"done",text:"单答",turnId:__st});`);
-  c.__advance(1500);
+  c.__advance(2500);
   eq(run(c, `[chatSession&&chatSession.ai,chatSession&&chatSession._isGroup]`),
     [1, true], "单聊完后群豆包接上"); });
 test("并行:停止只停前台模式不误停另一边", () => { const c = load(); onlineAll(c);
@@ -471,6 +746,43 @@ test("记忆:召回截断不丢最近条目", () => { const c = load();
 test("记忆:清记忆清存储与log", () => { const c = load();
   run(c, `groupMemAdd("用户","秘密");GROUP.log=[{name:"豆包",text:"x"}];groupMemClear();`);
   eq(run(c, `[GROUP_MEM.length,GROUP.log.length,localStorage.getItem(GROUP_MEM_KEY)]`), [0, 0, null]); });
+test("群记录:点开恢复记忆气泡,退出再进不重建不重复", () => { const c = load(); onlineAll(c);
+  run(c, `groupMemAdd("用户","有人吗");groupMemAdd("豆包","在的在的");
+    groupMemAdd("群工具","掷骰子得 3");setGroupMode(true);`);
+  eq(run(c, `__reg["#msgs"].querySelectorAll(".msg.grp").length`), 2);
+  ok(run(c, `__reg["#msgs"].children.some(e=>e.innerHTML.includes("在的在的"))`),
+    "恢复的AI气泡应带原文");
+  const n = run(c, `__reg["#msgs"].children.length`);
+  run(c, `setGroupMode(false);setGroupMode(true);`);
+  eq(run(c, `__reg["#msgs"].querySelectorAll(".msg.grp").length`), 2,
+    "再进群原记录保留不重复恢复");
+  ok(run(c, `__reg["#msgs"].children.length`) <= n + 1,
+    "再进群不刷屏重建(至多退出提示一条)"); });
+test("群记录:单聊清屏/空状态/切AI都不清群气泡", () => { const c = load(); onlineAll(c);
+  run(c, `groupMemAdd("用户","群里的话");groupMemAdd("Kimi","群答复");
+    setGroupMode(true);setGroupMode(false);__grpRow=__reg["#msgs"].querySelector(".msg.grp");`);
+  eq(run(c, `clearChatView()`), true, "清单聊应成功(群气泡不算单聊残留)");
+  eq(run(c, `__reg["#msgs"].querySelector(".msg.grp")===__grpRow`), true,
+    "清屏后群气泡原节点保留");
+  run(c, `showChatEmpty();switchChatAI("doubao");switchChatAI("muse");`);
+  eq(run(c, `__reg["#msgs"].querySelector(".msg.grp")===__grpRow`), true,
+    "空状态/切AI后群气泡原节点保留");
+  ok(!run(c, `JSON.stringify(chatCache).includes("群里的话")`),
+    "群记录不进单聊缓存"); });
+test("群记录:清群记忆连气泡一起清,再进全新", () => { const c = load(); onlineAll(c);
+  run(c, `groupMemAdd("用户","旧话");setGroupMode(true);groupMemClear();`);
+  eq(run(c, `[GROUP_MEM.length,__reg["#msgs"].querySelectorAll(".msg.grp").length]`),
+    [0, 0]);
+  run(c, `setGroupMode(false);setGroupMode(true);`);
+  eq(run(c, `__reg["#msgs"].querySelectorAll(".msg.grp").length`), 0,
+    "清后进群不恢复旧记录"); });
+test("群记录:单聊历史回填保留群节点(源码口径)", () => {
+  const seg = html.slice(html.indexOf("window.__onNativeChatMessages"),
+    html.indexOf("window.__onNativeChatHistory"));
+  ok(seg.includes("detachGroupRows(box)") && seg.includes("reattachGroupRows(box,grpRows)"),
+    "回填重绘#msgs前摘群节点、后挂回");
+  ok(!seg.includes('box.querySelector(".msg")'),
+    "回填判空只看单聊气泡,群气泡不冒充单聊记录"); });
 test("记忆:条数封顶800", () => { const c = load();
   run(c, `for(let i=0;i<820;i++)groupMemAdd("用户","m"+i);`);
   eq(run(c, `GROUP_MEM.length`), 800); });
@@ -500,6 +812,16 @@ test("提示词:含在线名单/记忆/公告且不含离线派活", () => { con
   const p = run(c, `groupPrompt(1,"周末去哪")`);
   ok(p.includes("豆包") && p.includes("文明聊天") && p.includes("爬山") && !p.includes("DeepSeek、"),
     p.slice(0, 200)); });
+
+test("提示词:后说者含先说者姓名与原话,第一位不假装有人说过", () => {
+  const c = load(); onlineAll(c);
+  run(c, `GROUP.log=[{name:"豆包",text:"豆包先说的观点XYZ"}];`);
+  const p2 = run(c, `groupPrompt(3,"讨论",GROUP.log)`);
+  ok(p2.includes("豆包") && p2.includes("豆包先说的观点XYZ"),
+    "第二位提示应含先说者及原话: " + p2.slice(0, 200));
+  run(c, `GROUP.log=[];`);
+  const p1 = run(c, `groupPrompt(1,"讨论",GROUP.log)`);
+  ok(!p1.includes("豆包先说的观点XYZ"), "第一位提示不该有先说者内容"); });
 test("提示词泄漏:整条指令回显被剥离只剩正文", () => { const c = load(); onlineAll(c);
   const sent = run(c, `GROUP.on=true;groupPrompt(1,"你好")`);
   const leaked = sent + "\n我觉得周末爬山不错";
@@ -532,7 +854,7 @@ test("隔离:群消息带grp,单聊消息不带", () => { const c = load();
 test("隔离:CSS群单互斥规则存在", () => {
   ok(html.includes("body:not(.group-on) .msg.grp") && html.includes("body.group-on .msg:not(.grp)")); });
 test("隔离:群Claude发送带group标记,单聊不带", () => { const c = load(); onlineAll(c);
-  run(c, `GROUP.on=true;groupSend("@Muse 你好");`); c.__advance(200);
+  run(c, `GROUP.on=true;groupSend("@Muse 你好");`); c.__advance(1000);
   let p = run(c, `__bridges.filter(x=>x.p.action==="chatSend").pop().p`);
   eq([p.ai, p.group], [0, 1]);
   run(c, `finishSession();GROUP.on=false;startReply("单聊你好",false,null,0);`);
@@ -710,10 +1032,10 @@ test("原生:槽位7映射group标记且回网页ai=0", () => {
 test("原生:排队90s过期有失败回传不静默", () => {
   const m = fs.readFileSync(path.join(root, "src/dualchat/DAWebBridge.m"), "utf8");
   ok(m.includes("排队超90秒") && m.includes("expireQueued443")); });
-test("版本:475不变", () => {
+test("版本:476", () => {
   const y = fs.readFileSync(path.join(root, "cloud/project.yml"), "utf8");
-  ok((y.match(/CURRENT_PROJECT_VERSION: "475"/g) || []).length >= 1 &&
-     !/CURRENT_PROJECT_VERSION: "(?!475")/.test(y)); });
+  ok((y.match(/CURRENT_PROJECT_VERSION: "476"/g) || []).length >= 1 &&
+     !/CURRENT_PROJECT_VERSION: "(?!476")/.test(y)); });
 
 /* ================= ChatGPT 连通实证 ================= */
 test("ChatGPT:已登录但无连通实证(onlineState未知)标离线不派活", () => { const c = load(); onlineAll(c);
@@ -821,14 +1143,14 @@ test("API:群聊成员填API算在线并优先API派活", async () => { const c 
   eq(run(c, `[groupAiOnline(1),groupPickSpeakers("@豆包 在吗")]`), [true, [1]]);
   c.__fetch = sseFetch(['data: {"choices":[{"delta":{"content":"群API答"}}]}\n']);
   run(c, `GROUP.on=true;groupSend("@豆包 在吗");`);
-  c.__advance(300); await flush();
+  c.__advance(1000); await flush();
   eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").length`), 0);
   eq(run(c, `GROUP.log.map(x=>x.name+":"+x.text)`), ["豆包:群API答"]); });
 test("API:群聊API失败回退网页派活", async () => { const c = load(); onlineAll(c);
   setApi(c, "kimi", { key: "k", model: "m1" });
   c.__fetch = async () => { throw new Error("cors"); };
   run(c, `GROUP.on=true;groupSend("@Kimi 说");`);
-  c.__advance(300); await flush();
+  c.__advance(1000); await flush();
   eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").map(x=>x.p.ai)`), [3]); });
 test("API:停止abort且不误停网页", async () => { const c = load();
   setApi(c, "doubao", { key: "k", model: "m1" });
