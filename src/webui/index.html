@@ -1005,7 +1005,7 @@ body.kb-open #sheet[data-kind="aiswitch"]{bottom:calc(var(--floatkb,0px) + 8px);
 .agEmptyAvas{display:flex;justify-content:center}
 .agEmptyAvas img{width:42px;height:42px;border-radius:50%;margin-left:-10px;border:2px solid var(--card)}
 .agEmptyAvas img:first-child{margin-left:0}
-.agComposer{flex:none;margin:4px 12px calc(10px + var(--sab)*.32);
+.agComposer{flex:none;margin:4px 12px calc(84px + var(--sab)*.32); /* 输入栏在 Dock 上方,与单聊同距 */
   border-radius:26px;display:flex;align-items:flex-end;gap:8px;padding:6px}
 .agPlus{width:40px;height:40px;border-radius:50%;flex:none;display:grid;place-items:center;
   background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--acc-d);
@@ -1020,7 +1020,8 @@ body.kb-open #sheet[data-kind="aiswitch"]{bottom:calc(var(--floatkb,0px) + 8px);
   transition:opacity .25s,transform .34s var(--dawn-spring)}
 .agSend.show{opacity:1;transform:none;pointer-events:auto}
 .agSend.stop{background:var(--danger);color:#fff}
-body.api-group-open #tabbar{opacity:0;pointer-events:none;transform:translateY(18px)}
+body.api-group-open #tabbar{z-index:56} /* 群聊保留 Dock:压在群聊房(z55)之上可点;键盘打开时仍按 kb-open 规则让位 */
+body.kb-open .agComposer{margin-bottom:calc(8px + var(--sab)*.32)}
 .aiRow .tick{color:var(--acc);opacity:0;transform:scale(.5);transition:opacity .3s,transform .34s var(--dawn-squash)}.aiRow.on .tick{opacity:1;transform:scale(1)}
 /* muse live avatar */
 .museLive{position:relative}
@@ -3196,7 +3197,7 @@ const P={
  user:'<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.6-3.6 4.3-5.5 7.5-5.5s5.9 1.9 7.5 5.5"/>',
  search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
  bell:'<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.8 1.8H4.2z"/><path d="M10 21a2 2 0 0 0 4 0"/>',
- chev:'<path d="M9 5l7 7-7 7"/>', chevD:'<path d="M5 9l7 7 7-7"/>',
+ chev:'<path d="M9 5l7 7-7 7"/>', chevL:'<path d="M15 5l-7 7 7 7"/>', chevD:'<path d="M5 9l7 7 7-7"/>',
  check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',
  plus:'<path d="M12 5v14M5 12h14"/>',
  up:'<path d="M12 19V5M6 11l6-6 6 6"/>',
@@ -4276,7 +4277,7 @@ function buildTabbar(){
     if(t.center){b.id="tabCenter";
       b.innerHTML=`<span id="centerAvaWrap"><img decoding="async" id="centerAva" class="ai-ava" alt=""></span>`;b.setAttribute("aria-label","Chat");
     }else b.innerHTML=`${ic(t.icon,24)}<span>${t.label}</span>`;
-    b.onclick=()=>go(t.id);
+    b.onclick=()=>{if(typeof API_GROUP!=="undefined"&&API_GROUP.open)closeApiGroup();go(t.id);}; /* 群聊房开着点 Dock:先关房再切屏 */
     bar.appendChild(b);
   });
   syncAIChrome();
@@ -11177,11 +11178,11 @@ function apiGroupClear(){
   toast("群聊记录已清空");}
 function apiGroupExport(){
   if(!API_GROUP.messages.length){toast("还没有群聊记录");return false;}
-  const md="# AI茶话会记忆\n\n"+API_GROUP.messages.map(m=>{
+  const txt="AI茶话会记忆\n\n"+API_GROUP.messages.map(m=>{
     const who=m.role==="user"?"用户":m.role==="ai"?AIS[m.ai].name:"群提示";
-    return "- **"+who+"**："+m.text;}).join("\n")+"\n";
-  return saveDataUrlDownload("AI茶话会记忆.md",
-    "data:text/markdown;charset=utf-8;base64,"+utf8B64(md));}
+    return who+"："+m.text;}).join("\n")+"\n";
+  return saveDataUrlDownload("AI茶话会记忆.txt",
+    "data:text/plain;charset=utf-8;base64,"+utf8B64(txt));}
 function utf8B64(str){const bytes=new TextEncoder().encode(String(str));
   let bin="";for(let i=0;i<bytes.length;i+=8192)
     bin+=String.fromCharCode(...bytes.subarray(i,i+8192));
@@ -11192,7 +11193,7 @@ function saveDataUrlDownload(name,dataUrl){
   toast(ok?"已导出到下载管理："+name:"导出没发出去，请重试");
   return !!ok;}
 
-/* 独立群聊房 UI：不借单聊 #msgs/#inputBar/Dock，
+/* 独立群聊房 UI：不借单聊 #msgs/#inputBar，Dock 保留可点，
    只沿用现有 --acc/--bg/--card/--glass/圆角/头像/气泡材质。 */
 let apiGroupBuilt=false,apiGroupFollow=true;
 function apiGroupEnsureRoom(){
@@ -11202,7 +11203,7 @@ function apiGroupEnsureRoom(){
   room.id="apiGroupRoom";room.setAttribute("aria-label","AI茶话会");
   room.innerHTML=`
     <header class="agHead glass">
-      <button class="agIconBtn" id="agBack" aria-label="退出群聊">${ic("chevL",20)}</button>
+      <button class="agIconBtn" id="agBack" aria-label="返回">${ic("chevL",22)}</button>
       <div class="agTitle"><b>AI茶话会</b><span id="agSub"></span></div>
       <button class="agIconBtn" id="agMenu" aria-label="群聊设置">${ic("sliders",19)}</button>
     </header>

@@ -393,12 +393,16 @@ test("/总结命令保留且不再新增本轮小结",async()=>{const c=load();a
   ok(run(c,`!API_GROUP.messages.some(m=>m.text.includes("本轮小结"))`));});
 test("清空记录",()=>{const c=load();run(c,`apiGroupAddMsg("user","x");apiGroupClear();`);
   eq(run(c,`API_GROUP.messages.length`),0);});
-test("导出走saveMedia且不带密钥",()=>{const c=load();allApi(c);
+test("导出txt纯文本走saveMedia且不带密钥",()=>{const c=load();allApi(c);
   run(c,`apiGroupAddMsg("user","周六爬山");apiGroupExport();`);
   const p=run(c,`__bridges.filter(x=>x.action==="saveMedia").pop()`);
-  eq([p.kind,p.mode,p.name],["file","download","AI茶话会记忆.md"]);
-  const md=Buffer.from(p.url.split(",")[1],"base64").toString("utf8");
-  ok(md.includes("周六爬山")&&!JSON.stringify(p).includes("sk-one"));});
+  eq([p.kind,p.mode,p.name],["file","download","AI茶话会记忆.txt"]);
+  ok(p.url.startsWith("data:text/plain;charset=utf-8;base64,"),p.url.slice(0,48));
+  const txt=Buffer.from(p.url.split(",")[1],"base64").toString("utf8");
+  eq(txt,"AI茶话会记忆\n\n用户：周六爬山\n");
+  ok(!txt.includes("# ")&&!txt.includes("**")&&!txt.startsWith("- "),
+    "导出内容应为纯文本，不带 Markdown 标记");
+  ok(!JSON.stringify(p).includes("sk-one"));});
 test("工具命令本地执行不调用API",async()=>{const c=load();allApi(c);let n=0;
   c.__fetch=async()=>{n++;throw new Error("x");};
   await run(c,`apiGroupSend("/骰子 6")`);
@@ -414,6 +418,15 @@ test("独立群聊房UI沿用现有风格变量",()=>{
     &&html.includes("var(--glass)")&&html.includes("var(--acc)"));
   ok(html.includes('class="agComposer glass"')&&html.includes('class="agHead glass"'));
   ok(!html.includes('id="groupBanner"'));});
+test("群聊房返回按钮可见且保留Dock",()=>{
+  ok(html.includes("chevL:'<path"),"chevL 图标须有定义,否则返回箭头不显示");
+  ok(html.includes('id="agBack" aria-label="返回"')&&html.includes('ic("chevL",22)'));
+  ok(html.includes('room.querySelector("#agBack").onclick=closeApiGroup'));
+  ok(!html.includes("body.api-group-open #tabbar{opacity:0"),"群聊不得隐藏 Dock");
+  ok(html.includes("body.api-group-open #tabbar{z-index:56}"),"Dock 须压在群聊房之上可点");
+  ok(html.includes(".agComposer{flex:none;margin:4px 12px calc(84px"),"群输入栏须在 Dock 上方");
+  ok(html.includes("body.kb-open .agComposer{margin-bottom:calc(8px"),"键盘打开时群输入栏贴键盘");
+  ok(html.includes("API_GROUP.open)closeApiGroup();go(t.id)"),"点 Dock 先关群聊房再切屏");});
 test("旧群引擎代码已删除",()=>{
   for(const bad of ["lorecraft","decideSpeakers","groupPickSpeakers","setGroupMode",
     "groupSend(","GROUP_MEM","groupAiOnline","groupMuse","ids-group-plugins"])

@@ -547,9 +547,9 @@ test("导出:群记忆走原生saveMedia下载管理不走a.download", () => { c
   setApi(c, "doubao", { key: "sk-secret-2", model: "m1" });
   run(c, `apiGroupAddMsg("user","周六爬山");apiGroupExport();`);
   const p = run(c, `__bridges.filter(x=>x.p.action==="saveMedia").pop().p`);
-  eq([p.kind, p.mode, p.name], ["file", "download", "AI茶话会记忆.md"]);
+  eq([p.kind, p.mode, p.name], ["file", "download", "AI茶话会记忆.txt"]);
   const md = Buffer.from(p.url.split(",")[1], "base64").toString("utf8");
-  ok(md.includes("# AI茶话会记忆") && md.includes("周六爬山"), md);
+  ok(md.includes("AI茶话会记忆")&&!md.includes("# AI茶话会记忆") && md.includes("周六爬山"), md);
   ok(!md.includes("sk-secret-2") && !JSON.stringify(p).includes("sk-secret-2"),
     "导出不许带密钥"); });
 
