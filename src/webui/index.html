@@ -957,6 +957,15 @@ body.kb-open #sheet[data-kind="aiswitch"]{bottom:calc(var(--floatkb,0px) + 8px);
 .grpFileRow{display:flex;align-items:center;gap:12px;width:100%;padding:11px 8px;border-radius:14px;text-align:left}
 .grpFileRow .am{flex:1;min-width:0}.grpFileRow b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .grpFileRow span{font-size:12px;color:var(--sub)}
+.grpPoll{margin:10px 16px;padding:12px 14px;border-radius:16px;background:color-mix(in srgb,var(--acc) 10%,var(--card));border:.5px solid color-mix(in srgb,var(--acc) 26%,transparent)}
+.grpPoll b{font-size:14px;display:block;margin-bottom:8px}
+.grpPollOpt{display:flex;justify-content:space-between;align-items:center;width:100%;padding:10px 12px;margin-top:6px;border-radius:12px;background:var(--chip);color:var(--ink);font-size:14px;text-align:left}
+.grpPollOpt em{font-style:normal;font-size:12px;color:var(--sub)}
+.grpPollOpt.on{background:color-mix(in srgb,var(--acc) 22%,transparent);font-weight:700}
+.grpPollTip{display:block;margin-top:8px;font-size:11.5px;color:var(--sub)}
+.grpReact{display:flex;gap:6px;margin-top:7px}
+.grpReact button{border:0;border-radius:999px;padding:3px 9px;font-size:13px;background:color-mix(in srgb,var(--sub) 14%,transparent);color:var(--ink)}
+.grpReact button.on{background:color-mix(in srgb,var(--acc) 26%,transparent)}
 .aiPresence{display:inline-flex;align-items:center;gap:5px;font-weight:700}.aiPresence i{width:8px;height:8px;border-radius:50%;background:#34c759;box-shadow:0 0 0 3px color-mix(in srgb,#34c759 18%,transparent)}.aiPresence.off{color:var(--sub)}.aiPresence.off i{background:#aeaeb2;box-shadow:none}
 .aiRow .tick{color:var(--acc);opacity:0;transform:scale(.5);transition:opacity .3s,transform .34s var(--dawn-squash)}.aiRow.on .tick{opacity:1;transform:scale(1)}
 /* muse live avatar */
@@ -3458,7 +3467,9 @@ window.__onNativeClearPending=p=>{
   settlePendingTerminal("clear",p,msg,keep);
 };
 let ACCOUNT=null; /* __onNativeAccount: {ais:[{idx,known,loggedIn,unread,
-   lastKnown(-1/0/1),lastKnownLoggedIn,lastKnownAt(epoch 秒)}]} */
+   lastKnown(-1/0/1),lastKnownLoggedIn,lastKnownAt(epoch 秒),onlineState}],
+   groupMuse:{known,loggedIn,lastKnown,lastKnownAt,onlineState} 茶话会
+   Muse 第二账号(独立登录态),与 ais[0] 主账号互不影响} */
 let TRAY={n:0,names:[],items:[]};
 let PENDING_LIST=null,pendingSel=new Set(),pendingLoading=false;
 let PENDING_TOTAL=null,pendingShow=200,pendingMoreLoading=false;
@@ -10519,10 +10530,24 @@ function aiOnline(idx){
   if(a&&a.known&&a.loggedIn)return true;
   if(a&&Number(a.onlineState)===1&&Number(a.lastKnown)===1)return true;
   return !!(GROUP.evidence[idx]&&Date.now()-GROUP.evidence[idx]<600000);}
-function aiPresenceHTML(idx){
-  const on=aiOnline(idx);
+/* 茶话会 Muse 只认第二账号(ACCOUNT.groupMuse,独立登录态):
+   未登录/未知/离线一律标离线不参与群聊,绝不回退单聊主账号,
+   避免主账号自发自收。其余成员与单聊在线判定照旧。 */
+function groupMuseAccount(){
+  return ACCOUNT&&ACCOUNT.groupMuse&&typeof ACCOUNT.groupMuse==="object"
+    ?ACCOUNT.groupMuse:null;}
+function groupAiOnline(idx){
+  if(AIS[idx]&&AIS[idx].key!=="muse")return aiOnline(idx);
+  const a=groupMuseAccount();
+  if(a&&Number(a.onlineState)===0)return false;
+  if(GROUP.failedAt[idx]&&Date.now()-GROUP.failedAt[idx]<120000)return false;
+  if(a&&a.known&&a.loggedIn)return true;
+  if(a&&Number(a.onlineState)===1&&Number(a.lastKnown)===1)return true;
+  return !!(GROUP.evidence[idx]&&Date.now()-GROUP.evidence[idx]<600000);}
+function aiPresenceHTML(idx,group=false){
+  const on=group?groupAiOnline(idx):aiOnline(idx);
   return `<span class="aiPresence${on?"":" off"}"><i></i>${on?"在线":"离线"}</span>`;}
-function groupOnlineIdx(){return AIS.map((_,i)=>i).filter(aiOnline);}
+function groupOnlineIdx(){return AIS.map((_,i)=>i).filter(groupAiOnline);}
 /* 群聊记忆文件:本地永久保留不限天数(localStorage,不设过期),
    每条用户/成员发言都记;每家发言时单独把记忆发给它记住上下文,
    跨天重开群聊仍记得。条数封顶防配额爆,旧条目只在超限时挤出。 */
@@ -10536,11 +10561,13 @@ function groupMemAdd(who,text){
   try{localStorage.setItem(GROUP_MEM_KEY,JSON.stringify(GROUP_MEM));}
   catch(e){try{localStorage.setItem(GROUP_MEM_KEY,
     JSON.stringify(GROUP_MEM.slice(-300)));}catch(e2){}}}
-function groupMemText(){
-  if(!GROUP_MEM.length)return "";
-  return GROUP_MEM.slice(-30).map(x=>{
-    const d=new Date(x.t);
-    return "["+(d.getMonth()+1)+"/"+d.getDate()+" "+x.who+"] "+x.text;}).join("\n");}
+function groupMemText(query){
+  return groupMemRecall(query||"");}
+function groupMemClear(){
+  GROUP_MEM=[];GROUP.log=[];
+  try{localStorage.removeItem(GROUP_MEM_KEY);}catch(e){}
+  toast("群记忆已清除，再进群是全新记忆");
+  if(GROUP.on)addNotice("群记忆已清除，成员不再记得之前的群聊");}
 function groupMemExport(){
   const md="# AI茶话会记忆\n\n"+GROUP_MEM.map(x=>{
     const d=new Date(x.t);
@@ -10550,6 +10577,234 @@ function groupMemExport(){
   a.href=URL.createObjectURL(new Blob([md],{type:"text/markdown"}));
   a.download="AI茶话会记忆.md";a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
+/* ===== 群聊插件(本地自写,仅借鉴开源思想,不含第三方代码) =====
+   借鉴:AutoGen SelectorGroupChat 的 candidate/selector 选人(MIT)、
+   SillyTavern lorebook 关键词触发与 talkativeness(AGPL-3.0,只借鉴
+   思想)、mem0 记忆检索(Apache-2.0 思想)、MiniSearch 全文检索
+   (MIT 思想)、MCP 工具声明/NoneBot2 命令插件(MIT/Apache 思想)、
+   emoji-mart 表情回应(MIT 思想)。全部在本文件内自写实现,
+   纯网页层,不动原生桥与单聊链路;每个插件可单独开关。 */
+const GROUP_PLUGINS=[
+ {id:"selector",name:"话题选人",desc:"没@时按话题相关性加权选人,不再纯随机"},
+ {id:"recall",name:"记忆检索",desc:"按当前话题从全部群记忆里召回相关旧话"},
+ {id:"lore",name:"群知识条目",desc:"关键词命中才注入的群设定/背景知识"},
+ {id:"tools",name:"群工具命令",desc:"/投票 /大家投票 /骰子 /抽签 /总结 /插件"},
+ {id:"react",name:"表情回应与共识小结",desc:"气泡下可点表情;一轮结束自动小结各家观点"},
+ {id:"fileparse",name:"群文件解析",desc:"提到群文件时把文本/CSV/JSON 内容发给成员看"}];
+const GROUP_PLUG_KEY="ids-group-plugins-v1";
+let GROUP_PLUG_ON={selector:1,recall:1,lore:1,tools:1,react:1,fileparse:1};
+try{const _p=JSON.parse(localStorage.getItem(GROUP_PLUG_KEY)||"null");
+  if(_p&&typeof _p==="object")GROUP_PLUG_ON={...GROUP_PLUG_ON,..._p};}catch(e){}
+function groupPlugOn(id){return !!GROUP_PLUG_ON[id];}
+function groupPlugSave(){try{localStorage.setItem(GROUP_PLUG_KEY,
+  JSON.stringify(GROUP_PLUG_ON));}catch(e){}}
+/* --- 插件:话题选人(加权随机,保留沉默感) --- */
+const GROUP_AFFINITY={
+ muse:["代码","编程","bug","设计","界面","方案","写作","分析"],
+ doubao:["日常","闲聊","搞笑","段子","生活","推荐","吃什么","玩"],
+ deepseek:["代码","编程","数学","推理","算法","逻辑","计算","技术"],
+ kimi:["长文","文章","总结","阅读","文档","资料","整理","报告"],
+ gemini:["图片","多模态","翻译","英文","国外","谷歌","视频"],
+ chatgpt:["代码","编程","英文","写作","创意","头脑风暴","方案"],
+ qianwen:["中文","诗词","历史","文化","搜索","新闻","国产"]};
+function groupAffinityScore(idx,text){
+  const words=GROUP_AFFINITY[AIS[idx].key]||[];let s=0;
+  for(const w of words)if(text.includes(w))s+=2;
+  return s;}
+/* --- 插件:记忆检索(中文二元组+英文词重叠打分,自写) --- */
+function groupTokens(s){
+  const out=new Set();const t=String(s||"").toLowerCase();
+  (t.match(/[a-z0-9]{2,}/g)||[]).forEach(w=>out.add(w));
+  const han=t.replace(/[^一-鿿]/g,"");
+  for(let i=0;i+1<han.length;i++)out.add(han.slice(i,i+2));
+  return out;}
+function groupMemRecall(query){
+  if(!GROUP_MEM.length)return "";
+  const recent=GROUP_MEM.slice(-10);
+  if(!groupPlugOn("recall")||!query)
+    return GROUP_MEM.slice(-30).map(groupMemLine).join("\n");
+  const q=groupTokens(query);const older=GROUP_MEM.slice(0,-10);
+  const scored=older.map((x,i)=>{const tk=groupTokens(x.text);
+    let s=0;q.forEach(w=>{if(tk.has(w))s++;});
+    return {x,i,s};}).filter(r=>r.s>=2)
+    .sort((a,b)=>b.s-a.s).slice(0,12).sort((a,b)=>a.i-b.i);
+  const picked=[...scored.map(r=>r.x),...recent];
+  return picked.map(groupMemLine).join("\n").slice(0,6000);}
+function groupMemLine(x){const d=new Date(x.t);
+  return "["+(d.getMonth()+1)+"/"+d.getDate()+" "+x.who+"] "+x.text;}
+/* --- 插件:群知识条目(lorebook 思想自写) --- */
+const GROUP_LORE_KEY="ids-group-lore-v1";
+let GROUP_LORE=[];try{const _l=JSON.parse(
+  localStorage.getItem(GROUP_LORE_KEY)||"[]");
+  if(Array.isArray(_l))GROUP_LORE=_l.slice(0,50);}catch(e){}
+function groupLoreSave(){try{localStorage.setItem(GROUP_LORE_KEY,
+  JSON.stringify(GROUP_LORE));}catch(e){}}
+function groupLoreContext(text){
+  if(!groupPlugOn("lore")||!GROUP_LORE.length)return "";
+  const hit=GROUP_LORE.filter(e=>String(e.k||"").split(/[,，、\s]+/)
+    .filter(Boolean).some(k=>text.includes(k)));
+  if(!hit.length)return "";
+  return "群知识条目(与当前话题相关,自然运用,不要复述条目本身)：\n"
+    +hit.slice(0,5).map(e=>"- "+String(e.c||"").slice(0,300)).join("\n")+"\n";}
+/* --- 插件:群文件解析(文本类就地解码,含旧文件) --- */
+function groupFileText(f){
+  if(!f||!f.data)return "";
+  const name=String(f.name||"").toLowerCase();
+  if(!/\.(txt|md|markdown|csv|tsv|json|log|xml|html?|ya?ml|ini|js|ts|py|swift|m|h|c|cpp|java|sh)$/.test(name)
+    &&!/^data:(text\/|application\/json)/.test(f.data))return "";
+  try{const b64=String(f.data).split(",")[1]||"";
+    const bin=atob(b64);const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    return new TextDecoder("utf-8",{fatal:false}).decode(bytes);}
+  catch(e){return "";}}
+function groupFileParsed(f){return !!groupFileText(f);}
+function groupFileSummary(f,text){
+  const name=String(f.name||"").toLowerCase();
+  if(name.endsWith(".csv")||name.endsWith(".tsv")){
+    const rows=text.split(/\r?\n/).filter(Boolean);
+    return "共"+rows.length+"行,表头:"+String(rows[0]||"").slice(0,200);}
+  if(name.endsWith(".json")){try{const o=JSON.parse(text);
+    return Array.isArray(o)?"JSON数组,共"+o.length+"项"
+      :"JSON对象,字段:"+Object.keys(o||{}).slice(0,20).join("、");}
+    catch(e){return "JSON(解析失败,按原文)";}}
+  return "共"+text.length+"字";}
+function groupFileContext(text){
+  if(!groupPlugOn("fileparse")||!GROUP_FILES.length)return "";
+  const mentioned=GROUP_FILES.filter(f=>text.includes(f.name)
+    ||text.includes(String(f.name||"").replace(/\.[^.]+$/,"")));
+  const generic=/群文件|文件里|附件|文档里|表格里/.test(text);
+  const targets=(mentioned.length?mentioned
+    :(generic?GROUP_FILES.slice(0,2):[])).slice(0,2);
+  const parts=[];
+  for(const f of targets){const body=groupFileText(f);
+    if(body)parts.push("《"+f.name+"》("+groupFileSummary(f,body)+"):\n"
+      +body.slice(0,3000));}
+  if(!parts.length)return "";
+  return "群文件内容(用户提到的文件,据此回答,不要复述原文)：\n"
+    +parts.join("\n---\n")+"\n";}
+/* --- 插件:群工具命令与投票 --- */
+function groupPollCard(title,options){
+  const box=$("#msgs");if(!box)return;
+  box.querySelector("#chatEmpty")?.remove();
+  const d=document.createElement("div");d.className="grpPoll";
+  const counts=options.map(()=>0);let mine=-1;
+  const paint=()=>{d.innerHTML=`<b>投票 · ${esc(title)}</b>`
+    +options.map((o,i)=>`<button class="grpPollOpt${mine===i?" on":""}"
+      data-i="${i}"><span>${esc(o)}</span><em>${counts[i]} 票</em></button>`).join("")
+    +`<span class="grpPollTip">点选项投票,可改票</span>`;
+    d.querySelectorAll(".grpPollOpt").forEach(b=>b.onclick=()=>{
+      const i=+b.dataset.i;
+      if(mine>=0)counts[mine]--;mine=i;counts[i]++;paint();});};
+  paint();box.appendChild(d);pinMsgsBottom();
+  groupMemAdd("投票","发起投票「"+title+"」:"+options.join(" / "));}
+function groupToolCommand(text){
+  /* 返回: null=不是命令; ""=已本地处理; 字符串=改写后派活文本 */
+  if(!groupPlugOn("tools"))return null;
+  const m=text.match(/^[\\/／](\S+)\s*([\s\S]*)$/);if(!m)return null;
+  const cmd=m[1],arg=(m[2]||"").trim();
+  if(cmd==="插件"||cmd==="help"){
+    addNotice("群工具:/投票 标题|选项1|选项2 · /大家投票 选项1|选项2"
+      +" · /骰子 · /抽签 名字1 名字2 · /总结 · 插件开关在切换AI页「群聊插件」");
+    return "";}
+  if(cmd==="骰子"||cmd==="dice"){
+    const n=Math.min(100,Math.max(2,parseInt(arg,10)||6));
+    const v=1+Math.floor(Math.random()*n);
+    addNotice("🎲 骰子("+n+"面):"+v);groupMemAdd("群工具","掷骰子得 "+v);
+    return "";}
+  if(cmd==="抽签"||cmd==="抽奖"){
+    const names=arg.split(/[\s,，、|]+/).filter(Boolean);
+    if(names.length<2){addNotice("抽签用法:/抽签 名字1 名字2 名字3");return "";}
+    const win=names[Math.floor(Math.random()*names.length)];
+    addNotice("🎋 抽签结果:"+win);groupMemAdd("群工具","抽签抽中 "+win);
+    return "";}
+  if(cmd==="投票"){
+    const parts=arg.split(/[|｜]/).map(s=>s.trim()).filter(Boolean);
+    if(parts.length<3){addNotice("投票用法:/投票 标题|选项1|选项2");return "";}
+    groupPollCard(parts[0],parts.slice(1,9));return "";}
+  if(cmd==="大家投票"){
+    const opts=arg.split(/[|｜]/).map(s=>s.trim()).filter(Boolean);
+    if(opts.length<2){addNotice("大家投票用法:/大家投票 选项1|选项2");return "";}
+    GROUP._toolHint="插件工具提示:这是一次群投票,选项为:"
+      +opts.map((o,i)=>(i+1)+"."+o).join(" ")+"。请明确说出你投哪一项"
+      +"(写选项原文),再用一句话说理由,不要改选项、不要弃权。\n";
+    return "大家投票:"+opts.join(" / ")+",你们各投一票";}
+  if(cmd==="总结"){
+    const last=GROUP_MEM.slice(-20);
+    if(!last.length){addNotice("还没有群聊记录可总结");return "";}
+    addNotice("群聊小结(最近"+last.length+"条):\n"
+      +last.map(x=>x.who+":"+String(x.text).slice(0,60)).join("\n"));
+    return "";}
+  return null;}
+/* --- 插件:表情回应 + 共识小结 --- */
+const GROUP_REACT_KEY="ids-group-reactions-v1";
+let GROUP_REACT={};try{const _r=JSON.parse(
+  localStorage.getItem(GROUP_REACT_KEY)||"{}");
+  if(_r&&typeof _r==="object")GROUP_REACT=_r;}catch(e){}
+function groupReactHash(s){let h=0;const t=String(s||"");
+  for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;return "r"+h;}
+function groupAddReactions(sess){
+  if(!groupPlugOn("react")||!sess||!sess.bubble||!sess.text)return;
+  if(sess.bubble.querySelector(".grpReact"))return;
+  const key=groupReactHash(AIS[sess.ai].name+sess.text.slice(0,120));
+  const saved=GROUP_REACT[key]||{};
+  const bar=document.createElement("div");bar.className="grpReact";
+  ["👍","❤️","😂","🤔"].forEach(e=>{
+    const b=document.createElement("button");b.type="button";
+    const paint=()=>{b.textContent=e+(saved[e]?" "+saved[e]:"");
+      b.classList.toggle("on",!!saved[e]);};
+    paint();
+    b.onclick=()=>{saved[e]=saved[e]?0:1;GROUP_REACT[key]=saved;
+      const keys=Object.keys(GROUP_REACT);
+      if(keys.length>200)delete GROUP_REACT[keys[0]];
+      try{localStorage.setItem(GROUP_REACT_KEY,
+        JSON.stringify(GROUP_REACT));}catch(err){}
+      paint();};
+    bar.appendChild(b);});
+  sess.bubble.appendChild(bar);}
+function groupRoundSummary(){
+  if(!groupPlugOn("react")||GROUP.log.length<2)return;
+  addNotice("本轮小结:"+GROUP.log.map(x=>x.name+"「"
+    +String(x.text).replace(/\s+/g," ").slice(0,40)+"」").join(" · "));}
+/* --- 插件管理页 --- */
+function openGroupPlugins(){
+  const rows=GROUP_PLUGINS.map(p=>`
+    <button class="aiRow ${groupPlugOn(p.id)?"on":""}" data-plug="${p.id}">
+      <span class="am"><b>${esc(p.name)}</b><span>${esc(p.desc)}</span></span>
+      <span class="tick" style="opacity:1;transform:none">${
+        groupPlugOn(p.id)?ic("check",19):ic("chev",16)}</span></button>`).join("");
+  const loreRows=GROUP_LORE.length?GROUP_LORE.map((e,i)=>`
+    <div class="grpFileRow"><span class="am"><b>${esc(e.k)}</b>
+      <span>${esc(String(e.c||"").slice(0,60))}</span></span>
+      <button class="btn ghost" data-lore-del="${i}"
+        style="padding:7px 12px;color:var(--danger)">删除</button></div>`).join("")
+    :`<p style="font-size:13px;color:var(--sub);margin:6px 2px">暂无知识条目。例:关键词「生日」,内容「用户的生日是…」,群里提到生日时成员会知道。</p>`;
+  const s=showSheet(`<h3>群聊插件</h3>${rows}
+    <h3 style="margin-top:16px">群知识条目</h3>${loreRows}
+    <input id="loreK" placeholder="关键词(多个用逗号分隔)" style="width:100%;
+      border:0;background:var(--chip);border-radius:12px;padding:11px 12px;
+      font-size:14px;color:var(--ink);margin-top:10px">
+    <textarea id="loreC" rows="3" maxlength="600" placeholder="条目内容…"
+      style="width:100%;border:0;background:var(--chip);border-radius:12px;
+      padding:11px 12px;font-size:14px;line-height:1.55;color:var(--ink);
+      resize:none;margin-top:8px"></textarea>
+    <button class="btn" id="loreAdd" style="width:100%;margin-top:10px">添加知识条目</button>
+    <p style="font-size:12px;color:var(--sub);margin:10px 2px 0">
+      群里发 /插件 查看工具命令。插件均为本地运行,不联网、不上传。</p>`,"groupplugins");
+  s.querySelectorAll("[data-plug]").forEach(b=>b.onclick=()=>{
+    const id=b.dataset.plug;GROUP_PLUG_ON[id]=groupPlugOn(id)?0:1;
+    groupPlugSave();openGroupPlugins();
+    toast((GROUP_PLUGINS.find(p=>p.id===id)||{}).name
+      +(groupPlugOn(id)?" 已开启":" 已关闭"));});
+  s.querySelectorAll("[data-lore-del]").forEach(b=>b.onclick=()=>{
+    GROUP_LORE.splice(+b.dataset.loreDel,1);groupLoreSave();
+    openGroupPlugins();});
+  s.querySelector("#loreAdd").onclick=()=>{
+    const k=s.querySelector("#loreK").value.trim();
+    const c=s.querySelector("#loreC").value.trim();
+    if(!k||!c){toast("关键词和内容都要填");return;}
+    if(GROUP_LORE.length>=50){toast("知识条目最多 50 条");return;}
+    GROUP_LORE.unshift({k,c});groupLoreSave();openGroupPlugins();
+    toast("知识条目已添加");};}
 /* 仿QQ群:公告/群文件/上传文件,本地保存 */
 const GROUP_ANN_KEY="ids-group-announce-v1",GROUP_FILES_KEY="ids-group-files-v1";
 let GROUP_ANN="";try{GROUP_ANN=localStorage.getItem(GROUP_ANN_KEY)||"";}catch(e){}
@@ -10588,7 +10843,7 @@ function openGroupFiles(){
   const rows=GROUP_FILES.length?GROUP_FILES.map((f,i)=>`
     <div class="grpFileRow">${ic("doc",22)}
       <span class="am"><b>${esc(f.name)}</b>
-      <span>${fmtFileSize(f.size)} · ${esc(f.who||"用户")} · ${new Date(f.t).toLocaleDateString()}</span></span>
+      <span>${fmtFileSize(f.size)} · ${esc(f.who||"用户")} · ${new Date(f.t).toLocaleDateString()}${groupPlugOn("fileparse")&&groupFileParsed(f)?" · 已解析,群里提到可读":""}</span></span>
       <button class="btn ghost" data-gf-dl="${i}" style="padding:7px 12px">下载</button>
       <button class="btn ghost" data-gf-del="${i}" style="padding:7px 12px;color:var(--danger)">删除</button>
     </div>`).join("")
@@ -10626,25 +10881,31 @@ function groupMentions(text,onlineOnly=true){
   const out=[];
   AIS.forEach((a,i)=>{if(text.includes("@"+a.name))out.push(i);});
   if(/@所有人|@全体|@大家/.test(text))
-    return AIS.map((_,i)=>i).filter(i=>!onlineOnly||aiOnline(i));
-  return onlineOnly?out.filter(aiOnline):out;}
+    return AIS.map((_,i)=>i).filter(i=>!onlineOnly||groupAiOnline(i));
+  return onlineOnly?out.filter(groupAiOnline):out;}
 function groupPickSpeakers(text){
   const mentioned=groupMentions(text);
   if(mentioned.length)return mentioned;
-  const pool=groupOnlineIdx().sort(()=>Math.random()-.5);
+  /* 只@离线成员:不随机派人顶替,空队列走明示路径 */
+  if(groupMentions(text,false).length)return [];
+  const pool=groupOnlineIdx().map(i=>({i,
+    w:Math.random()+(groupPlugOn("selector")?groupAffinityScore(i,text)*0.9:0)}))
+    .sort((a,b)=>b.w-a.w).map(x=>x.i);
   const r=Math.random();
   const n=r<.28?1:r<.78?2:3; /* 多数2家接话,偶尔1家或3家,其余沉默 */
   return pool.slice(0,n);}
 function groupPrompt(ai,text){
   const me=AIS[ai].name;
   const prev=GROUP.log.map(x=>x.name+"："+x.text.slice(0,400)).join("\n");
-  const mem=groupMemText();
+  const mem=groupMemText(text);
   const onlineNames=groupOnlineIdx().map(i=>AIS[i].name);
   return "【群聊】你正在一个群聊里,当前在线成员："
     +(onlineNames.length?onlineNames.join("、"):me)+"。你是其中的「"+me+"」。"
     +"离线成员不在场,不要@离线成员。\n"
     +(GROUP_ANN.trim()?"群公告：「"+GROUP_ANN.trim()+"」，聊天时遵守公告。\n":"")
     +(mem?"以下是群聊记忆(以前聊过的内容,一直保留,请记住并自然延续,不要复述记忆本身)：\n"+mem+"\n":"")
+    +groupLoreContext(text)+groupFileContext(text)
+    +(GROUP._toolHint||"")
     +"用户在群里说：「"+text+"」\n"
     +(prev?"前面已经有人回了：\n"+prev+"\n":"")
     +"只聊群里正在聊的话题：紧扣用户这条和前面成员的话接话,可以回应用户、"
@@ -10658,7 +10919,7 @@ function groupPrompt(ai,text){
 function groupNext(round=GROUP.round){
   if(!GROUP.on||chatSession||round!==GROUP.round)return;
   let ai=GROUP.queue.shift();
-  while(ai!=null&&!aiOnline(ai))ai=GROUP.queue.shift();
+  while(ai!=null&&!groupAiOnline(ai))ai=GROUP.queue.shift();
   if(ai==null){GROUP.active=false;return;}
   if(!startReply(groupPrompt(ai,GROUP.userText),false,null,ai)){
     GROUP.timer=setTimeout(()=>groupNext(round),300);return;}
@@ -10681,7 +10942,7 @@ function groupInterruptCurrent(){
     finalizeBubbleText(sess,()=>addCopyAct(sess.bubble,sess.text));}
   else if(sess.mdEl)sess.mdEl.textContent="被你的插话打断";
   ignoreChatAi.add(sess.ai);lastStopAt[sess.ai]=Date.now();
-  bridge({action:"chatStop",ai:sess.ai},{quiet:true});
+  bridge({action:"chatStop",ai:sess.ai,...(sess.groupMuse?{group:1}:{})},{quiet:true});
   chatSession=null;setThinking(false);}
 function groupStartRound(text){
   GROUP.pendingText="";GROUP.userText=text;GROUP.log=[];
@@ -10697,6 +10958,10 @@ function groupStartRound(text){
     return;}
   groupNext(GROUP.round);}
 function groupSend(text){
+  const toolOut=groupToolCommand(text);
+  if(toolOut==="")return; /* 本地命令已处理,不派活 */
+  if(toolOut)text=toolOut; /* 改写派活(如大家投票),提示在 _toolHint */
+  else GROUP._toolHint="";
   groupMemAdd("用户",text);
   bridge({action:"accountInfo"},{quiet:true}); /* 派活前刷新在线态 */
   const interrupting=!!(chatSession||GROUP.active||GROUP.pendingText);
@@ -10711,7 +10976,8 @@ function groupSend(text){
 function groupAfterReply(sess){
   if(!GROUP.on||!sess||sess.groupRound!==GROUP.round)return;
   if(sess.text){GROUP.evidence[sess.ai]=Date.now();delete GROUP.failedAt[sess.ai];
-    GROUP.log.push({name:AIS[sess.ai].name,text:sess.text});groupMemAdd(AIS[sess.ai].name,sess.text);}
+    GROUP.log.push({name:AIS[sess.ai].name,text:sess.text});groupMemAdd(AIS[sess.ai].name,sess.text);
+    groupAddReactions(sess);}
   else if(sess._groupFailed)GROUP.failedAt[sess.ai]=Date.now();
   const spoken=new Set(GROUP.log.map(x=>x.name));
   /* AI互@:回复里@了谁,谁入队接话(本轮没说过、上限5人防无限聊) */
@@ -10725,19 +10991,21 @@ function groupAfterReply(sess){
     const silent=groupOnlineIdx().filter(i=>!spoken.has(AIS[i].name));
     if(silent.length){GROUP._chimed=true;
       GROUP.queue.push(silent[Math.floor(Math.random()*silent.length)]);}}
-  GROUP.queue=GROUP.queue.filter(aiOnline);
+  GROUP.queue=GROUP.queue.filter(groupAiOnline);
   if(GROUP.queue.length){
     clearTimeout(GROUP.timer);const round=GROUP.round;
     GROUP.timer=setTimeout(()=>groupNext(round),700+Math.random()*1400);}
-  else GROUP.active=false;}
+  else{GROUP.active=false;groupRoundSummary();}}
 function setGroupMode(on){
   GROUP.on=!!on;GROUP.queue=[];GROUP.active=false;GROUP.pendingText="";
   GROUP.round++;clearTimeout(GROUP.timer);clearTimeout(GROUP._wd);
   clearTimeout(GROUP.pendingTimer);
-  if(GROUP.on)bridge({action:"accountInfo"},{quiet:true});
+  bridge({action:"groupMode",on:GROUP.on?1:0},{quiet:true});
+  if(GROUP.on)bridge({action:"accountInfo"},{quiet:true,force:true});
   document.body.classList.toggle("group-on",GROUP.on);
   syncGroupBanner();syncChatHead();
-  if(GROUP.on)addNotice("已拉起AI茶话会：只有在线成员参与，@谁谁回；别人说话时你随时可插话");
+  if(GROUP.on)addNotice("已拉起AI茶话会：只有在线成员参与，@谁谁回；别人说话时你随时可插话"
+    +(groupAiOnline(0)?"":"。Muse 茶话会账号未登录，当前离线不参与，可在切换 AI 页登录第二账号"));
   else addNotice("已退出群聊，回到与 "+curAI().name+" 单聊");}
 function sendChat(){
   if(pendingChatOp&&(pendingChatOp.kind==="new"||pendingChatOp.kind==="clear")){
@@ -10808,6 +11076,7 @@ function startReply(text,useTray=false,rollback=null,aiOverride=null){
     <div>${GROUP.on?`<div class="grpName">${esc(AIS[sessAi].name)}</div>`:""}<div class="bubble"><div class="md"></div><div class="typing"><i></i><i></i><i></i></div></div></div>`;
   box.appendChild(d);animateMsgIn(d,"ai");followAgain();
   chatSession={ai:sessAi,userText:text,text:"",think:"",shown:0,row:d,prevFinal,startedAt:Date.now(),
+    groupMuse:!!(GROUP.on&&AIS[sessAi].key==="muse"), /* 群聊Muse走第二账号,单聊不带此标记 */
     lastIncAt:Date.now(),hadTray:!!useTray,bubble:d.querySelector(".bubble"),
     mdEl:d.querySelector(".md"),
     turnId:"t"+Date.now().toString(36)+"-"+(++chatTurnSeq)};
@@ -10822,6 +11091,7 @@ function startReply(text,useTray=false,rollback=null,aiOverride=null){
      只走 trayAddText 的 kind=idlib。turnId 供回调验轮次。 */
   const payload={action:"chatSend",ai:chatSession.ai,text:sendText,
     turnId:chatSession.turnId,isIdList:0,preserveText:1};
+  if(chatSession.groupMuse)payload.group=1;
   if(useTray)payload.useTray=1;
   if(!bridge(payload,{quiet:true})){
     const sess=chatSession;
@@ -10887,6 +11157,7 @@ function chatRetryPayload(sess){
   const p={action:"chatRetry",ai:sess.ai,
     text:sess.sendText||sess.userText,turnId:sess.turnId||"",
     isIdList:0,preserveText:1};
+  if(sess.groupMuse)p.group=1;
   if(sess.hadTray)p.useTray=1;
   return p;}
 /* build422 卡住入口 DawnUI:原因文案+停止/重试/查看登录层;
@@ -10918,7 +11189,8 @@ function addStalled(sess,reason,level){
     toast("已重新抓取回复，不会重复发送");
     glideFollow();};
   box.querySelector('[data-st="login"]').onclick=()=>
-    bridge({action:"chatLogin",ai:sess.ai},{preview:"需在 App 内登录"});
+    bridge({action:"chatLogin",ai:sess.ai,...(sess.groupMuse?{group:1}:{})},
+      {preview:"需在 App 内登录"});
   box.querySelector('[data-st="stop"]').onclick=()=>stopChat();
   sess.bubble.appendChild(box);
   glideFollow();
@@ -10973,7 +11245,7 @@ function stopChat(){
   sess.stopped=true;sess.stopPending=true;sess._stopSettled=false;
   lastStopAt[sess.ai]=Date.now();
   toast("正在停止…");
-  bridge({action:"chatStop",ai:sess.ai},{quiet:true});
+  bridge({action:"chatStop",ai:sess.ai,...(sess.groupMuse?{group:1}:{})},{quiet:true});
   sess._stopTimer=setTimeout(()=>settleStopChat(sess,false),3000);
 }
 /* 原生流式回调 build422:thinking 思考增量 / streaming 正文+附件
@@ -11010,8 +11282,8 @@ function guardChatText(sess,text,think){
   const sent=sess&&sess.sendText;
   if(sent&&sent!==sess.userText){t=stripPrefixSeg(t,sent,8);
     t=stripPrefixSeg(t,sent,8);}
-  if(GROUP.on&&/【群聊】|群聊记忆|当前在线成员|只聊群里正在聊/.test(t)){
-    t=t.split("\n").filter(line=>!/【群聊】|当前在线成员|离线成员不在场|群聊记忆\(以前聊过|用户在群里说|前面已经有人回了|只聊群里正在聊的话题|简短口语化,几句话以内|AI之间可以接话：想让/.test(line)).join("\n").trim();}
+  if(GROUP.on&&/【群聊】|群聊记忆|当前在线成员|只聊群里正在聊|群知识条目|群文件内容|插件工具提示/.test(t)){
+    t=t.split("\n").filter(line=>!/【群聊】|当前在线成员|离线成员不在场|群聊记忆\(以前聊过|用户在群里说|前面已经有人回了|只聊群里正在聊的话题|简短口语化,几句话以内|AI之间可以接话：想让|群知识条目|群文件内容|插件工具提示|群公告：「|聊天时遵守公告/.test(line)).join("\n").trim();}
   return t;
 }
 /* 发送定案失败:reason 映射明示+是否可重试。send-failed/queue-full/
@@ -11145,6 +11417,7 @@ function handleNativeChat(p){
     const resend={action:"chatSend",ai:sess.ai,
       text:sess.sendText||sess.userText,turnId:sess.turnId||"",
       isIdList:0,preserveText:1};
+    if(sess.groupMuse)resend.group=1;
     if(sess.hadTray)resend.useTray=1;
     if(!bridge(resend,{quiet:true})){
       const err=document.createElement("div");err.className="errLine";
@@ -11208,8 +11481,8 @@ function addRetry(sess,reason){
       addRetry(sess);finishSession();}
     glideFollow();};
   const lb=wrap.querySelector('[data-rt="login"]');
-  if(lb)lb.onclick=()=>bridge({action:"chatLogin",ai:sess.ai},
-    {preview:"需在 App 内登录"});
+  if(lb)lb.onclick=()=>bridge({action:"chatLogin",ai:sess.ai,
+    ...(sess.groupMuse?{group:1}:{})},{preview:"需在 App 内登录"});
   sess.bubble.appendChild(wrap);
 }
 /* 缓存恢复后的重试按钮:原 sess 已丢,从气泡重建会话走同一
@@ -11590,8 +11863,8 @@ function fmtLastKnownAt(sec){
   return (d.getFullYear()!==now.getFullYear()?d.getFullYear()+"年":"")+
     (d.getMonth()+1)+"月"+d.getDate()+"日 "+hm;
 }
-function loginStatusText(idx){
-  const a=accountOf(idx);
+function loginStatusText(idx,acct){
+  const a=acct!==undefined?acct:accountOf(idx);
   if(a&&a.known)return a.loggedIn?"已登录":"未登录 · 点按登录";
   /* 当前态未知:只报上次已知+时间+确认中,不冒充当前已登录;
      lastKnown -1/缺失=从没确认过,照旧未知。确认后 known 真值覆盖。 */
@@ -11689,6 +11962,11 @@ function openAISheet(refresh=true){
       <span class="grpAvas">${AIS.slice(0,4).map(a=>`<img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt="">`).join("")}</span>
       <span class="am"><b>AI茶话会</b><span>${GROUP.on?"群聊中 · 点此退出":"拉群聊 · 仅在线成员参与"} · ${groupOnlineIdx().length} 人在线</span></span>
       <span class="tick">${ic("check",19)}</span></button>
+    <button class="aiRow" id="groupMuseRow">
+      <span class="museLive" style="position:relative;display:block">
+      <img loading="lazy" decoding="async" class="ai-ava" src="${AIS[0].img}" alt=""></span>
+      <span class="am"><b>Muse 茶话会账号 ${aiPresenceHTML(0,true)}</b><span>群聊专用第二账号 · ${esc(loginStatusText(0,groupMuseAccount()))} · 点按登录</span></span>
+      <span class="chev">${ic("chev",16)}</span></button>
     ${AIS.map((a,i)=>`<button class="aiRow ${a.key===state.ai?"on":""}" data-ai="${a.key}">
       <span class="${a.key==="muse"?"museLive":""}" style="position:relative;display:block">
       <img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt=""></span>
@@ -11700,22 +11978,37 @@ function openAISheet(refresh=true){
     <button class="aiRow" id="groupFilesRow">
       <span class="am"><b>群文件</b><span>${GROUP_FILES.length} 个文件 · 上传/下载</span></span>
       <span class="tick" style="opacity:1;transform:none">${ic("doc",19)}</span></button>
+    <button class="aiRow" id="groupPlugRow">
+      <span class="am"><b>群聊插件</b><span>${GROUP_PLUGINS.filter(p=>groupPlugOn(p.id)).length}/${GROUP_PLUGINS.length} 个开启 · 选人/记忆/知识/工具/表情/文件解析</span></span>
+      <span class="tick" style="opacity:1;transform:none">${ic("spark",19)}</span></button>
     <button class="aiRow" id="groupMemRow">
       <span class="am"><b>群聊记忆文件</b><span>已记 ${GROUP_MEM.length} 条 · 永久保留，点此导出</span></span>
       <span class="tick" style="opacity:1;transform:none">${ic("doc",19)}</span></button>
+    <button class="aiRow" id="groupMemClearRow">
+      <span class="am"><b>一键清除群记忆</b><span>清掉全部 ${GROUP_MEM.length} 条 · 再进群全新记忆</span></span>
+      <span class="tick" style="opacity:1;transform:none">${ic("trash",19)}</span></button>
 `,"aiswitch");
+  s.querySelector("#groupPlugRow").onclick=openGroupPlugins;
   s.querySelector("#groupAnnRow").onclick=openGroupAnnounce;
   s.querySelector("#groupFilesRow").onclick=openGroupFiles;
+  s.querySelector("#groupMemClearRow").onclick=()=>{
+    if(!GROUP_MEM.length){toast("群记忆已经是空的");return;}
+    if(confirm("清除全部群记忆？再进群将是全新记忆，成员不再记得之前的群聊。")){
+      groupMemClear();closeOverlays();}};
   s.querySelector("#groupMemRow").onclick=()=>{
     if(!GROUP_MEM.length){toast("还没有群聊记忆，先拉群聊几句");return;}
     groupMemExport();toast("群聊记忆文件已导出");};
   s.querySelector("#groupRow").onclick=()=>{
     if(chatSession){toast("正在回复，先停止再切换");return;}
     closeOverlays();setGroupMode(!GROUP.on);};
+  s.querySelector("#groupMuseRow").onclick=()=>
+    bridge({action:"chatLogin",ai:0,group:1},
+      {preview:"需在 App 内登录茶话会账号"});
   s.querySelectorAll("[data-ai]").forEach(b=>b.onclick=()=>{
     if(GROUP.on){if(chatSession){toast("正在回复，先停止再切换 AI");return;}
       GROUP.on=false;GROUP.queue=[];clearTimeout(GROUP.timer);
-      document.body.classList.remove("group-on");}
+      bridge({action:"groupMode",on:0},{quiet:true});
+      document.body.classList.remove("group-on");syncGroupBanner();}
     if(b.dataset.ai===state.ai){closeOverlays();syncChatHead();return;}
     if(chatSession){toast("正在回复，先停止再切换 AI");return;}
     switchChatAI(b.dataset.ai);closeOverlays();
