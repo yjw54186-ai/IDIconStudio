@@ -952,6 +952,12 @@ body.kb-open #sheet[data-kind="aiswitch"]{bottom:calc(var(--floatkb,0px) + 8px);
 .msg .grpName{font-size:11.5px;font-weight:700;color:var(--sub);margin:0 0 3px 2px}
 .aiRow img{width:40px;height:40px}
 .aiRow .am{flex:1}.aiRow b{font-size:15px;display:block}.aiRow span{font-size:12px;color:var(--sub)}
+#groupBanner{display:none;margin:8px 16px 0;padding:10px 14px;border-radius:16px;background:color-mix(in srgb,var(--acc) 14%,var(--card));border:.5px solid color-mix(in srgb,var(--acc) 30%,transparent);font-size:13px;line-height:1.45;text-align:left;width:calc(100% - 32px)}
+#groupBanner.show{display:block}#groupBanner b{color:var(--acc-d)}
+.grpFileRow{display:flex;align-items:center;gap:12px;width:100%;padding:11px 8px;border-radius:14px;text-align:left}
+.grpFileRow .am{flex:1;min-width:0}.grpFileRow b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grpFileRow span{font-size:12px;color:var(--sub)}
+.aiPresence{display:inline-flex;align-items:center;gap:5px;font-weight:700}.aiPresence i{width:8px;height:8px;border-radius:50%;background:#34c759;box-shadow:0 0 0 3px color-mix(in srgb,#34c759 18%,transparent)}.aiPresence.off{color:var(--sub)}.aiPresence.off i{background:#aeaeb2;box-shadow:none}
 .aiRow .tick{color:var(--acc);opacity:0;transform:scale(.5);transition:opacity .3s,transform .34s var(--dawn-squash)}.aiRow.on .tick{opacity:1;transform:scale(1)}
 /* muse live avatar */
 .museLive{position:relative}
@@ -8741,6 +8747,7 @@ function renderChat(){
       <button class="labBtn" id="chatSetBtn" aria-label="工具">${ic("sliders",17)}工具</button>
     </span>
   </div>
+  <button id="groupBanner" type="button"></button>
   <div id="msgs"></div>
   <button id="chatBackBottom" aria-label="回到底部"><span class="bbTxt">回到底部</span><svg class="bbV" viewBox="0 0 17 10" fill="none" aria-hidden="true"><path d="M1.5 1.5 L8.5 8.5 L15.5 1.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <div id="chatFloat">
@@ -8788,7 +8795,9 @@ function renderChat(){
     if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendChat();}};
   /* build417 发送不收键盘:点发送不夺输入框焦点(DawnUI) */
   send.addEventListener("pointerdown",e=>e.preventDefault());
-  send.onclick=()=>chatSession?stopChat():sendChat();
+  send.onclick=()=>{
+    const hasContent=input.value.trim()||TRAY.n>0;
+    if(chatSession&&!(GROUP.on&&hasContent))stopChat();else sendChat();};
   /* build424 快捷栏不闪键盘(DawnUI):根因=＋/快捷磁贴/子页按钮
      没防夺焦点,点按先 blur 输入框键盘收起,动作里再 focus
      (快捷短语填入等)或面板高度动画又把键盘顶回,收-弹闪一下;
@@ -8915,7 +8924,7 @@ function syncHeadRSize(){
 function syncChatHead(){
   const b=$("#aiSwitch");if(!b)return;const ai=curAI();
   b.innerHTML=GROUP.on
-    ?`<span class="grpAvas" style="display:flex">${AIS.slice(0,3).map((a,gi)=>`<img decoding="async" class="ai-ava" src="${a.img}" alt="" style="width:26px;height:26px;border-radius:50%;margin-left:${gi?-8:0}px;border:2px solid var(--card)">`).join("")}</span><b>七AI群聊</b>${ic("chevD",15)}`
+    ?`<span class="grpAvas" style="display:flex">${AIS.slice(0,3).map((a,gi)=>`<img decoding="async" class="ai-ava" src="${a.img}" alt="" style="width:26px;height:26px;border-radius:50%;margin-left:${gi?-8:0}px;border:2px solid var(--card)">`).join("")}</span><b>AI茶话会</b>${ic("chevD",15)}`
     :`<span class="${ai.key==="muse"?"museLive":""}" style="position:relative;display:block">
     <img decoding="async" class="ai-ava" src="${ai.img}" alt=""></span><b>${esc(ai.name)}</b>${ic("chevD",15)}`;
   syncHeadRSize();
@@ -10461,11 +10470,13 @@ function addNotice(text){
 function syncSendBtn(){
   const btn=$("#sendBtn"),input=$("#chatInput");if(!btn)return;
   if(typeof wxSyncBar==="function")wxSyncBar();
-  if(chatSession){btn.disabled=false;btn.classList.add("stop");
+  const hasContent=!!((input&&input.value.replace(/[\u200b\u200c\u200d\ufeff]/g,"").trim())||TRAY.n>0);
+  if(chatSession&&!(document.body.classList.contains("group-on")&&hasContent)){
+    btn.disabled=false;btn.classList.add("stop");
     btn.innerHTML=ic("stop",16);btn.setAttribute("aria-label","停止生成");}
   else{btn.classList.remove("stop");btn.innerHTML=ic("up",18);
     btn.setAttribute("aria-label","发送");
-    btn.disabled=!((input&&input.value.replace(/[\u200b\u200c\u200d\ufeff]/g,"").trim())||TRAY.n>0);}
+    btn.disabled=!hasContent;}
 }
 function setThinking(v){
   state.thinking=v;syncAIChrome();syncChatHead();syncSendBtn();
@@ -10492,11 +10503,26 @@ function burst(x,y,n=16,spread=64){
 }
 let chatTurnSeq=0;
 
-/* ===== 七AI群聊:当前聊天界面发消息,轮流接话 =====
+/* ===== AI茶话会:当前聊天界面发消息,轮流接话 =====
    @谁谁必回;没@按话题随机抽1-3家接话,其余沉默像真人群聊。
    逐个顺序发言(单会话引擎),每家带上文(用户原话+前面已回),
    随机间隔像打字先后;停止清队列。 */
-const GROUP={on:false,queue:[],userText:"",log:[],timer:0};
+const GROUP={on:false,queue:[],userText:"",log:[],timer:0,round:0,
+  pendingText:"",pendingTimer:0,evidence:{},failedAt:{}};
+/* 在线口径:原生确认已登录且页面没掉线;或页面可达+上次已登录;
+   或近10分钟真回复成功。连不上(onlineState=0)/未登录/未知一律离线,
+   离线成员不参与群聊、不被@派活、不顺话。 */
+function aiOnline(idx){
+  const a=typeof accountOf==="function"?accountOf(idx):null;
+  if(a&&Number(a.onlineState)===0)return false;
+  if(GROUP.failedAt[idx]&&Date.now()-GROUP.failedAt[idx]<120000)return false;
+  if(a&&a.known&&a.loggedIn)return true;
+  if(a&&Number(a.onlineState)===1&&Number(a.lastKnown)===1)return true;
+  return !!(GROUP.evidence[idx]&&Date.now()-GROUP.evidence[idx]<600000);}
+function aiPresenceHTML(idx){
+  const on=aiOnline(idx);
+  return `<span class="aiPresence${on?"":" off"}"><i></i>${on?"在线":"离线"}</span>`;}
+function groupOnlineIdx(){return AIS.map((_,i)=>i).filter(aiOnline);}
 /* 群聊记忆文件:本地永久保留不限天数(localStorage,不设过期),
    每条用户/成员发言都记;每家发言时单独把记忆发给它记住上下文,
    跨天重开群聊仍记得。条数封顶防配额爆,旧条目只在超限时挤出。 */
@@ -10516,23 +10542,96 @@ function groupMemText(){
     const d=new Date(x.t);
     return "["+(d.getMonth()+1)+"/"+d.getDate()+" "+x.who+"] "+x.text;}).join("\n");}
 function groupMemExport(){
-  const md="# 七AI群聊记忆\n\n"+GROUP_MEM.map(x=>{
+  const md="# AI茶话会记忆\n\n"+GROUP_MEM.map(x=>{
     const d=new Date(x.t);
     return "- "+d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate()
       +" "+x.who+"："+x.text;}).join("\n")+"\n";
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([md],{type:"text/markdown"}));
-  a.download="七AI群聊记忆.md";a.click();
+  a.download="AI茶话会记忆.md";a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
-function groupMentions(text){
+/* 仿QQ群:公告/群文件/上传文件,本地保存 */
+const GROUP_ANN_KEY="ids-group-announce-v1",GROUP_FILES_KEY="ids-group-files-v1";
+let GROUP_ANN="";try{GROUP_ANN=localStorage.getItem(GROUP_ANN_KEY)||"";}catch(e){}
+let GROUP_FILES=[];try{const _f=JSON.parse(localStorage.getItem(GROUP_FILES_KEY)||"[]");
+  if(Array.isArray(_f))GROUP_FILES=_f;}catch(e){}
+function groupFilesSave(){
+  try{localStorage.setItem(GROUP_FILES_KEY,JSON.stringify(GROUP_FILES));return true;}
+  catch(e){return false;}}
+function fmtFileSize(n){n=Number(n)||0;
+  return n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";}
+function syncGroupBanner(){
+  const b=$("#groupBanner");if(!b)return;
+  const show=GROUP.on&&!!GROUP_ANN.trim();
+  b.classList.toggle("show",show);
+  if(show)b.innerHTML=`<b>群公告</b>　${esc(GROUP_ANN.trim())}`;
+  b.onclick=()=>openGroupAnnounce();}
+function openGroupAnnounce(){
+  const s=showSheet(`<h3>群公告</h3>
+    <p style="font-size:13px;line-height:1.65;color:var(--sub);margin:0 0 10px">
+      公告会置顶显示在 AI茶话会聊天界面，成员发言时会知道公告内容。</p>
+    <textarea id="grpAnnText" rows="5" maxlength="500" placeholder="写一条群公告…"
+      style="width:100%;border:0;background:var(--chip);border-radius:14px;padding:12px;
+      font-size:15px;line-height:1.6;color:var(--ink);resize:none">${esc(GROUP_ANN)}</textarea>
+    <div class="confirmBtns" style="margin-top:12px">
+      <button class="btn ghost" id="grpAnnClear">清空公告</button>
+      <button class="btn" id="grpAnnSave">发布公告</button></div>`,"groupann");
+  s.querySelector("#grpAnnSave").onclick=()=>{
+    GROUP_ANN=s.querySelector("#grpAnnText").value.trim();
+    try{localStorage.setItem(GROUP_ANN_KEY,GROUP_ANN);}catch(e){}
+    syncGroupBanner();closeOverlays();
+    if(GROUP_ANN){addNotice("群公告："+GROUP_ANN);groupMemAdd("群公告",GROUP_ANN);}
+    toast(GROUP_ANN?"群公告已发布":"群公告已清空");};
+  s.querySelector("#grpAnnClear").onclick=()=>{
+    s.querySelector("#grpAnnText").value="";};}
+function openGroupFiles(){
+  const rows=GROUP_FILES.length?GROUP_FILES.map((f,i)=>`
+    <div class="grpFileRow">${ic("doc",22)}
+      <span class="am"><b>${esc(f.name)}</b>
+      <span>${fmtFileSize(f.size)} · ${esc(f.who||"用户")} · ${new Date(f.t).toLocaleDateString()}</span></span>
+      <button class="btn ghost" data-gf-dl="${i}" style="padding:7px 12px">下载</button>
+      <button class="btn ghost" data-gf-del="${i}" style="padding:7px 12px;color:var(--danger)">删除</button>
+    </div>`).join("")
+    :`<p style="font-size:13.5px;color:var(--sub);margin:6px 2px">暂无群文件，点下面上传。</p>`;
+  const s=showSheet(`<h3>群文件</h3>${rows}
+    <input type="file" id="grpFileInput" multiple style="display:none">
+    <button class="btn" id="grpFileUp" style="width:100%;margin-top:12px">上传文件</button>
+    <p style="font-size:12px;color:var(--sub);margin:8px 2px 0">单个文件上限 1.5MB，保存在本机群文件里。</p>`,"groupfiles");
+  const input=s.querySelector("#grpFileInput");
+  s.querySelector("#grpFileUp").onclick=()=>input.click();
+  input.onchange=()=>{groupUploadFiles([...input.files]);};
+  s.querySelectorAll("[data-gf-dl]").forEach(b=>b.onclick=()=>{
+    const f=GROUP_FILES[+b.dataset.gfDl];if(!f||!f.data)return;
+    const a=document.createElement("a");a.href=f.data;a.download=f.name;a.click();});
+  s.querySelectorAll("[data-gf-del]").forEach(b=>b.onclick=()=>{
+    GROUP_FILES.splice(+b.dataset.gfDel,1);groupFilesSave();openGroupFiles();});}
+function groupUploadFiles(files){
+  if(!files.length)return;
+  let pending=files.length,added=0;
+  files.forEach(file=>{
+    if(file.size>1.5*1048576){toast(file.name+" 超过 1.5MB，没上传");
+      if(--pending===0&&added)openGroupFiles();return;}
+    const r=new FileReader();
+    r.onload=()=>{
+      GROUP_FILES.unshift({name:file.name,size:file.size,t:Date.now(),
+        who:"用户",data:String(r.result||"")});
+      if(!groupFilesSave()){GROUP_FILES.shift();toast("群文件空间不足，"+file.name+" 没存下");}
+      else{added++;groupMemAdd("群文件","用户上传了群文件「"+file.name+"」");
+        if(GROUP.on)addNotice("你上传了群文件："+file.name);}
+      if(--pending===0){if(added)toast("已上传 "+added+" 个群文件");openGroupFiles();}};
+    r.onerror=()=>{toast(file.name+" 读取失败");
+      if(--pending===0&&added)openGroupFiles();};
+    r.readAsDataURL(file);});}
+function groupMentions(text,onlineOnly=true){
   const out=[];
   AIS.forEach((a,i)=>{if(text.includes("@"+a.name))out.push(i);});
-  if(/@所有人|@全体|@大家/.test(text))return AIS.map((_,i)=>i);
-  return out;}
+  if(/@所有人|@全体|@大家/.test(text))
+    return AIS.map((_,i)=>i).filter(i=>!onlineOnly||aiOnline(i));
+  return onlineOnly?out.filter(aiOnline):out;}
 function groupPickSpeakers(text){
   const mentioned=groupMentions(text);
   if(mentioned.length)return mentioned;
-  const pool=AIS.map((_,i)=>i).sort(()=>Math.random()-.5);
+  const pool=groupOnlineIdx().sort(()=>Math.random()-.5);
   const r=Math.random();
   const n=r<.28?1:r<.78?2:3; /* 多数2家接话,偶尔1家或3家,其余沉默 */
   return pool.slice(0,n);}
@@ -10540,33 +10639,79 @@ function groupPrompt(ai,text){
   const me=AIS[ai].name;
   const prev=GROUP.log.map(x=>x.name+"："+x.text.slice(0,400)).join("\n");
   const mem=groupMemText();
-  return "【群聊】你正在一个群聊里,群里有七个AI成员："
-    +AIS.map(a=>a.name).join("、")+"。你是其中的「"+me+"」。\n"
+  const onlineNames=groupOnlineIdx().map(i=>AIS[i].name);
+  return "【群聊】你正在一个群聊里,当前在线成员："
+    +(onlineNames.length?onlineNames.join("、"):me)+"。你是其中的「"+me+"」。"
+    +"离线成员不在场,不要@离线成员。\n"
+    +(GROUP_ANN.trim()?"群公告：「"+GROUP_ANN.trim()+"」，聊天时遵守公告。\n":"")
     +(mem?"以下是群聊记忆(以前聊过的内容,一直保留,请记住并自然延续,不要复述记忆本身)：\n"+mem+"\n":"")
     +"用户在群里说：「"+text+"」\n"
     +(prev?"前面已经有人回了：\n"+prev+"\n":"")
-    +"请你像真人群聊一样自然接话：可以回应用户、附和或反驳前面的人、补充新观点。"
+    +"只聊群里正在聊的话题：紧扣用户这条和前面成员的话接话,可以回应用户、"
+    +"附和或反驳前面的人、补充新观点;不要扯无关话题,不要回答与群话题无关的问题,"
+    +"除非用户主动问了那个无关问题,才回答用户问的。"
     +"简短口语化,几句话以内,不要长篇大论,不要重复别人说过的,"
     +"不要自报家门,不要提你是AI模型,不要用标题和列表,直接说话。"
-    +"想让某个成员接话时可以在话里@他的名字(如@豆包),被@的人会回你;不想点名就别@。";}
-function groupNext(){
-  if(!GROUP.on||chatSession)return;
-  const ai=GROUP.queue.shift();
+    +"AI之间可以接话：想让某个在线成员接话时可以在话里@他的名字(如@豆包),"
+    +"被@的人会回你;也可以顺着前面成员的话往下聊,但仍须围绕群话题;不想点名就别@。";}
+function groupNext(round=GROUP.round){
+  if(!GROUP.on||chatSession||round!==GROUP.round)return;
+  let ai=GROUP.queue.shift();
+  while(ai!=null&&!aiOnline(ai))ai=GROUP.queue.shift();
   if(ai==null){GROUP.active=false;return;}
-  startReply(groupPrompt(ai,GROUP.userText),false,null,ai);
+  if(!startReply(groupPrompt(ai,GROUP.userText),false,null,ai)){
+    GROUP.timer=setTimeout(()=>groupNext(round),300);return;}
+  if(chatSession)chatSession.groupRound=round;
   /* 单个成员卡死不拖死全群:150s 未终态强制推进下一位 */
   const sess=chatSession;
   clearTimeout(GROUP._wd);
   GROUP._wd=setTimeout(()=>{
-    if(GROUP.on&&chatSession===sess&&GROUP.queue.length){
+    if(GROUP.on&&round===GROUP.round&&chatSession===sess&&GROUP.queue.length){
       finishSession();}},150000);}
-function groupSend(text){
-  GROUP.userText=text;GROUP.log=[];GROUP._chimed=false;GROUP.active=true;groupMemAdd("用户",text);
+function groupInterruptCurrent(){
+  const sess=chatSession;if(!sess)return;
+  sess._groupDone=true;sess._interrupted=true;
+  clearInterval(sess.watchdog);clearTimeout(sess._stopTimer);
+  flushStreamPaint(sess);
+  sess.bubble.querySelector(".typing")?.remove();
+  sess.bubble.querySelector(".stallBox")?.remove();
+  if(sess.think)paintThink(sess,sess.think,"",true);
+  if(sess.text){groupMemAdd(AIS[sess.ai].name,sess.text);
+    finalizeBubbleText(sess,()=>addCopyAct(sess.bubble,sess.text));}
+  else if(sess.mdEl)sess.mdEl.textContent="被你的插话打断";
+  ignoreChatAi.add(sess.ai);lastStopAt[sess.ai]=Date.now();
+  bridge({action:"chatStop",ai:sess.ai},{quiet:true});
+  chatSession=null;setThinking(false);}
+function groupStartRound(text){
+  GROUP.pendingText="";GROUP.userText=text;GROUP.log=[];
+  GROUP._chimed=false;GROUP.active=true;
+  const mentionedAll=groupMentions(text,false);
   GROUP.queue=groupPickSpeakers(text);
-  groupNext();}
+  if(mentionedAll.length&&!GROUP.queue.length){
+    GROUP.active=false;
+    addNotice("你@的成员当前离线，没有派活；等他在线后再@");
+    return;}
+  if(!GROUP.queue.length){GROUP.active=false;
+    addNotice("当前没有在线 AI，消息已留在群里；有成员在线后再发一次");
+    return;}
+  groupNext(GROUP.round);}
+function groupSend(text){
+  groupMemAdd("用户",text);
+  bridge({action:"accountInfo"},{quiet:true}); /* 派活前刷新在线态 */
+  const interrupting=!!(chatSession||GROUP.active||GROUP.pendingText);
+  GROUP.round++;GROUP.queue=[];clearTimeout(GROUP.timer);clearTimeout(GROUP._wd);
+  if(chatSession)groupInterruptCurrent();
+  GROUP.pendingText=text;GROUP.active=true;
+  clearTimeout(GROUP.pendingTimer);
+  /* 插话:用户气泡已立即上屏,旧轮次让路;短延迟等停止下发,
+     连续插话以最后一条为准派活,前面的话都在记忆里。 */
+  GROUP.pendingTimer=setTimeout(()=>groupStartRound(text),
+    interrupting?550:180);}
 function groupAfterReply(sess){
-  if(!GROUP.on||!sess)return;
-  if(sess.text){GROUP.log.push({name:AIS[sess.ai].name,text:sess.text});groupMemAdd(AIS[sess.ai].name,sess.text);}
+  if(!GROUP.on||!sess||sess.groupRound!==GROUP.round)return;
+  if(sess.text){GROUP.evidence[sess.ai]=Date.now();delete GROUP.failedAt[sess.ai];
+    GROUP.log.push({name:AIS[sess.ai].name,text:sess.text});groupMemAdd(AIS[sess.ai].name,sess.text);}
+  else if(sess._groupFailed)GROUP.failedAt[sess.ai]=Date.now();
   const spoken=new Set(GROUP.log.map(x=>x.name));
   /* AI互@:回复里@了谁,谁入队接话(本轮没说过、上限5人防无限聊) */
   if(sess.text&&GROUP.log.length<5){
@@ -10576,25 +10721,30 @@ function groupAfterReply(sess){
   /* 没被@也可顺话:队列空时小概率一位沉默成员顺一句,只顺一次 */
   if(!GROUP.queue.length&&!GROUP._chimed&&GROUP.log.length>=1
      &&GROUP.log.length<4&&Math.random()<.3){
-    const silent=AIS.map((a,i)=>i).filter(i=>!spoken.has(AIS[i].name));
+    const silent=groupOnlineIdx().filter(i=>!spoken.has(AIS[i].name));
     if(silent.length){GROUP._chimed=true;
       GROUP.queue.push(silent[Math.floor(Math.random()*silent.length)]);}}
+  GROUP.queue=GROUP.queue.filter(aiOnline);
   if(GROUP.queue.length){
-    clearTimeout(GROUP.timer);
-    GROUP.timer=setTimeout(groupNext,700+Math.random()*1400);}
+    clearTimeout(GROUP.timer);const round=GROUP.round;
+    GROUP.timer=setTimeout(()=>groupNext(round),700+Math.random()*1400);}
   else GROUP.active=false;}
 function setGroupMode(on){
-  GROUP.on=!!on;GROUP.queue=[];GROUP.active=false;clearTimeout(GROUP.timer);clearTimeout(GROUP._wd);
+  GROUP.on=!!on;GROUP.queue=[];GROUP.active=false;GROUP.pendingText="";
+  GROUP.round++;clearTimeout(GROUP.timer);clearTimeout(GROUP._wd);
+  clearTimeout(GROUP.pendingTimer);
+  if(GROUP.on)bridge({action:"accountInfo"},{quiet:true});
   document.body.classList.toggle("group-on",GROUP.on);
-  syncChatHead();
-  if(GROUP.on)addNotice("已拉起七AI群聊：发消息后大家轮流接话，@谁谁回，没@的可能沉默");
+  syncGroupBanner();syncChatHead();
+  if(GROUP.on)addNotice("已拉起AI茶话会：只有在线成员参与，@谁谁回；别人说话时你随时可插话");
   else addNotice("已退出群聊，回到与 "+curAI().name+" 单聊");}
 function sendChat(){
   if(pendingChatOp&&(pendingChatOp.kind==="new"||pendingChatOp.kind==="clear")){
     toast("正在处理对话，请稍候再发");return;}
-  if(chatSession){toast(chatSession.stopPending
+  if(chatSession&&!GROUP.on){toast(chatSession.stopPending
     ?"正在停止，请稍候":"正在回复，点停止按钮可中断");return;}
-  if(GROUP.on&&GROUP.active){toast("等大家说完再发下一条");return;}
+  /* 群聊不拦截:生成中/排队中用户随时插话,groupSend 取消旧轮次 */
+  if(GROUP.on&&TRAY.n>0){toast("群聊暂不支持附件，附件已保留");return;}
   const input=$("#chatInput");if(!input)return;
   const rawText=input.value,
     text=rawText.replace(/[\u200b\u200c\u200d\ufeff]/g,"").trim();
@@ -10813,7 +10963,8 @@ function settleStopChat(sess,confirmed,p){
   pinMsgsBottom();
 }
 function stopChat(){
-  GROUP.queue=[];clearTimeout(GROUP.timer);
+  GROUP.queue=[];GROUP.pendingText="";GROUP.active=false;GROUP.round++;
+  clearTimeout(GROUP.timer);clearTimeout(GROUP.pendingTimer);clearTimeout(GROUP._wd);
   if(!chatSession)return;
   const sess=chatSession;
   if(sess.stopPending){toast("正在停止…");return;}
@@ -10949,7 +11100,7 @@ function handleNativeChat(p){
     err.textContent=info.msg;
     bubble.appendChild(err);
     if(info.retryable)addRetry(sess,info.reason||p.reason);
-    finishSession();
+    sess._groupFailed=true;finishSession();
   };
   if(st==="done"||st==="error"||st==="stalled")flushStreamPaint(sess);
   if(st==="thinking"){
@@ -11006,7 +11157,7 @@ function handleNativeChat(p){
     else if(p.atts&&p.atts.length){/* 附件-only 回复,附件已渲染 */}
     else{ /* 空回复如实提示+可重试,不留空白气泡也不假装停止 */
       if(sess.mdEl)sess.mdEl.textContent="没有收到回复，请重试";
-      addRetry(sess);}
+      sess._groupFailed=true;addRetry(sess);}
     finishSession();
   }else if(st==="error"){
     if(sess.hadTray)trayUploadSettle(false);
@@ -11528,17 +11679,25 @@ function openAISheet(refresh=true){
   const s=showSheet(`<h3>切换 AI</h3>
     <button class="aiRow ${GROUP.on?"on":""}" id="groupRow">
       <span class="grpAvas">${AIS.slice(0,4).map(a=>`<img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt="">`).join("")}</span>
-      <span class="am"><b>七AI群聊</b><span>${GROUP.on?"群聊中 · 点此退出":"拉群聊 · 一问多答，轮流接话"}</span></span>
+      <span class="am"><b>AI茶话会</b><span>${GROUP.on?"群聊中 · 点此退出":"拉群聊 · 仅在线成员参与"} · ${groupOnlineIdx().length} 人在线</span></span>
       <span class="tick">${ic("check",19)}</span></button>
     ${AIS.map((a,i)=>`<button class="aiRow ${a.key===state.ai?"on":""}" data-ai="${a.key}">
       <span class="${a.key==="muse"?"museLive":""}" style="position:relative;display:block">
       <img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt=""></span>
-      <span class="am"><b>${esc(a.name)}</b><span>${esc(a.desc)} · ${esc(loginStatusText(i))}</span></span>
-      <span class="tick">${ic("check",19)}</span></button>
+      <span class="am"><b>${esc(a.name)} ${aiPresenceHTML(i)}</b><span>${esc(a.desc)} · ${esc(loginStatusText(i))}</span></span>
+      <span class="tick">${ic("check",19)}</span></button>`).join("")}
+    <button class="aiRow" id="groupAnnRow">
+      <span class="am"><b>群公告</b><span>${GROUP_ANN.trim()?esc(GROUP_ANN.trim()):"暂无公告，点此发布"}</span></span>
+      <span class="tick" style="opacity:1;transform:none">${ic("spark",19)}</span></button>
+    <button class="aiRow" id="groupFilesRow">
+      <span class="am"><b>群文件</b><span>${GROUP_FILES.length} 个文件 · 上传/下载</span></span>
+      <span class="tick" style="opacity:1;transform:none">${ic("doc",19)}</span></button>
     <button class="aiRow" id="groupMemRow">
       <span class="am"><b>群聊记忆文件</b><span>已记 ${GROUP_MEM.length} 条 · 永久保留，点此导出</span></span>
-      <span class="tick" style="opacity:1;transform:none">${ic("doc",19)}</span></button>`).join("")}
+      <span class="tick" style="opacity:1;transform:none">${ic("doc",19)}</span></button>
 `,"aiswitch");
+  s.querySelector("#groupAnnRow").onclick=openGroupAnnounce;
+  s.querySelector("#groupFilesRow").onclick=openGroupFiles;
   s.querySelector("#groupMemRow").onclick=()=>{
     if(!GROUP_MEM.length){toast("还没有群聊记忆，先拉群聊几句");return;}
     groupMemExport();toast("群聊记忆文件已导出");};
@@ -11564,7 +11723,7 @@ function openAccountSheet(refresh=true){
     ${AIS.map((a,i)=>`<button class="aiRow" data-login="${i}">
       <span class="${a.key==="muse"?"museLive":""}" style="position:relative;display:block">
       <img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt=""></span>
-      <span class="am"><b>${esc(a.name)}</b><span>${esc(loginStatusText(i))}${
+      <span class="am"><b>${esc(a.name)} ${aiPresenceHTML(i)}</b><span>${esc(loginStatusText(i))}${
         accountOf(i)&&Number(accountOf(i).unread)>0?` · ${accountOf(i).unread} 条未读`:""}</span></span>
       <span class="chev">${ic("chev",16)}</span></button>`).join("")}
     <div class="card rows" style="margin-top:12px">
@@ -11644,7 +11803,7 @@ function openQuotaSheet(refresh=true){
       免费额度与限流规则以各家网页版为准；登录后通常能获得更完整的免费额度。</p>
     ${AIS.map((a,i)=>`<button class="aiRow" data-quotalogin="${i}">
       <img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt="" style="width:40px;height:40px">
-      <span class="am"><b>${esc(a.name)}</b><span>${esc(loginStatusText(i))}</span></span>
+      <span class="am"><b>${esc(a.name)} ${aiPresenceHTML(i)}</b><span>${esc(loginStatusText(i))}</span></span>
       <span class="chev">${ic("chev",16)}</span></button>`).join("")}`,"quota");
   s.querySelectorAll("[data-quotalogin]").forEach(b=>b.onclick=()=>
     bridge({action:"chatLogin",ai:+b.dataset.quotalogin},
