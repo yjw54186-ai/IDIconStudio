@@ -588,8 +588,8 @@ test("原生第二账号隔离懒建重置落位真校验",()=>{
   const shell=fs.readFileSync(path.join(root,"src/modules/38-webui-shell.inc.m"),"utf8");
   const core=fs.readFileSync(path.join(root,"src/modules/36b-chat-core.inc.m"),"utf8");
   ok(core.includes("int useGroup = 1;"),"角色窗固定第二账号store与主私聊隔离");
-  ok(shell.includes("wuiRoleSideLanded481")&&shell.includes("hostNewConvVerifiedAt481"),
-    "落位认桥verified+消息归零,不拿首页URL猜");
+  ok(shell.includes("wuiRoleSideLanded481")&&shell.includes("hostNewSideChatVerifiedAt484"),
+    "落位认旁聊专用verified+消息归零,不拿首页URL猜");
   ok(!shell.includes("(!hasCurSend474 || !preSend474"),
     "480恒真校验式已删");
   ok(html.includes("ACCOUNT.groupMuse")&&html.includes("Muse 第二账号"),
@@ -619,10 +619,72 @@ test("假定稿门控未真发不认回复",()=>{
   ok(shell.includes("真发前才开认领")&&shell.includes("门控中停止未派活"),
     "落位真发才开认领,门控中停止取消派活");
   ok(shell.includes("门控作废,绝不迟到派活"),"被取代的门控不迟到派活");
-  ok(bridge.includes("build483 新对话入口就在侧栏")&&bridge.includes("新旁聊"),
-    "Muse新对话钮含侧栏查找,不再只导航首页恢复主聊天");
+  ok(bridge.includes("https://muse.ai/thread/new")&&
+     bridge.includes("newSideChat-verified484"),
+    "旁聊直达/thread/new并专用verified,不导航首页恢复主聊天");
   ok(html.includes("读体中断自动重试一次")&&html.includes("SSE data:"),
     "小豆200读体中断重试+SSE兜底解析");});
+
+test("build484旁聊直达验空重试不串主聊天",()=>{
+  const shell=fs.readFileSync(path.join(root,"src/modules/38-webui-shell.inc.m"),"utf8");
+  const bridge=fs.readFileSync(path.join(root,"src/dualchat/bridge-claude.js"),"utf8");
+  const vc=fs.readFileSync(path.join(root,"src/dualchat/DAChatViewController.m"),"utf8");
+  const webBridge=fs.readFileSync(path.join(root,"src/dualchat/DAWebBridge.m"),"utf8");
+  ok(bridge.includes("location.href = 'https://muse.ai/thread/new'"),
+    "新旁聊直达/thread/new");
+  ok(bridge.includes("返回主聊天")&&bridge.includes("Back to main chat")&&
+     bridge.includes("logEmpty")&&bridge.includes("compOk"),
+    "落位验路由+返回钮+输入框+空消息");
+  ok(bridge.includes("location.pathname !== '/thread/new'")&&
+     bridge.includes("禁 innerText 兜底把空页刮成助手回复"),
+    "空旁聊欢迎语不刮成旧回复");
+  ok(bridge.includes("daSideDrawerFallback484")&&
+     bridge.includes("打开聊天和旁聊"),
+    "直达失败有抽屉新旁聊兜底");
+  ok(shell.includes("wuiRoleSideNew484")&&
+     shell.includes("tries481 == 2 || tries481 == 6")&&
+     shell.includes("tries481 >= 36"),
+    "懒建首命令丢失1/3/6/10s重试,18s超时");
+  ok(shell.includes('!strcmp(raw484, "/thread/new")')&&
+     shell.includes("hostNewSideChatVerifiedAt484"),
+    "原生只认/thread路由+专用verified");
+  ok(!shell.includes('else if (ceSafeSel(vc474, "hostNewConversation"))'),
+    "角色门控不再退回普通新对话导航首页");
+  ok(vc.includes("hostNewSideChat484")&&webBridge.includes("newSideChat484"),
+    "VC/桥专用旁聊命令贯通");
+  ok(shell.includes("不收养角色窗偶然漂到的陌生旁聊"),
+    "地址捕获不收养陌生旁聊");});
+test("build484小豆API钥匙串持久化迁移恢复",()=>{
+  const shell=fs.readFileSync(path.join(root,"src/modules/38-webui-shell.inc.m"),"utf8");
+  const swift=fs.readFileSync(path.join(root,"cloud/IDAvatarBridge.swift"),"utf8");
+  ok(swift.includes("com.bsngss.JW1.xiaodou-api")&&
+     swift.includes("SecItemUpdate")&&swift.includes("SecItemAdd")&&
+     swift.includes("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly"),
+    "小豆配置真存Keychain");
+  ok(shell.includes("apiConfigGet484")&&shell.includes("apiConfigSet484")&&
+     shell.includes("apiConfigClear484")&&
+     shell.includes("__onNativeApiConfig484"),
+    "原生Keychain桥贯通");
+  const c=load({"ids27apicfg":JSON.stringify(
+    {ais:{doubao:{base:"https://ark.example/v3",key:"sk-old",model:"m1"}}})});
+  ok(c.__bridges.some(b=>b.action==="apiConfigGet484"),
+    "启动主动从钥匙串恢复");
+  run(c,`window.__onNativeApiConfig484({op:"get",
+    result:{ok:true,found:false,config:null}})`);
+  const mig=c.__bridges.filter(b=>b.action==="apiConfigSet484").pop();
+  ok(mig&&JSON.parse(mig.configJson).ais.doubao.key==="sk-old",
+    "旧localStorage配置自动迁移钥匙串");
+  const c2=load();
+  run(c2,`window.__onNativeApiConfig484({op:"get",result:{ok:true,
+    found:true,config:{ais:{doubao:{base:"https://ark.example/v3",
+    key:"sk-saved",model:"m2"}}}}})`);
+  eq(run(c2,`apiCfgFor(1).key`),"sk-saved","重装后钥匙串回填小豆");
+  eq(run(c2,`apiCfgFor(1).model`),"m2","模型名一并恢复不用重填");
+  run(c2,`API_CFG={base:"",key:"",ais:{}};apiCfgSave();`);
+  ok(c2.__bridges.some(b=>b.action==="apiConfigClear484"),
+    "清除配置同步清钥匙串");
+  ok(html.includes("重装不用重填")&&!html.includes("密钥只存\n   本机 localStorage"),
+    "界面明示钥匙串持久化");});
 for(const [name,fn] of tests){
   try{await fn();pass++;}catch(e){fail++;console.log("FAIL "+name+" :: "+(e.stack||e));}
 }

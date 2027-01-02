@@ -254,6 +254,7 @@ extern Class objc_getClass(const char *name);
 - (void)persistToggle443:(NSString *)name on:(BOOL)on;
 - (DAMessage *)latestAssistantMsg422; /* build422 */
 - (void)noteBlock422:(NSString *)hint; /* build422 */
+- (void)hostNewConversationSide484:(BOOL)side484; /* build484 普通新对话/旁聊共用清模,桥命令分开 */
 @end
 @interface DAWebBridge (DAQueue443)
 - (double)queuedRemaining443:(NSString *)turnId;
@@ -440,6 +441,9 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     return u ? [u absoluteString] : @"";
 }
 - (double)hostNewConvVerifiedAt481 { return _newConvVerifiedAt481; }
+- (double)hostNewSideChatVerifiedAt484 {
+    return _newSideChatVerifiedAt484;
+}
 - (NSArray *)hostTakeSendFailures443 {
     NSString *qk = [NSString stringWithFormat:@"%p", (void *)self];
     NSMutableArray *q = [daSendFail443 objectForKey:qk];
@@ -4894,6 +4898,12 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     if ([text rangeOfString:@"newConversation-verified460"].location
             != NSNotFound)
         _newConvVerifiedAt481 = [[NSDate date] timeIntervalSince1970];
+    /* build484 旁聊专用真证据:与普通新对话 verified 分开记,
+       私聊新对话/导航首页的回读绝不冒充角色旁聊落位。 */
+    if ([text rangeOfString:@"newSideChat-verified484"].location
+            != NSNotFound)
+        _newSideChatVerifiedAt484 =
+            [[NSDate date] timeIntervalSince1970];
     /* build174 网页提示诊断只进日志,不进气泡 */
 }
 - (void)bridge:(DAWebBridge *)b didFail:(NSString *)message {
@@ -5658,7 +5668,14 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 - (NSArray *)sideItems { return _bridge ? _bridge.sideItems : [NSArray array]; }
 - (void)hostRefreshLeft { [self activate]; [_bridge refreshConversations]; }
 - (void)hostNewConversation {
+    [self hostNewConversationSide484:NO];
+}
+- (void)hostNewSideChat484 {
+    [self hostNewConversationSide484:YES];
+}
+- (void)hostNewConversationSide484:(BOOL)side484 {
     _newConvVerifiedAt481 = 0; /* build481 等本轮 verified 回读 */
+    if (side484) _newSideChatVerifiedAt484 = 0;
     if (_vidMask || _vidPending || _vidBg333) { _isCurrent323 = NO; [self vidClosePopup]; } /* build333 切走同步关视频停后台,不刮旧会话 */
     [self armClearLatch313]; /* build313 新对话同闩锁:网页切新失败旧表不复活 */
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(flushCloseWindow) object:nil];
@@ -5677,12 +5694,14 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     [_bridge stopGenerating];
     _historyLoading = NO; /* build215 新对话/默认进入不加加载弹窗 */
     [self fullReload]; [self updateLoadingLabel]; [self updateBottomAnchor];
-    [_bridge newConversation];
-    [self status:@"新对话" kind:0];
+    if (side484) [_bridge newSideChat484];
+    else [_bridge newConversation];
+    [self status:(side484 ? @"新旁聊" : @"新对话") kind:0];
     [self notifyState];
 }
 - (void)hostSwitchConversation:(NSString *)cid {
     _newConvVerifiedAt481 = 0;
+    _newSideChatVerifiedAt484 = 0;
     if (_vidMask || _vidPending || _vidBg333) { _isCurrent323 = NO; [self vidClosePopup]; } /* build333 切走同步关视频停后台,不刮旧会话 */
     [self liftClearLatch313:@"左卡主动加载历史"]; /* build313 主动加载与清除后自动复活区分 */
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(flushCloseWindow) object:nil];

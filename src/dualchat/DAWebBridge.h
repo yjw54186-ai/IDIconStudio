@@ -117,6 +117,7 @@
 - (void)probeLogin291; /* 登录探针:后台预热/自动刷新登录态 */
 - (void)switchConversation:(NSString *)cid;
 - (void)newConversation;
+- (void)newSideChat484; /* build484 Muse旁聊专用命令 */
 - (void)sendText:(NSString *)text;
 - (void)sendText:(NSString *)text retry:(BOOL)retry;
 - (void)sendText:(NSString *)text files:(NSArray *)files; /* build300 托盘附件注入网页发送,不弹文件选择器 */

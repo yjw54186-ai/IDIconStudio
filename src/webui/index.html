@@ -3389,8 +3389,11 @@ const AIS=[
 /* ===== 小豆 API(OpenAI 兼容 /chat/completions) =====
    群里只有运营·小豆走 API(中间传话+选人+发言);其余六位是同一
    Muse 第二账号的六条独立旁聊,不用各家 API。旧聚合密钥/地址只作
-   小豆配置迁移兜底。所有私聊走网页版,API 不算私聊在线。密钥只存
-   本机 localStorage,不进 WLOG/导出/原生桥。 */
+   小豆配置迁移兜底。所有私聊走网页版,API 不算私聊在线。
+   build484 配置主存原生 Keychain,localStorage 只作本机缓存:
+   file:// 页面 localStorage 随重装/重签换容器丢失,曾每装一版
+   都要重填;启动从 Keychain 回填,旧配置首次自动迁移。密钥不进
+   WLOG/导出,桥日志只记 action 不记配置内容。 */
 const API_CFG_KEY="ids27apicfg";
 const API_DEFAULT_BASE={
  muse:"https://api.anthropic.com/v1",
@@ -3406,13 +3409,82 @@ const API_DEFAULT_MODEL={
  gemini:"gemini-2.5-flash",chatgpt:"gpt-4o-mini",
  qianwen:"qwen-plus"};
 let API_CFG={base:"",key:"",ais:{}};
-try{const _ac=JSON.parse(localStorage.getItem(API_CFG_KEY)||"null");
-  if(_ac&&typeof _ac==="object")API_CFG={base:String(_ac.base||""),
-    key:String(_ac.key||""),
-    ais:(_ac.ais&&typeof _ac.ais==="object")?_ac.ais:{}};}catch(e){}
-function apiCfgSave(){try{localStorage.setItem(API_CFG_KEY,
-  JSON.stringify(API_CFG));return true;}
+function apiCfgNormalize484(v){
+  const out={base:"",key:"",ais:{}};
+  if(!v||typeof v!=="object")return out;
+  out.base=String(v.base||"");out.key=String(v.key||"");
+  if(v.ais&&typeof v.ais==="object")
+    for(const [k,c] of Object.entries(v.ais)){
+      if(!c||typeof c!=="object")continue;
+      out.ais[k]={base:String(c.base||""),
+        key:String(c.key||""),model:String(c.model||"")};}
+  return out;}
+try{API_CFG=apiCfgNormalize484(
+  JSON.parse(localStorage.getItem(API_CFG_KEY)||"null"));}catch(e){}
+function apiCfgHas484(cfg){
+  cfg=cfg||API_CFG;
+  if(String(cfg.key||"").trim()||String(cfg.base||"").trim())return true;
+  return Object.values(cfg.ais||{}).some(c=>c&&
+    (String(c.key||"").trim()||String(c.base||"").trim()||
+     String(c.model||"").trim()));}
+function apiCfgLocalSave484(){
+  try{localStorage.setItem(API_CFG_KEY,JSON.stringify(API_CFG));
+    return true;}
   catch(e){lsSaveFail("API 配置");return false;}}
+let API_CFG_GEN484=0,API_CFG_RESTORE_GEN484=-1;
+function apiCfgSave(){
+  API_CFG=apiCfgNormalize484(API_CFG);
+  API_CFG_GEN484++;
+  const localOk=apiCfgLocalSave484();
+  if(hasBridge()){
+    if(apiCfgHas484())
+      bridge({action:"apiConfigSet484",
+        configJson:JSON.stringify(API_CFG)},{quiet:true,noLog:true});
+    else
+      bridge({action:"apiConfigClear484"},{quiet:true,noLog:true});}
+  return localOk;}
+function apiCfgPaint484(){
+  try{
+    const raw=(API_CFG.ais&&API_CFG.ais.doubao)||{};
+    const base=document.querySelector("#apiBase"),
+      key=document.querySelector("#apiKey"),
+      model=document.querySelector("#apiModel");
+    if(base&&!base.value)base.value=raw.base||API_CFG.base||"";
+    if(key&&!key.value)key.value=raw.key||API_CFG.key||"";
+    if(model&&!model.value)model.value=raw.model||"";
+  }catch(e){}
+  if(typeof renderDrawerRIfOpen==="function")renderDrawerRIfOpen();
+  if(typeof apiGroupRenderAll==="function"&&
+     typeof API_GROUP!=="undefined"&&API_GROUP.active)
+    apiGroupRenderAll();}
+window.__onNativeApiConfig484=function(payload){
+  const op=payload&&payload.op,result=(payload&&payload.result)||{};
+  if(op==="get"){
+    if(API_CFG_RESTORE_GEN484!==API_CFG_GEN484){
+      /* 恢复途中用户已改配置:不拿旧 Keychain 覆盖新保存,
+         反把当前配置同步回去。 */
+      if(hasBridge()&&apiCfgHas484())
+        bridge({action:"apiConfigSet484",
+          configJson:JSON.stringify(API_CFG)},
+          {quiet:true,noLog:true});
+      return;}
+    if(result.ok&&result.found&&result.config){
+      API_CFG=apiCfgNormalize484(result.config);
+      apiCfgLocalSave484();apiCfgPaint484();
+    }else if(result.ok&&!result.found&&apiCfgHas484()){
+      /* 旧版 localStorage 配置首次迁移进 Keychain */
+      bridge({action:"apiConfigSet484",
+        configJson:JSON.stringify(API_CFG)},
+        {quiet:true,noLog:true});
+    }
+    return;}
+  if((op==="set"||op==="clear")&&!result.ok)
+    toast("小豆 API 没存进钥匙串，重装后可能要重填");};
+function apiCfgRestore484(){
+  if(!hasBridge())return;
+  API_CFG_RESTORE_GEN484=API_CFG_GEN484;
+  bridge({action:"apiConfigGet484"},{quiet:true,noLog:true});}
+apiCfgRestore484();
 function apiRawCfg(idx){const a=AIS[idx];
   return (a&&API_CFG.ais[a.key])||{};}
 function apiBaseNorm(b){return String(b||"").trim()
@@ -12836,8 +12908,10 @@ function openPromptSheet(){
     toast("系统提示词已保存"+(on?"并启用":""));};
 }
 /* 小豆 API 设置:只有运营·小豆走 API;旧聚合配置作迁移兜底。
-   密钥只存本机,不进日志/导出。远程 http 拒绝(密钥明文),本机除外。 */
+   build484 配置存 Keychain,重装不用重填;不进日志/导出。
+   远程 http 拒绝(密钥明文),本机除外。 */
 function openApiSheet(){
+  apiCfgRestore484(); /* 打开设置再回填一次,防启动恢复未到 */
   const idx=apiGroupDoubaoIdx(),ai=AIS[idx],raw=apiRawCfg(idx),cfg=apiCfgFor(idx);
   const inp='style="width:100%;border:0;background:var(--chip);'
     +'border-radius:14px;padding:12px;font-size:14px;outline:0" '
@@ -12846,7 +12920,7 @@ function openApiSheet(){
     <p style="font-size:13px;line-height:1.65;color:var(--sub);margin:0 0 10px">
       群里只有小豆走 API（中间传话、选人、发言）；老大/技术/产品/设计/测试/客服
       走 Muse 独立旁聊，不用填各家 API。所有私聊走网页版。
-      密钥只保存在本机，不进日志、不导出。地址填到 /v1 即可。</p>
+      密钥保存在本机钥匙串，重装不用重填；不进日志、不导出。地址填到 /v1 即可。</p>
     <div class="sec-t">接口地址（可留空用火山方舟默认）</div>
     <input id="apiBase" ${inp} placeholder="如 https://ark.cn-beijing.volces.com/api/v3" value="${esc(raw.base||API_CFG.base||"")}">
     <div class="sec-t" style="margin-top:12px">API 密钥</div>

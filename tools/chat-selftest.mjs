@@ -275,7 +275,7 @@ test("单聊:发送载荷带turnId/preserveText且气泡上屏", () => { const c
   eq(run(c, `__reg["#chatInput"].value`), ""); });
 test("单聊:空消息不发送", () => { const c = load();
   run(c, `__reg["#chatInput"].value="   ";sendChat();`);
-  eq(run(c, `__bridges.length`), 0); });
+  eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").length`), 0); });
 test("单聊:生成中再发被拦", () => { const c = load();
   run(c, `startReply("第一");__reg["#chatInput"].value="第二";sendChat();`);
   eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").length`), 1); });
@@ -407,10 +407,10 @@ test("群聊:入口打开独立群聊房", () => {
 test("原生:排队90s过期有失败回传不静默", () => {
   const m = fs.readFileSync(path.join(root, "src/dualchat/DAWebBridge.m"), "utf8");
   ok(m.includes("排队超90秒") && m.includes("expireQueued443")); });
-test("版本:483", () => {
+test("版本:484", () => {
   const y = fs.readFileSync(path.join(root, "cloud/project.yml"), "utf8");
-  ok((y.match(/CURRENT_PROJECT_VERSION: "483"/g) || []).length >= 1 &&
-     !/CURRENT_PROJECT_VERSION: "(?!483")/.test(y)); });
+  ok((y.match(/CURRENT_PROJECT_VERSION: "484"/g) || []).length >= 1 &&
+     !/CURRENT_PROJECT_VERSION: "(?!484")/.test(y)); });
 
 /* ================= ChatGPT 连通实证 ================= */
 test("ChatGPT:已登录但无连通实证(onlineState未知)标离线不派活", () => { const c = load(); onlineAll(c);

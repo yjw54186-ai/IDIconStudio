@@ -848,11 +848,13 @@ static int wuiGroupSlot474(id_t body, int idx) {
     return (idx >= 0 && idx < 7) ? roleSlot[idx] : idx;
 }
 /* 角色旁聊:六个 Muse 角色窗各用一条 Muse 旁聊对话,不落
-   主聊天、不共用一条。旁聊完整地址按角色+账号 store 落盘:
-   首次开新对话后轮询捕获 /thread/<id> 等真会话地址存下;
-   下次进群/重启 App 直接切回已存旁聊复用,不再重建。已存
-   地址失效(被删/换账号重定向首页)重试一次后清掉开新条,
-   新地址再存。主聊天首页/登录页永不当旁聊地址存。 */
+   主聊天、不共用一条。build484 首次直达 /thread/new 开真空
+   旁聊(绝不走普通 newConversation 导航首页),首发后轮询捕获
+   /thread/<id> 真地址按角色+账号 store 落盘;下次进群/重启
+   App 直接切回已存旁聊复用,不再重建。已存地址失效(被删/
+   换账号重定向首页)重试一次后清掉开新条,新地址再存。
+   /thread/new 本身不存(存了下次又开空条丢上下文),主聊天
+   首页/登录页永不当旁聊地址存。 */
 static int g_wuiRoleSide474[14];
 static char *g_wuiRoleSideURL474[14];    /* 本轮期望复用的旁聊地址 */
 static double g_wuiRoleSideVerify474[14];/* 复用回读验证时刻 */
@@ -989,6 +991,33 @@ static int wuiRoleSideSwitch474(id_t vc, const char *url) {
     v1(vc, "hostSwitchConversation:", ns(path474));
     return 1;
 }
+/* build484 角色开新旁聊只走专用命令,禁止退回普通
+   hostNewConversation(会导航首页=主聊天)。旧 VC 无此法时
+   如实回 0,门控超时明示失败,不假装已开旁聊。 */
+static int wuiRoleSideNew484(id_t vc) {
+    if (!vc || !ceSafeSel(vc, "hostNewSideChat484")) return 0;
+    v0(vc, "hostNewSideChat484");
+    return 1;
+}
+static int wuiRoleSideRawPath484(id_t vc, char *out, size_t cap) {
+    if (!vc || !out || !cap ||
+        !ceSafeSel(vc, "hostCurrentURL474")) return 0;
+    const char *url = utf8(m0(vc, "hostCurrentURL474"));
+    const char *host = "https://muse.ai";
+    size_t hostLen = strlen(host);
+    if (!url || strncmp(url, host, hostLen)) return 0;
+    const char *p = url + hostLen;
+    if (!*p) p = "/";
+    if (*p != '/') return 0;
+    snprintf(out, cap, "%s", p);
+    char *cut = strchr(out, '?');
+    if (cut) *cut = 0;
+    cut = strchr(out, '#');
+    if (cut) *cut = 0;
+    size_t n = strlen(out);
+    while (n > 1 && out[n - 1] == '/') out[--n] = 0;
+    return n > 0;
+}
 /* 轮询捕获:新旁聊首发后地址变 /thread/<id> 即存;复用切回后
    回读验证,没落到已存地址重试一次,仍不行清存开新条。生成中/
    未登录/离线不判失效,不 yank 正在回复的旁聊、不误删地址。 */
@@ -999,7 +1028,15 @@ static void wuiRoleSideCapture474(int idx) {
     char cur474[1088];
     int hasCur474 = wuiRoleSideCurrent474(vc, cur474, sizeof(cur474));
     const char *want474 = g_wuiRoleSideURL474[idx];
-    if (hasCur474 && (!want474 || !strcmp(cur474, want474))) {
+    /* build484 无期望地址时只认本轮已验空的新旁聊/已派活后
+       分配的真地址,不收养角色窗偶然漂到的陌生旁聊。 */
+    double sideVer484 = ceSafeSel(vc, "hostNewSideChatVerifiedAt484")
+        ? mDouble(vc, "hostNewSideChatVerifiedAt484") : 0;
+    int ownNew484 = g_wuiRoleSideSent481[idx] ||
+        (sideVer484 > 0 &&
+         sideVer484 + 1.0 >= g_wuiRoleSideArmAt481[idx]);
+    if (hasCur474 && ((want474 && !strcmp(cur474, want474)) ||
+                      (!want474 && ownNew484))) {
         wuiRoleSideSave474(idx, vc, cur474);
         if (!want474) wuiRoleSideExpect474(idx, cur474);
         g_wuiRoleSideVerify474[idx] = 0;
@@ -1031,8 +1068,7 @@ static void wuiRoleSideCapture474(int idx) {
     wuiRoleSideExpect474(idx, NULL);
     g_wuiRoleSideVerify474[idx] = 0;
     g_wuiRoleSideTry474[idx] = 0;
-    if (ceSafeSel(vc, "hostNewConversation"))
-        v0(vc, "hostNewConversation");
+    wuiRoleSideNew484(vc);
     crumbLog("webui 角色旁聊已存地址失效清存开新 slot=%s webui.chat",
              daKeyOf(idx));
 }
@@ -1068,25 +1104,31 @@ static int wuiRoleSideChatArm474(int idx, id_t vc) {
     }
     if (hasSaved474) wuiRoleSideClear474(idx, vc);
     wuiRoleSideExpect474(idx, NULL);
-    if (ceSafeSel(vc, "hostNewConversation"))
-        v0(vc, "hostNewConversation");
-    crumbLog("webui 角色旁聊开新对话 slot=%s 不落主聊天 webui.chat",
+    wuiRoleSideNew484(vc);
+    crumbLog("webui 角色旁聊开新对话 slot=%s 直达/thread/new不落主聊天 webui.chat",
              daKeyOf(idx));
     return 1;
 }
-/* build481 落位真判定:Muse 首页 path=/ 就是主聊天(第二账号
-   的主聊天),URL 不是会话地址不等于已切旁聊——480 校验式
-   (!hasCur||!pre||strcmp) 在首页恒真,派活串进主聊天。
-   切已存:须真落到已存地址;开新:须桥回读 verified(首页
-   形态+消息归零,时刻晚于武装)且助手条数为 0。 */
+/* build484 落位真判定:Muse 首页 path=/ 就是主聊天(第二账号
+   的主聊天),普通新对话 verified/导航首页一律不算旁聊。
+   切已存:须真落到已存地址;开新:须当前路由真在
+   /thread/new(或抽屉兜底已分配 /thread/<id>)+桥专用
+   newSideChat-verified484(路由/返回钮/输入框/空消息四证,
+   时刻晚于武装)+原生助手条数为 0 且无最新助手正文。 */
 static int wuiRoleSideLanded481(int idx, id_t vc) {
     char cur481[1088];
     int hasCur481 = wuiRoleSideCurrent474(vc, cur481, sizeof(cur481));
     const char *want481 = g_wuiRoleSideURL474[idx];
     if (want481) return hasCur481 && !strcmp(cur481, want481);
-    double ver481 = ceSafeSel(vc, "hostNewConvVerifiedAt481")
-        ? mDouble(vc, "hostNewConvVerifiedAt481") : 0;
-    if (ver481 <= 0 || ver481 + 1.0 < g_wuiRoleSideArmAt481[idx])
+    char raw484[1024];
+    if (!wuiRoleSideRawPath484(vc, raw484, sizeof(raw484))) return 0;
+    int route484 = !strcmp(raw484, "/thread/new") ||
+        (!strncmp(raw484, "/thread/", 8) && raw484[8] &&
+         !strchr(raw484 + 8, '/'));
+    if (!route484) return 0;
+    double ver484 = ceSafeSel(vc, "hostNewSideChatVerifiedAt484")
+        ? mDouble(vc, "hostNewSideChatVerifiedAt484") : 0;
+    if (ver484 <= 0 || ver484 + 1.0 < g_wuiRoleSideArmAt481[idx])
         return 0;
     long turns481 = ceSafeSel(vc, "assistantTurnCount425")
         ? (long)mLL(vc, "assistantTurnCount425") : -1;
@@ -1128,9 +1170,8 @@ static void wuiGroupResetRoles474(id_t body) {
         g_wuiRoleSideArmAt481[slot474] = 0;
         g_wuiRoleSideSent481[slot474] = 0;
         if (vc474 && !g_wuiChatOn[slot474] &&
-            !mBool0(vc474, "generating") &&
-            ceSafeSel(vc474, "hostNewConversation"))
-            v0(vc474, "hostNewConversation");
+            !mBool0(vc474, "generating"))
+            wuiRoleSideNew484(vc474);
     }
     crumbLog("webui 角色旁聊已重置 ai=%d webui.chat", ai474);
 }
@@ -2027,9 +2068,11 @@ static void wuiChatSend(id_t body) {
     if (files) m3(vc, "hostSendText:files:turnId:", ns(copy), files,
                   ns(turnId ? turnId : ""));
     else if (needSide474) {
-        /* build481 落位轮询门控:每 0.5s 查真落位(已存地址命中
-           或新对话 verified+消息归零),最长等 12s;中途 5s 未
-           落位重试一次切/开新;超时报错不派活,绝不发进主聊天。 */
+        /* build484 落位轮询门控:每 0.5s 查真落位(已存地址命中
+           或 /thread/new 四证 verified+消息归零),最长等 18s;
+           角色窗懒建首命令可能因桥未注入丢失,1/3/6/10s 重发
+           切/开新(已在 /thread/new 时桥只验空不重载);超时报错
+           不派活,绝不发进主聊天。 */
         char *copy474 = wuiDup(copy);
         char *turn474 = wuiDup(turnId ? turnId : "");
         id_t vc474 = vc;
@@ -2094,15 +2137,15 @@ static void wuiChatSend(id_t body) {
                 return;
             }
             tries481++;
-            if (tries481 == 10) { /* 5s 未落位重试一次 */
+            if (tries481 == 2 || tries481 == 6 ||
+                tries481 == 12 || tries481 == 20) {
                 const char *want481 = g_wuiRoleSideURL474[slotSend474];
                 if (want481) wuiRoleSideSwitch474(vc474, want481);
-                else if (ceSafeSel(vc474, "hostNewConversation"))
-                    v0(vc474, "hostNewConversation");
-                crumbLog("webui 角色旁聊未落位重试 slot=%s webui.chat",
-                         daKeyOf(slotSend474));
+                else wuiRoleSideNew484(vc474);
+                crumbLog("webui 角色旁聊未落位重试 slot=%s try=%d webui.chat",
+                         daKeyOf(slotSend474), tries481);
             }
-            if (tries481 >= 24) { /* 12s 超时不派活 */
+            if (tries481 >= 36) { /* 18s 超时不派活 */
                 g_wuiRoleSide474[slotSend474] = 0;
                 wuiEmitChat(slotSend474, "error",
                     "旁聊没切好,没有发送,请重试");
@@ -4114,6 +4157,41 @@ static void wuiAvatarAction(const char *action) {
     ((void (*)(id_t, SEL_T, void *))objc_msgSend)(
         cls, S(sel), (void *)done);
     crumbLog("webui %s webui.avatar", action);
+}
+/* build484 小豆 API 配置 Keychain 桥:真逻辑在
+   cloud/IDAvatarBridge.swift。网页只传 configJson 字符串,
+   原生不解析、不记日志内容,只回 {op,result}。 */
+static void wuiApiConfig484(const char *action, id_t body) {
+    const char *op = !strcmp(action, "apiConfigSet484") ? "set"
+        : !strcmp(action, "apiConfigClear484") ? "clear" : "get";
+    const char *sel = !strcmp(op, "set") ? "apiConfigSet484:"
+        : !strcmp(op, "clear") ? "apiConfigClear484"
+        : "apiConfigGet484";
+    id_t cls = wuiAvatarBridgeCls(sel);
+    id_t json = NULL;
+    if (cls && !strcmp(op, "set")) {
+        const char *ck[1] = { "configJson" };
+        const char *configJson = wuiGetStr(body, ck, 1);
+        if (configJson && strlen(configJson) <= 16384)
+            json = m1(cls, sel, ns(configJson));
+    } else if (cls) {
+        json = m0(cls, sel);
+    }
+    const char *j = json ? utf8(json) : "";
+    if (!j[0] || j[0] != '{')
+        j = "{\"ok\":false,\"found\":false,"
+            "\"error\":\"native-unavailable\"}";
+    size_t cap = strlen(j) + 128;
+    char *js = (char *)malloc(cap);
+    if (js) {
+        snprintf(js, cap,
+                 "window.__onNativeApiConfig484&&"
+                 "window.__onNativeApiConfig484({op:\"%s\",result:%s});",
+                 op, j);
+        wuiEval(js);
+        free(js);
+    }
+    crumbLog("webui apiConfig484 op=%s webui.api", op);
 }
 /* ================= build399 原生桥真分发 =================
    面板宿主查证:topMostView()(14)/dbModalMask(24)/mineOpenModal
@@ -9273,6 +9351,10 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "chatToggleState")) wuiChatToggle(body, 0);
     else if (!strcmp(action, "accountInfo")) wuiEmitAccount();
     else if (!strcmp(action, "chatLogin")) wuiChatLogin(body);
+    else if (!strcmp(action, "apiConfigGet484") ||
+             !strcmp(action, "apiConfigSet484") ||
+             !strcmp(action, "apiConfigClear484"))
+        wuiApiConfig484(action, body);
     else if (!strcmp(action, "groupMode")) wuiGroupMode474(body);
     else if (!strcmp(action, "groupResetRoles"))
         wuiGroupResetRoles474(body);

@@ -1798,7 +1798,8 @@ _loginVisible = YES;
                 @"cmd未接受 %@ %@ bridge=%@", me->_provider.providerId,
                 name, r ?: @"nil"]);
             NSArray *userCmds460 = [NSArray arrayWithObjects:
-                @"newConversation",@"switchConversation",@"stop",
+                @"newConversation",@"newSideChat484",
+                @"switchConversation",@"stop",
                 @"regenerate",@"renameConversation",@"search",
                 @"setToggle",@"like",@"dislikeFeedback",@"editResend",
                 @"openAttachment",@"clickSide",@"playMsg",
@@ -1973,6 +1974,13 @@ _loginVisible = YES;
         selector:@selector(requestDiagnostic) object:nil];
     [self performSelector:@selector(requestDiagnostic)
                withObject:nil afterDelay:2.4];
+}
+- (void)newSideChat484 {
+    /* build484 旁聊专用:桥 JS 直达 https://muse.ai/thread/new
+       并以路由+返回主聊天钮+空消息+输入框四证回 verified;
+       桥未注入时 cmd 会明示未接受,宿主门控按 1/3/6/10s 重试,
+       不再像 build483 首发命令丢失后只等 5s 又导航首页。 */
+    [self cmd:@"newSideChat484" args:nil];
 }
 - (BOOL)meaningfulText460:(NSString *)text {
     NSString *t = [[text ?: @""

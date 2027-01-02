@@ -9,6 +9,11 @@
 // 软件源/证书/签名安装已删除。purgeLegacySignData 在启动时
 // (38 的 wuiStart)幂等清理旧版遗留:Documents/certs、
 // Documents/signing、钥匙串里的 p12 密码、停用源名单。
+//
+// build484 小豆 API 配置改存 Keychain:WebUI 是 file:// 页面,
+// localStorage 随重装/重签换容器路径丢失,用户每装一版都要
+// 重填密钥。Keychain 同签名身份下删 App 重装仍保留;网页启动
+// 回填,旧 localStorage 配置首次自动迁移。密钥不进日志。
 
 import Foundation
 import UIKit
@@ -43,6 +48,88 @@ public final class IDAvatarBridge: NSObject {
         var vc = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
         while let presented = vc?.presentedViewController { vc = presented }
         return vc
+    }
+
+    // MARK: - 小豆 API 配置 Keychain(build484)
+
+    private static var apiConfigQuery484: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.bsngss.JW1.xiaodou-api",
+         kSecAttrAccount as String: "doubao"]
+    }
+
+    private static func apiConfigJSON484(
+        _ dict: [String: Any]) -> NSString {
+        let data = (try? JSONSerialization.data(
+            withJSONObject: dict)) ?? Data("{}".utf8)
+        return String(decoding: data, as: UTF8.self) as NSString
+    }
+
+    @objc(apiConfigGet484)
+    public static func apiConfigGet484() -> NSString {
+        var query = apiConfigQuery484
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound {
+            return apiConfigJSON484(
+                ["ok": true, "found": false, "config": NSNull()])
+        }
+        guard status == errSecSuccess,
+              let data = item as? Data,
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              let config = obj as? [String: Any] else {
+            return apiConfigJSON484(
+                ["ok": false, "found": false, "config": NSNull(),
+                 "error": "keychain-read-\(Int(status))"])
+        }
+        return apiConfigJSON484(
+            ["ok": true, "found": true, "config": config])
+    }
+
+    @objc(apiConfigSet484:)
+    public static func apiConfigSet484(_ json: NSString) -> NSString {
+        let raw = Data((json as String).utf8)
+        guard raw.count <= 16_384,
+              let obj = try? JSONSerialization.jsonObject(with: raw),
+              let config = obj as? [String: Any],
+              let data = try? JSONSerialization.data(
+                withJSONObject: config) else {
+            return apiConfigJSON484(
+                ["ok": false, "found": false,
+                 "error": "invalid-config"])
+        }
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String:
+                kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(apiConfigQuery484 as CFDictionary,
+                                   attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = apiConfigQuery484
+            for (k, v) in attrs { add[k] = v }
+            status = SecItemAdd(add as CFDictionary, nil)
+            if status == errSecDuplicateItem {
+                SecItemDelete(apiConfigQuery484 as CFDictionary)
+                status = SecItemAdd(add as CFDictionary, nil)
+            }
+        }
+        return apiConfigJSON484(
+            ["ok": status == errSecSuccess,
+             "found": status == errSecSuccess,
+             "error": status == errSecSuccess
+                ? "" : "keychain-write-\(Int(status))"])
+    }
+
+    @objc(apiConfigClear484)
+    public static func apiConfigClear484() -> NSString {
+        let status = SecItemDelete(apiConfigQuery484 as CFDictionary)
+        let ok = status == errSecSuccess || status == errSecItemNotFound
+        return apiConfigJSON484(
+            ["ok": ok, "found": false,
+             "error": ok ? "" : "keychain-clear-\(Int(status))"])
     }
 
     /// 清理旧版软件源/证书/签名遗留数据(幂等,每次启动可跑)。

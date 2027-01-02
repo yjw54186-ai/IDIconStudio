@@ -3121,7 +3121,9 @@
       refreshLeft333(); /* build333 左卡数据源节流同步,不等打开抽屉 */
       var core = scrapeCore();
       var fallback320 = 0;
-      if (!core.list.length) {
+      /* build484 /thread/new 是真空旁聊:欢迎语/建议词不是消息,
+         禁 innerText 兜底把空页刮成助手回复,否则落位验空永远不过。 */
+      if (!core.list.length && location.pathname !== '/thread/new') {
         var fb = innerTextFallback320();
         if (fb.length) { core.list = fb; fallback320 = 1; }
       }
@@ -5478,6 +5480,166 @@
       })();
     }, 250);
   }
+  /* build484 茶话会旁聊专用:直达 /thread/new 开真空旁聊。
+     build483 日志实锤:角色窗懒建首命令桥未注入被丢,5s 重试
+     又因侧栏钮找不到导航首页,而 Muse 首页 path=/ 是第二账号
+     主聊天并恢复 40 条历史,永远验不过。旁聊绝不导航首页。
+     落位四证: /thread/new(或已分配 /thread/<id>)路由 +
+     返回主聊天钮 + 输入框 + 消息日志/刮取为空;返回钮文案
+     若改版缺席,路由+空+输入框稳定 3s 后仍可验,日志记 back=0。 */
+  var daSideGen484 = 0;
+  function daExact484(words, pred484) {
+    var els = document.querySelectorAll(
+      'button, [role="button"], a');
+    var best = null, bestArea = 1e18;
+    for (var i = 0; i < els.length && i < 8000; i++) {
+      var el = els[i];
+      if (!daVisible460(el)) continue;
+      if (pred484 && !pred484(el)) continue;
+      var fields = [daNorm460(el.innerText || el.textContent || ''),
+        daNorm460(el.getAttribute && el.getAttribute('aria-label')),
+        daNorm460(el.getAttribute && el.getAttribute('title'))];
+      var hit = false;
+      for (var j = 0; j < words.length && !hit; j++)
+        for (var k = 0; k < fields.length; k++)
+          if (fields[k] && fields[k] === daNorm460(words[j])) hit = true;
+      if (!hit) continue;
+      var r = el.getBoundingClientRect(), area = r.width * r.height;
+      if (area > 0 && area < bestArea) { bestArea = area; best = el; }
+    }
+    return best;
+  }
+  function daSideProof484() {
+    var path = location.pathname || '/';
+    var route = path === '/thread/new' ||
+      /^\/thread\/[^\/]+$/.test(path);
+    var back = !!daExact484(['返回主聊天', '回到主聊天',
+      '返回主对话', '回到主对话', 'Back to main chat']);
+    var comp = null, compOk = false;
+    try { comp = composer(); } catch (e) {}
+    if (comp) {
+      var cr = comp.getBoundingClientRect();
+      compOk = cr.width > 80 && cr.height > 20 &&
+        daVisible460(comp);
+    }
+    var logEmpty = null;
+    try {
+      var logs = document.querySelectorAll('[role="log"]');
+      for (var i = 0; i < logs.length; i++) {
+        var lab = daNorm460(logs[i].getAttribute &&
+          logs[i].getAttribute('aria-label'));
+        if (!lab || /chat messages|聊天消息|消息记录/i.test(lab)) {
+          logEmpty = !daNorm460(logs[i].innerText ||
+            logs[i].textContent || '');
+          break;
+        }
+      }
+    } catch (e2) {}
+    var cnt = daMsgCount460();
+    var empty = logEmpty === true || (logEmpty !== false && cnt === 0);
+    return { path: path, route: route, back: back, comp: compOk,
+      cnt: cnt, logEmpty: logEmpty, empty: empty };
+  }
+  function daSideDrawerFallback484(gen484) {
+    var open = daExact484(['打开聊天和旁聊', '打开旁聊',
+      '聊天和旁聊', 'Open chats and side chats',
+      'Open side chats'], function (el) {
+        var r = el.getBoundingClientRect();
+        return r.top < 180 && r.left < 220;
+      });
+    if (!open) {
+      post('diagnostic', 'build484 sidechat drawer-open-not-found path=' +
+        location.pathname);
+      return;
+    }
+    if (!daClick460(open)) return;
+    post('diagnostic', 'build484 sidechat drawer-opened path=' +
+      location.pathname);
+    setTimeout(function () {
+      if (gen484 !== daSideGen484) return;
+      var btn = daExact484(['新旁聊', '新建旁聊', '开启新旁聊',
+        '开始新旁聊', 'New side chat']);
+      if (!btn) {
+        /* 图标钮:只认「旁聊/Side chats」标题同排附近的 +/铅笔钮,
+           不碰输入区附件 +。 */
+        var heads = document.querySelectorAll('div, span, h1, h2, h3');
+        var head = null;
+        for (var i = 0; i < heads.length && i < 8000; i++) {
+          var t = daNorm460(heads[i].innerText ||
+            heads[i].textContent || '');
+          if ((t === '旁聊' || t === 'Side chats') &&
+              daVisible460(heads[i])) { head = heads[i]; break; }
+        }
+        if (head) {
+          var hr = head.getBoundingClientRect();
+          btn = daExact484(['+', '新建', '新对话', 'New'],
+            function (el) {
+              if (el.closest && el.closest(
+                  '[contenteditable="true"], textarea')) return false;
+              var r = el.getBoundingClientRect();
+              return Math.abs((r.top + r.height / 2) -
+                (hr.top + hr.height / 2)) < 56 &&
+                r.left > hr.left - 24;
+            });
+        }
+      }
+      if (btn && daClick460(btn))
+        post('diagnostic', 'build484 sidechat drawer-new-clicked path=' +
+          location.pathname);
+      else
+        post('diagnostic', 'build484 sidechat drawer-new-not-found path=' +
+          location.pathname);
+    }, 750);
+  }
+  function daNewSideChat484() {
+    var gen484 = ++daSideGen484;
+    convOverride333 = '';
+    daMergeCache460 = { cid: '', list: [] };
+    try { lastMerged458 = []; lastMergedCid458 = ''; } catch (e) {}
+    var before = location.pathname + location.search;
+    post('diagnostic', 'build484 sidechat start path=' + before);
+    if (location.pathname !== '/thread/new') {
+      post('diagnostic', 'build484 sidechat navigate-thread-new from=' +
+        before);
+      location.href = 'https://muse.ai/thread/new';
+    }
+    var tries = 0, drawerTried = false;
+    (function poll484() {
+      setTimeout(function () {
+        if (gen484 !== daSideGen484) return;
+        try { scrapeMessages(true); } catch (e2) {}
+        setTimeout(function () {
+          if (gen484 !== daSideGen484) return;
+          var p = daSideProof484();
+          if (p.route && p.comp && p.empty &&
+              (p.back || tries >= 6)) {
+            post('diagnostic', 'newSideChat-verified484 path=' + p.path +
+              ' back=' + (p.back ? 1 : 0) +
+              ' comp=1 cnt=' + p.cnt +
+              ' logEmpty=' + (p.logEmpty === null ? -1 :
+                (p.logEmpty ? 1 : 0)));
+            try { scrapeConversations(true); } catch (e3) {}
+            return;
+          }
+          tries++;
+          if (!drawerTried && tries >= 12 && !p.route) {
+            drawerTried = true;
+            daSideDrawerFallback484(gen484);
+          }
+          if (tries >= 30) {
+            post('diagnostic', 'build484 sidechat verify-failed path=' +
+              p.path + ' route=' + (p.route ? 1 : 0) +
+              ' back=' + (p.back ? 1 : 0) +
+              ' comp=' + (p.comp ? 1 : 0) + ' cnt=' + p.cnt +
+              ' logEmpty=' + (p.logEmpty === null ? -1 :
+                (p.logEmpty ? 1 : 0)));
+            return;
+          }
+          poll484();
+        }, 250);
+      }, 500);
+    })();
+  }
   /* 清除全部滚动穷尽:滚历史容器到底+无新 id 两轮才算穷尽;
      无可滚容器须两轮收集稳定;超时/步数满报未穷尽(partial) */
   function daScrollEl460() {
@@ -5863,7 +6025,8 @@
       args = args || {};
       var known460 = { refreshConversations:1, clickSide:1, playMsg:1,
         fetchSources:1, scrapeMessages:1, diagnostic:1,
-        switchConversation:1, newConversation:1, send:1, sendWithFiles:1,
+        switchConversation:1, newConversation:1, newSideChat484:1,
+        send:1, sendWithFiles:1,
         stop:1, regenerate:1, deleteAllConversations:1, cancelDeleteAll:1,
         cancelDeleteAllConversations:1, deleteConversation:1,
         renameConversation:1, search:1, setToggle:1, like:1,
@@ -5925,6 +6088,7 @@
             }, ms);
           });
         }
+        else if (name === 'newSideChat484') daNewSideChat484();
         else if (name === 'newConversation') {
           daMergeCache460 = { cid: '', list: [] };
           daNewConv460(function () {
