@@ -2718,6 +2718,7 @@ body.no-glass .wxCirc,body.no-glass #wxCapsule{background:var(--card);
 .wxInBtn{width:36px;height:44px;flex:none;display:grid;place-items:center;background:none!important;border:0!important;box-shadow:none!important;color:var(--ink);cursor:pointer;padding:0;overflow:hidden;
  transition:width .34s cubic-bezier(.34,1.35,.64,1),opacity .22s ease,transform .34s cubic-bezier(.34,1.35,.64,1)}
 body.liquid #inputBar.wxBar .wxInBtn{background:none!important;border:0!important;box-shadow:none!important}
+#wxInEmoBtn,#emojiBtn{color:var(--acc)}
 .wxHide{display:none!important}
 /* 表情圆/胶囊内钮出现消失:恒在布局内宽度伸缩+缩放淡入,
    胶囊 flex:1 与输入区随帧同步让位,无 display 瞬切跳变;
@@ -2809,8 +2810,18 @@ html[data-theme="white"] body.no-glass .row .ric,html[data-theme="white"] body.n
 #inputBar.wxBar{transition:none}
 body.wx-switching .wxCirc,body.wx-switching #wxCapsule{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 #scr-chat.on>#quickBar,#scr-chat.on>#trayBar,#scr-chat.on>#inputBar,#scr-chat.on>#emojiBar{animation:none}
-#emojiBar .emoGrid{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
-#emojiBar .emoGrid button{font-size:26px;line-height:1.5;background:none;border:0;cursor:pointer;padding:4px 0}
+#emojiBar .codeResHead{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+#emojiBar .codeResHead b{font-size:16px;color:var(--ink)}
+#emojiBar .codeResLang{font-size:12px;font-weight:700;color:var(--acc);background:color-mix(in srgb,var(--acc) 16%,transparent);border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);border-radius:999px;padding:3px 10px}
+#emojiBar .codeResHead .sp{flex:1}
+#emojiBar .codeResRun{border:0;cursor:pointer;border-radius:999px;padding:7px 14px;font-weight:700;color:var(--on-acc);background:color-mix(in srgb,var(--acc) 88%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.55)}
+#emojiBar .codeResBody{border-radius:18px;padding:12px;background:color-mix(in srgb,var(--acc) 8%,transparent);border:1px solid color-mix(in srgb,var(--acc) 22%,transparent);max-height:190px;overflow-y:auto}
+#emojiBar .codeResLog{font-family:ui-monospace,Menlo,monospace;font-size:13px;line-height:1.55;color:var(--ink);white-space:pre-wrap;word-break:break-word}
+#emojiBar .codeResLog .lg-err{color:#e5484d}#emojiBar .codeResLog .lg-warn{color:#d97706}
+#emojiBar .codeResLog .lg-sys{color:var(--muted)}#emojiBar .codeResLog .lg-ret{color:var(--acc);font-weight:700}
+#emojiBar .codeResFrame{display:none;width:100%;height:150px;border:0;border-radius:14px;background:#fff;margin-top:10px}
+#emojiBar .codeResFrame.show{display:block}
+#emojiBar .codeResEmpty{text-align:center;color:var(--muted);padding:26px 10px;font-size:14px;line-height:1.7}
 /* 录音全屏最终版(照微信布局学形、材质换液态玻璃跟随主题):
    波形气泡居中+松手提示在其下,底部一整块大弧形玻璃面板,
    左「取消」右「滑到这里 转文字」为沿弧面斜置的弧带(图标在上、
@@ -3126,7 +3137,7 @@ const P={
  cam:'<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/>',
  wxVoice:'<circle cx="12" cy="12" r="9"/><path d="M9 9a4 4 0 0 1 0 6M12 7a7 7 0 0 1 0 10"/>',
  wxKb:'<circle cx="12" cy="12" r="9"/><path d="M8 10h.01M12 10h.01M16 10h.01M8 13h.01M12 13h.01M16 13h.01M9 16h6"/>',
- wxSmile:'<circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r=".7" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r=".7" fill="currentColor" stroke="none"/><path d="M8 14a5 5 0 0 0 8 0"/>',
+ wxCode:'<circle cx="12" cy="12" r="9"/><path d="M10.2 7.4c-1.3 0-1.7.8-1.7 2v1c0 .8-.5 1.2-1.3 1.6.8.4 1.3.8 1.3 1.6v1c0 1.2.4 2 1.7 2M13.8 7.4c1.3 0 1.7.8 1.7 2v1c0 .8.5 1.2 1.3 1.6-.8.4-1.3.8-1.3 1.6v1c0 1.2-.4 2-1.7 2"/>',
  wxWave:'<path d="M8 9a4 4 0 0 1 0 6M11 7a7 7 0 0 1 0 10"/>',
  mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
  globe:'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z"/>',
@@ -8501,6 +8512,22 @@ function renderPhraseSub(){
 let wxMode="text",wxRecOn=false,wxRecZone="send",wxLongTimer=0,wxEmojiGen=0;
 /* 表情面板固定在输入栏上方展开/收回:只动 transform/opacity,
    输入栏与 Dock 不动、不被盖,无高度动画布局抖动/残影 */
+function wxLatestCodeCard(){const cards=document.querySelectorAll("#msgs .codeCard");return cards.length?cards[cards.length-1]:null;}
+function wxCodePanelRender(){
+  const empty=$("#codeResEmpty"),log=$("#codeResLog"),lang=$("#codeResLang"),run=$("#codeResRun"),frame=$("#codeResFrame");
+  if(!empty||!log)return;
+  const card=wxLatestCodeCard();
+  const srcLog=card?card.querySelector(".codeLog"):null;
+  const has=!!(srcLog&&srcLog.children.length);
+  empty.hidden=has;log.innerHTML=has?srcLog.innerHTML:"";
+  if(lang){lang.hidden=!card;lang.textContent=card?(card.querySelector(".cl")?.textContent||""):"";}
+  if(run){run.hidden=!card;run.textContent=has?"▶ 重新运行":"▶ 运行";}
+  if(frame){const sf=card?card.querySelector(".codeFrame"):null;
+    const show=!!(sf&&sf.classList.contains("show")&&sf.getAttribute("srcdoc"));
+    frame.classList.toggle("show",show);
+    if(show&&frame.getAttribute("srcdoc")!==sf.getAttribute("srcdoc"))frame.srcdoc=sf.getAttribute("srcdoc");
+    if(!show)frame.removeAttribute("srcdoc");}
+}
 function wxEmojiAnim(show){
   const eb=$("#emojiBar");if(!eb)return;
   /* 幂等对账:已开重复开不从 opacity:0 重闪、关闭中重复关
@@ -8516,6 +8543,7 @@ function wxEmojiAnim(show){
     eb.classList.toggle("show",show);eb.classList.remove("closing");
     eb.style.opacity="";eb.style.transform="";syncPanelSpace();return;}
   if(show){
+    wxCodePanelRender();
     eb.classList.remove("closing");eb.classList.add("show");syncPanelSpace();
     const a=eb.animate(
       [{transform:"translate3d(0,14px,0) scale(.985)",opacity:0},
@@ -8624,8 +8652,9 @@ function wxBindBar(){
   $("#voiceBtn").onclick=()=>wxSetMode(wxMode==="voice"?"text":"voice");
   $("#emojiBtn").onclick=()=>wxSetMode("emoji");
   $("#wxInEmoBtn").onclick=ev=>{ev.stopPropagation();wxSetMode("emoji");};
-  $("#emojiBar").querySelectorAll("[data-emo]").forEach(b=>b.onclick=()=>{
-    input.value+=b.dataset.emo;input.dispatchEvent(new Event("input"));});
+  $("#codeResRun").onclick=()=>{const card=wxLatestCodeCard();if(!card)return;
+    card.querySelector("[data-code-run]")?.click();
+    let n=0;const t=setInterval(()=>{wxCodePanelRender();if(++n>24||wxMode!=="emoji")clearInterval(t);},500);};
   input.addEventListener("focus",()=>{if(wxMode==="emoji"||wxMode==="tool"||expandOpen)wxSetMode("text");});
   /* 相邻长按粘连:左圆/胶囊/右圆任一长按,邻键挤开,松手Q弹过冲 */
   const jelly=(el,cls,rec)=>{
@@ -8684,13 +8713,13 @@ function renderChat(){
       <textarea id="chatInput" rows="1" maxlength="8000" placeholder=""></textarea>
       <button id="wxMicBtn" class="wxInBtn wxInOff" aria-label="语音转文字">${ic("mic",26)}</button>
       <button id="wxInKbBtn" class="wxInBtn wxInOff" aria-label="键盘">${ic("wxKb",26)}</button>
-      <button id="wxInEmoBtn" class="wxInBtn" aria-label="表情">${ic("wxSmile",26)}</button>
+      <button id="wxInEmoBtn" class="wxInBtn" aria-label="代码运行结果">${ic("wxCode",26)}</button>
     </div>
-    <button id="emojiBtn" class="wxCirc wxCircOff" aria-label="表情">${ic("wxSmile",26)}</button>
+    <button id="emojiBtn" class="wxCirc wxCircOff" aria-label="代码运行结果">${ic("wxCode",26)}</button>
     <button id="plusBtn" class="wxCirc" aria-label="展开">${ic("plus",26)}</button>
     <button id="sendBtn" disabled aria-label="发送">${ic("up",18)}</button>
   </div>
-  <div id="emojiBar" class="glass"><div class="emoGrid">${"😀 😂 🥰 😎 🤔 👍 ❤️ 🎉 😴 😭 😡 😜 🤫 🙁 😅 🙏 🔥 💯 👀 🤝".split(" ").map(e=>`<button data-emo="${e}">${e}</button>`).join("")}</div></div>
+  <div id="emojiBar" class="glass"><div class="codeResHead"><b>代码运行结果</b><span class="codeResLang" id="codeResLang" hidden></span><span class="sp"></span><button class="codeResRun" id="codeResRun" type="button" hidden>▶ 重新运行</button></div><div class="codeResBody"><div class="codeResEmpty" id="codeResEmpty">暂无代码运行结果<br>让 AI 发一段代码，点「运行」后结果会出现在这里</div><div class="codeResLog" id="codeResLog"></div><iframe class="codeResFrame" id="codeResFrame" sandbox="allow-scripts" title="代码预览"></iframe></div></div>
   </div>
   <div id="wxRec"><div class="wxWave" aria-hidden="true"><i style="--h:.38;--d:0"></i><i style="--h:.62;--d:1"></i><i style="--h:.92;--d:2"></i><i style="--h:.55;--d:3"></i><i style="--h:1;--d:4"></i><i style="--h:.70;--d:5"></i><i style="--h:.45;--d:6"></i><i style="--h:.84;--d:7"></i><i style="--h:.58;--d:8"></i><i style="--h:.96;--d:9"></i><i style="--h:.50;--d:10"></i><i style="--h:.74;--d:11"></i><i style="--h:.40;--d:12"></i></div><div class="wxRecHint" id="wxRecHint">松手 发语音</div>
     <div class="wxZones"><div class="wxZone" id="wxZoneCancel"><span class="wxZoneIn">取消</span></div><div class="wxZone" id="wxZoneText"><span class="wxZoneIn">滑到这里 转文字</span></div></div></div>`;
