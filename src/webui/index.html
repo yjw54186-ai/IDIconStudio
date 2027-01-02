@@ -408,7 +408,9 @@ html[data-mode="dark"] .check{border-color:color-mix(in srgb,var(--acc) 20%,#454
 /* 旋转常驻动画+暂停冻结角度(旧版摘类即跳回0度);transform 走合成层 */
 #chatMusicBtn svg{animation:discSpin 12s linear infinite paused} /* 30°/s 与胶囊/播放页统一,暂停冻结角度 */
 #chatMusicBtn.playing svg{animation-play-state:running;will-change:transform}
-#chatMusicBtn .chatCover{width:34px;height:34px;border-radius:50%;object-fit:cover;display:none;
+#chatHead #chatMusicBtn{width:40px;height:40px}
+#chatMusicBtn svg{width:24px;height:24px}
+#chatMusicBtn .chatCover{width:36px;height:36px;border-radius:50%;object-fit:cover;display:none;
   box-shadow:0 2px 8px rgba(0,0,0,.28),inset 0 0 0 1px rgba(255,255,255,.25);
   animation:discSpin 12s linear infinite paused}
 #chatMusicBtn.hasCover .chatCover{display:block}
@@ -963,7 +965,7 @@ body.kb-open #sheet[data-kind="aiswitch"]{bottom:calc(var(--floatkb,0px) + 8px);
   border:1px solid color-mix(in srgb,var(--acc) 12%,transparent);
   border-radius:999px;box-shadow:0 14px 36px color-mix(in srgb,var(--acc) 24%,rgba(20,20,24,.13)),0 2px 8px var(--sh);
   display:flex;align-items:center;justify-content:space-around;padding:8px 10px;
-  transition:transform var(--kbdur,.25s) var(--kb-curve),opacity .18s ease calc(var(--kbdur,.25s)*.55),visibility 0s calc(var(--kbdur,.25s)*.55)}
+  transition:transform var(--kbdur,.25s) var(--kb-curve),opacity .18s ease,visibility 0s}
 /* build416 Dock 回位后段才淡入,不闪 */
 /* 键盘/Dock 同步:隐藏时 visibility 延迟到滑出结束,显示时立即恢复但
    transform 与输入栏 margin 同时长同弹簧,两者同速不重叠闪烁 */
@@ -2358,7 +2360,7 @@ body.liquid:not(.wall-bg) #app{background:
   radial-gradient(520px 380px at 12% 8%,color-mix(in srgb,var(--acc) 20%,transparent),transparent 70%),
   radial-gradient(560px 420px at 88% 30%,color-mix(in srgb,var(--acc) 14%,#7fb2ff 10%),transparent 72%),
   radial-gradient(620px 460px at 50% 96%,color-mix(in srgb,var(--acc) 18%,transparent),transparent 72%),
-  linear-gradient(180deg,color-mix(in srgb,var(--acc) 8%,transparent),transparent 34%,transparent 70%,color-mix(in srgb,var(--acc) 9%,transparent)),var(--bg)}
+  linear-gradient(180deg,color-mix(in srgb,var(--acc) 9%,var(--bg)),color-mix(in srgb,var(--acc) 6%,var(--bg)) 46%,color-mix(in srgb,var(--acc) 8%,var(--bg)) 100%)}
 html[data-mode="dark"] body.liquid:not(.wall-bg) #app{background:
   radial-gradient(520px 380px at 12% 8%,color-mix(in srgb,var(--acc) 26%,transparent),transparent 70%),
   radial-gradient(560px 420px at 88% 30%,color-mix(in srgb,var(--acc) 18%,#3a5a8c 12%),transparent 72%),
@@ -2712,7 +2714,9 @@ body.no-glass .wxCirc,body.no-glass #wxCapsule{background:var(--card);
 .wxInBtn{width:36px;height:44px;flex:none;display:grid;place-items:center;background:none!important;border:0!important;box-shadow:none!important;color:var(--ink);cursor:pointer;padding:0;overflow:hidden;
  transition:width .34s cubic-bezier(.34,1.35,.64,1),opacity .22s ease,transform .34s cubic-bezier(.34,1.35,.64,1)}
 body.liquid #inputBar.wxBar .wxInBtn{background:none!important;border:0!important;box-shadow:none!important}
-#wxInEmoBtn,#emojiBtn{color:var(--acc)}
+#wxInEmoBtn,#emojiBtn{color:var(--ink)}
+#wxInEmoBtn svg,#emojiBtn svg{stroke-width:2.2}
+#inputBar.wxBar #plusBtn{color:var(--ink)}
 .wxHide{display:none!important}
 /* 表情圆/胶囊内钮出现消失:恒在布局内宽度伸缩+缩放淡入,
    胶囊 flex:1 与输入区随帧同步让位,无 display 瞬切跳变;
@@ -2819,7 +2823,7 @@ body.wx-switching .wxCirc,body.wx-switching #wxCapsule{-webkit-backdrop-filter:n
 #emojiBar .codeResLog .lg-sys{color:var(--muted)}#emojiBar .codeResLog .lg-ret{color:var(--acc);font-weight:700}
 #emojiBar .codeResFrame{display:none;width:100%;height:260px;max-height:125lvh;border:0;border-radius:12px;clip-path:inset(0 round 12px);-webkit-clip-path:inset(0 round 12px);background:#fff;margin-top:6px;transition:height .35s var(--dawn-tide)}
 #emojiBar .codeResFrame.show{display:block}
-#emojiBar .codeResEmpty{text-align:center;color:var(--muted);padding:26px 10px;font-size:14px;line-height:1.7}
+#emojiBar .codeResEmpty{text-align:center;color:var(--muted);padding:10px 10px 12px;font-size:14px;line-height:1.6}
 /* 录音全屏最终版(照微信布局学形、材质换液态玻璃跟随主题):
    波形气泡居中+松手提示在其下,底部一整块大弧形玻璃面板,
    左「取消」右「滑到这里 转文字」为沿弧面斜置的弧带(图标在上、
@@ -3041,7 +3045,11 @@ body.liquid #chatFloat #quickBar,body.liquid #chatFloat #emojiBar{
    输入栏高兜底限高(顶边不高于 sat+64,头像下沿约 sat+48);
    JS syncCodePanelMax 再按实测头像/输入栏位置收紧,输入栏
    变高/托盘出现/键盘变化时同样不越界、不挡输入栏,超高内滚 */
-#chatFloat #emojiBar{max-height:calc(100lvh - var(--sat) - max(calc(84px + var(--sab)*.32),var(--floatkb,0px)) - 124px)}
+#chatFloat #emojiBar{max-height:calc(100lvh - var(--sat) - max(calc(84px + var(--sab)*.32),var(--floatkb,0px)) - 124px);
+ background:color-mix(in srgb,var(--card) 82%,transparent);border:1px solid color-mix(in srgb,var(--acc) 26%,rgba(255,255,255,.7));
+ box-shadow:0 18px 44px color-mix(in srgb,var(--acc) 30%,rgba(20,20,24,.18)),inset 0 1px 0 rgba(255,255,255,.9)}
+#emojiBar .codeResBody{background:color-mix(in srgb,var(--acc) 13%,var(--card));border-color:color-mix(in srgb,var(--acc) 30%,transparent)}
+body.kb-open #chatFloat #emojiBar,body.kb-open #chatFloat #quickBar{display:none!important}
 #quickGrid.qkIn .qk{animation:none} /* 面板整体动画,不再逐磁贴起层重绘 */
 /* 聊天页 sheet/抽屉同样止于输入栏上方,不盖输入栏与 Dock;
    sheet 改小位移淡入,不再从屏底穿过输入栏/Dock 上滑 */
@@ -8257,7 +8265,7 @@ function setExpand(v){
     quickSub=null;
     try{renderQuickSub();renderQuick();syncPanelSpace();}
     catch(e){try{wlog("快捷面板","渲染失败 "+(e&&e.message||e));}catch(_){}}
-    if(reducedMotion()){quickSettle(qb,gen);return;}
+    if(instant||reducedMotion()){quickSettle(qb,gen);return;}
     /* 从输入栏上方展开:底边锚定,只动 transform/opacity */
     const a=qb.animate(
       [{transform:"translate3d(0,14px,0) scale(.985)",opacity:0},
@@ -8564,7 +8572,7 @@ function wxCodePanelRender(){
       frame.dataset.tok="";frame.dataset.src="";frame.style.height="";
       frame.removeAttribute("srcdoc");}}
 }
-function wxEmojiAnim(show){
+function wxEmojiAnim(show,instant){
   const eb=$("#emojiBar");if(!eb)return;
   /* 幂等对账:已开重复开不从 opacity:0 重闪、关闭中重复关
      不重启/延长关闭动画;关闭中改开才走反转重开 */
@@ -8609,7 +8617,7 @@ function wxSyncBar(){
   const input=$("#chatInput"),hint=$("#wxHint"),send=$("#sendBtn");if(!input||!hint)return;
   const has=!!input.value.trim();
   /* 占位符:有任何字符(含空格/拼音组字)即淡出隐藏,不与文字重叠 */
-  hint.classList.toggle("wxHintOff",input.value.length>0||wxMode==="emoji");
+  hint.classList.toggle("wxHintOff",input.value.length>0||document.activeElement===input||document.body.classList.contains("kb-open"));
   if(send){const on=has||!!chatSession,was=send.classList.contains("wxShow");
     if(send.dataset.wxInit===undefined){send.dataset.wxInit="1";
       send.classList.add("wxNoAnim");send.classList.toggle("wxShow",on);
@@ -8619,13 +8627,13 @@ function wxSyncBar(){
       window.__wxSendT=setTimeout(()=>document.body.classList.remove("wx-send-anim"),380);
       send.classList.toggle("wxShow",on);}}
 }
-function wxSetMode(m){
+function wxSetMode(m,instant){
   wxMode=m;
   document.body.classList.add("wx-switching");clearTimeout(window.__wxSwT);window.__wxSwT=setTimeout(()=>document.body.classList.remove("wx-switching"),520);
   const v=$("#voiceBtn"),e=$("#emojiBtn"),hint=$("#wxHint"),input=$("#chatInput");
   /* 输入栏未建时也不能只改 wxMode 就返回,面板/表情意图一并同步,
      否则模式与 expandOpen 脱节、下次点＋方向反了 */
-  if(!v){wxEmojiAnim(m==="emoji");
+  if(!v){wxEmojiAnim(m==="emoji",instant);
     document.body.classList.toggle("wx-panel",m==="emoji"||m==="tool");
     setExpand(m==="tool");return;}
   const vIcon=m==="voice"?"wxKb":"wxVoice";
@@ -8636,9 +8644,10 @@ function wxSetMode(m){
        {transform:"scale(1) rotate(0deg)",opacity:1}],
       {duration:320,easing:"cubic-bezier(.34,1.35,.64,1)"});}
   e.classList.toggle("wxCircOff",m!=="voice");
-  $("#wxInEmoBtn").classList.toggle("wxInOff",m!=="text"&&m!=="tool");
-  $("#wxMicBtn").classList.toggle("wxInOff",m!=="emoji");
-  $("#wxInKbBtn").classList.toggle("wxInOff",m!=="emoji");
+  /* 代码面板态胶囊与文字态完全一致:花括号钮恒在,mic/键盘钮不再冒出,无跳变 */
+  $("#wxInEmoBtn").classList.toggle("wxInOff",m==="voice");
+  $("#wxMicBtn").classList.add("wxInOff");
+  $("#wxInKbBtn").classList.add("wxInOff");
   if(hint){hint.classList.toggle("voice",m==="voice");
     const hHtml=m==="voice"?ic("wxWave",20)+"按住 说话":"可按住 转文字";
     if(hint.dataset.html!==hHtml){hint.dataset.html=hHtml;hint.innerHTML=hHtml;
@@ -8647,7 +8656,7 @@ function wxSetMode(m){
     if(m==="voice"||m==="emoji"){input.blur();
       /* 切语音/表情必收键盘:原生收起帧若丢失,复核自愈恢复
          全高+Dock,不留灰底空白 */setTimeout(()=>{try{kbStuckCheck()}catch(e){}},350);}}
-  wxEmojiAnim(m==="emoji");
+  wxEmojiAnim(m==="emoji",instant);
   document.body.classList.toggle("wx-panel",m==="emoji"||m==="tool");
   /* 无条件对账(旧版只在 expandOpen 边沿变化时动面板):同模式
      重入、ghost show、开却无 show 都由 setExpand 幂等落定,
@@ -8687,11 +8696,12 @@ function wxBindBar(){
   if(!bar||bar.dataset.wx)return;bar.dataset.wx="1";
   $("#voiceBtn").onclick=()=>wxSetMode(wxMode==="voice"?"text":"voice");
   $("#emojiBtn").onclick=()=>wxSetMode("emoji");
-  $("#wxInEmoBtn").onclick=ev=>{ev.stopPropagation();wxSetMode("emoji");};
+  $("#wxInEmoBtn").onclick=ev=>{ev.stopPropagation();wxSetMode(wxMode==="emoji"?"text":"emoji");};
   $("#codeResRun").onclick=()=>{const card=wxLatestCodeCard();if(!card)return;
     card.querySelector("[data-code-run]")?.click();
     let n=0;const t=setInterval(()=>{wxCodePanelRender();if(++n>24||wxMode!=="emoji")clearInterval(t);},500);};
-  input.addEventListener("focus",()=>{if(wxMode==="emoji"||wxMode==="tool"||expandOpen)wxSetMode("text");});
+  input.addEventListener("focus",()=>{if(wxMode==="emoji"||wxMode==="tool"||expandOpen)wxSetMode("text",true);wxSyncBar();});
+  input.addEventListener("blur",()=>setTimeout(wxSyncBar,0));
   /* 相邻长按粘连:左圆/胶囊/右圆任一长按,邻键挤开,松手Q弹过冲 */
   const jelly=(el,cls,rec)=>{
     el.addEventListener("pointerdown",ev=>{
@@ -12017,7 +12027,7 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
     kbHideTimer=setTimeout(()=>{window.__kbHidePending=false;
       window.__kbHideBypass=true;
       window.__onKeyboard(h,dur,topY,screenH);
-      window.__kbHideBypass=false;},220);return;}
+      window.__kbHideBypass=false;},120);return;}
   /* 重复帧(双事件同高度)直接丢,不重启动画/自愈计时 */
   if(kbOpen&&h>40&&Math.abs(h-kbLastH)<2)return;
   wlog("键盘",`原生 h=${h} topY=${topY} screenH=${screenH} inner=${innerWidth}x${innerHeight} vv=${window.visualViewport?Math.round(visualViewport.height)+"/"+Math.round(visualViewport.offsetTop):"-"} baseIH=${baseIH}`);
@@ -12066,7 +12076,7 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
     pinPageScroll();
     if(!kbOpen){kbOpen=true;kbOpenAt=Date.now();document.body.classList.add("kb-open");
       /* 键盘升起自动收面板:不等 focus 事件,防面板与键盘重叠同屏 */
-      if(typeof wxMode!=="undefined"&&(wxMode==="tool"||wxMode==="emoji"))wxSetMode("text");
+      if(typeof wxMode!=="undefined"&&(wxMode==="tool"||wxMode==="emoji"))wxSetMode("text",true);
       else if(typeof expandOpen!=="undefined"&&expandOpen)setExpand(false);}
     kbFollowPin(dur);
     kbStuckCheck(); /* 启动低频复核,焦点卡住+键盘已收也能自愈 */
@@ -12242,7 +12252,7 @@ function updateViewportNow(){
   if(open!==kbOpen){
     kbOpen=open;if(open)kbOpenAt=Date.now();
     document.body.classList.toggle("kb-open",open);
-    if(open&&typeof wxMode!=="undefined"&&(wxMode==="tool"||wxMode==="emoji"))wxSetMode("text");
+    if(open&&typeof wxMode!=="undefined"&&(wxMode==="tool"||wxMode==="emoji"))wxSetMode("text",true);
     if(open)kbStuckCheck();
     else{clearInterval(kbWatchTimer);kbWatchTimer=0;}
     requestAnimationFrame(()=>{if($("#toast")?.classList.contains("show"))placeToast();
