@@ -10552,10 +10552,16 @@ function groupPrompt(ai,text){
 function groupNext(){
   if(!GROUP.on||chatSession)return;
   const ai=GROUP.queue.shift();
-  if(ai==null)return;
-  startReply(groupPrompt(ai,GROUP.userText),false,null,ai);}
+  if(ai==null){GROUP.active=false;return;}
+  startReply(groupPrompt(ai,GROUP.userText),false,null,ai);
+  /* 单个成员卡死不拖死全群:150s 未终态强制推进下一位 */
+  const sess=chatSession;
+  clearTimeout(GROUP._wd);
+  GROUP._wd=setTimeout(()=>{
+    if(GROUP.on&&chatSession===sess&&GROUP.queue.length){
+      finishSession();}},150000);}
 function groupSend(text){
-  GROUP.userText=text;GROUP.log=[];GROUP._chimed=false;groupMemAdd("用户",text);
+  GROUP.userText=text;GROUP.log=[];GROUP._chimed=false;GROUP.active=true;groupMemAdd("用户",text);
   GROUP.queue=groupPickSpeakers(text);
   groupNext();}
 function groupAfterReply(sess){
@@ -10575,9 +10581,10 @@ function groupAfterReply(sess){
       GROUP.queue.push(silent[Math.floor(Math.random()*silent.length)]);}}
   if(GROUP.queue.length){
     clearTimeout(GROUP.timer);
-    GROUP.timer=setTimeout(groupNext,700+Math.random()*1400);}}
+    GROUP.timer=setTimeout(groupNext,700+Math.random()*1400);}
+  else GROUP.active=false;}
 function setGroupMode(on){
-  GROUP.on=!!on;GROUP.queue=[];clearTimeout(GROUP.timer);
+  GROUP.on=!!on;GROUP.queue=[];GROUP.active=false;clearTimeout(GROUP.timer);clearTimeout(GROUP._wd);
   document.body.classList.toggle("group-on",GROUP.on);
   syncChatHead();
   if(GROUP.on)addNotice("已拉起七AI群聊：发消息后大家轮流接话，@谁谁回，没@的可能沉默");
@@ -10587,6 +10594,7 @@ function sendChat(){
     toast("正在处理对话，请稍候再发");return;}
   if(chatSession){toast(chatSession.stopPending
     ?"正在停止，请稍候":"正在回复，点停止按钮可中断");return;}
+  if(GROUP.on&&GROUP.active){toast("等大家说完再发下一条");return;}
   const input=$("#chatInput");if(!input)return;
   const rawText=input.value,
     text=rawText.replace(/[\u200b\u200c\u200d\ufeff]/g,"").trim();
