@@ -21,6 +21,7 @@ function slice(start, end) {
 }
 const SEGMENTS = [
   slice("const AIS=[", "\n];") + "\n];",
+  slice("/* ===== 聚合 API", "function normApp("),
   slice("function accountOf(", "function toggleRowHTML"),
   slice("function applyUserAvatar(", "window.__onNativeAvatar"),
   slice("function overlayOpen(", "function syncBackBar"),
@@ -38,7 +39,9 @@ const SEGMENTS = [
   slice("let lastBgDone", "function quickAction"),
   slice("function closeOverlays(", "function showSheet"),
   slice("function openAISheet(", "/* 账号 sheet"),
-  slice("function openModelSheet(", "/* 系统提示词"),
+  slice("function openModelSheet(", "/* API 额度页"),
+  slice("function mediaKindOf(", "function openMediaView("),
+  slice("async function copyText(", "function addMsg("),
 ];
 
 class El {
@@ -87,7 +90,8 @@ class El {
   set textContent(v) { this._textContent = String(v); }
   querySelector(sel) {
     if (this._q[sel]) return this._q[sel];
-    if (/^\[data-/.test(sel) || /^\.(retryBtn|stallBox|errLine|grpReact|thinkBox|searchLine|typing|md|bubble|stT|thHead|thT|thSec|thBody)/.test(sel)) {
+    if (/^#api/.test(sel)) { const e = new El("input"); e.parent = this; this._q[sel] = e; return e; }
+    if (/^\[data-/.test(sel) || /^\.(retryBtn|stallBox|errLine|grpReact|thinkBox|searchLine|typing|md|bubble|stT|thHead|thT|thSec|thBody|lpMenu)/.test(sel)) {
       const e = new El("button"); e.parent = this; this._q[sel] = e; return e;
     }
     return null;
@@ -101,6 +105,9 @@ class El {
     if (this.parent) { this.parent.children = this.parent.children.filter(x => x !== this);
       for (const k of Object.keys(this.parent._q)) if (this.parent._q[k] === this) delete this.parent._q[k]; } }
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === "src") this.src = v; }
+  hasAttribute(k) { return k in this.attrs; }
+  addEventListener() {}
+  select() {} setSelectionRange() {}
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : (k === "src" ? (this.src || null) : null); }
   animate() { return { onfinish: null, oncancel: null, cancel() {} }; }
   getAnimations() { return []; }
@@ -128,7 +135,7 @@ function load() {
   reg("#wxMicBtn"); reg("#wxInKbBtn"); reg("#chatHead .headR");
   const store = new Map();
   const ctx = {
-    console, URL, Blob, TextDecoder, atob, btoa, Date: FakeDate,
+    console, URL, Blob, TextDecoder, TextEncoder, AbortController, atob, btoa, Date: FakeDate,
     Event: class { constructor(t) { this.type = t; } },
     localStorage: {
       getItem: k => store.has(k) ? store.get(k) : null,
@@ -153,11 +160,19 @@ function load() {
         t.fn(); }
       now = end; },
     __timers: () => timers.length,
-    __reg: registry, __store: store, __El: El,
+    __reg: registry, __store: store, __El: El, __created: [],
+    __docListeners: {}, __execCopy: true,
+    navigator: {}, innerWidth: 390, innerHeight: 844,
+    addEventListener: () => {},
+    __fetch: async () => { throw new Error("no fetch stub"); },
   };
   ctx.window = ctx; ctx.globalThis = ctx;
+  ctx.fetch = (...a) => ctx.__fetch(...a);
   ctx.document = {
-    createElement: t => new El(t),
+    createElement: t => { const e = new El(t); ctx.__created.push(e); return e; },
+    addEventListener: (t, fn) => { (ctx.__docListeners[t] ||= []).push(fn); },
+    execCommand: () => ctx.__execCopy,
+    getSelection: () => null,
     querySelector: sel => registry[sel] || null,
     querySelectorAll: sel => ctx.__docQA?.[sel] || [],
     body: new El("body"),
@@ -207,6 +222,8 @@ function load() {
       s.dataset.kind=kind||"";s.classList.add("show");__reg["#sheet"]=s;return s;}
     function openDrawer(){} function closeSongSearch(){}
     function wlog(){}
+    function lsSaveFail(){}
+    function renderDrawerRIfOpen(){}
   `;
   vm.runInContext(prelude + "\n" + SEGMENTS.join("\n"), ctx, { filename: "extracted.js" });
   return ctx;
@@ -214,10 +231,14 @@ function load() {
 const run = (ctx, code) => vm.runInContext(code, ctx);
 
 let pass = 0, fail = 0; const failures = [];
-function test(name, fn) {
-  try { fn(); pass++; if (verbose) console.log("  ok  " + name); }
-  catch (e) { fail++; failures.push(name + " :: " + (e && e.stack ? e.stack.split("\n").slice(0,4).join(" | ") : e));
-    console.log("FAIL  " + name + " :: " + (e && e.message || e)); }
+const _tests = [];
+function test(name, fn) { _tests.push([name, fn]); }
+async function runTests() {
+  for (const [name, fn] of _tests) {
+    try { await fn(); pass++; if (verbose) console.log("  ok  " + name); }
+    catch (e) { fail++; failures.push(name + " :: " + (e && e.stack ? e.stack.split("\n").slice(0,4).join(" | ") : e));
+      console.log("FAIL  " + name + " :: " + (e && e.message || e)); }
+  }
 }
 function eq(a, b, msg) { const safe = v => { try { return JSON.stringify(v); }
     catch { return Array.isArray(v) ? "[" + v.map(x => x && x.tagName ? "<el>" : String(x)).join(",") + "]" : String(v); } };
@@ -689,10 +710,10 @@ test("原生:槽位7映射group标记且回网页ai=0", () => {
 test("原生:排队90s过期有失败回传不静默", () => {
   const m = fs.readFileSync(path.join(root, "src/dualchat/DAWebBridge.m"), "utf8");
   ok(m.includes("排队超90秒") && m.includes("expireQueued443")); });
-test("版本:474不变", () => {
+test("版本:475不变", () => {
   const y = fs.readFileSync(path.join(root, "cloud/project.yml"), "utf8");
-  ok((y.match(/CURRENT_PROJECT_VERSION: "474"/g) || []).length >= 1 &&
-     !/CURRENT_PROJECT_VERSION: "(?!474")/.test(y)); });
+  ok((y.match(/CURRENT_PROJECT_VERSION: "475"/g) || []).length >= 1 &&
+     !/CURRENT_PROJECT_VERSION: "(?!475")/.test(y)); });
 
 /* ================= ChatGPT 连通实证 ================= */
 test("ChatGPT:已登录但无连通实证(onlineState未知)标离线不派活", () => { const c = load(); onlineAll(c);
@@ -713,6 +734,230 @@ test("ChatGPT:@所有人不派无实证的ChatGPT", () => { const c = load(); on
   run(c, `ACCOUNT.ais[5].onlineState=-1;delete ACCOUNT.ais[5].onlineAt;`);
   ok(!run(c, `groupPickSpeakers("@所有人 开会")`).includes(5)); });
 
+/* ================= 聚合 API 模式 ================= */
+const flush = () => new Promise(r => setTimeout(r, 30));
+function setApi(c, key, cfg, baseAll = "") {
+  run(c, `API_CFG={base:${JSON.stringify(baseAll)},ais:{${key}:${JSON.stringify(cfg)}}};apiCfgSave();`);
+}
+function sseFetch(chunks, seen) {
+  return async (url, opts) => { if (seen) seen.push({ url, opts });
+    const enc = new TextEncoder(); let i = 0;
+    return { ok: true, status: 200,
+      headers: { get: () => "text/event-stream" },
+      body: { getReader: () => ({ read: async () =>
+        i < chunks.length ? { done: false, value: enc.encode(chunks[i++]) }
+                          : { done: true } }) } }; };
+}
+test("API:密钥+模型都填才启用,地址优先级本家>聚合>官方", () => { const c = load();
+  eq(run(c, `apiCfgFor(1)`), null);
+  setApi(c, "doubao", { key: "k", model: "" });
+  eq(run(c, `apiCfgFor(1)`), null, "只有密钥不启用");
+  setApi(c, "doubao", { key: "k", model: "m1" });
+  eq(run(c, `apiCfgFor(1).base`), "https://ark.cn-beijing.volces.com/api/v3");
+  setApi(c, "doubao", { key: "k", model: "m1" }, "https://agg.example/v1/");
+  eq(run(c, `[apiCfgFor(1).base,apiChatUrl(apiCfgFor(1).base)]`),
+    ["https://agg.example/v1", "https://agg.example/v1/chat/completions"]);
+  setApi(c, "doubao", { key: "k", model: "m1", base: "https://own.example/v1/chat/completions" },
+    "https://agg.example/v1");
+  eq(run(c, `apiCfgFor(1).base`), "https://own.example/v1", "本家优先且剥后缀");
+  setApi(c, "doubao", { key: "k", model: "m1", base: "ftp://x" });
+  eq(run(c, `apiCfgFor(1)`), null, "非http地址不启用"); });
+test("API:请求体OpenAI兼容+增量解析(content/reasoning/非流式)", () => { const c = load();
+  setApi(c, "kimi", { key: "k", model: "moon-x" });
+  eq(run(c, `apiReqBody(apiCfgFor(3),"你好")`),
+    { model: "moon-x", stream: true, messages: [{ role: "user", content: "你好" }] });
+  eq(run(c, `apiDeltaText({choices:[{delta:{content:"答",reasoning_content:"想"}}]})`),
+    { content: "答", think: "想" });
+  eq(run(c, `apiDeltaText({choices:[{message:{content:"整答"}}]})`),
+    { content: "整答", think: "" }); });
+test("API:单聊优先API流式,不发网页chatSend,密钥只进Authorization", async () => {
+  const c = load(); const seen = [];
+  setApi(c, "doubao", { key: "sk-secret-1", model: "m1" }, "https://agg.example/v1");
+  c.__fetch = sseFetch([
+    'data: {"choices":[{"delta":{"reasoning_content":"想想"}}]}\n',
+    'data: {"choices":[{"delta":{"content":"API答"}}]}\n\ndata: [DONE]\n'], seen);
+  run(c, `state.ai="doubao";startReply("你好");`);
+  await flush();
+  eq(run(c, `chatSession`), null, "API定稿清会话");
+  eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").length`), 0);
+  eq(seen.length, 1); eq(seen[0].url, "https://agg.example/v1/chat/completions");
+  eq(seen[0].opts.headers.Authorization, "Bearer sk-secret-1");
+  ok(!JSON.stringify(run(c, `__bridges`)).includes("sk-secret-1"), "密钥不进桥");
+  ok(run(c, `__reg["#msgs"].children.some(e=>e.querySelector(".bubble"))`)); });
+test("API:失败(http401)回退网页同turnId", async () => { const c = load();
+  setApi(c, "doubao", { key: "k", model: "m1" });
+  c.__fetch = async () => ({ ok: false, status: 401,
+    headers: { get: () => "application/json" }, json: async () => ({}) });
+  run(c, `state.ai="doubao";startReply("你好");__turn=chatSession.turnId;`);
+  await flush();
+  const p = run(c, `__bridges.filter(x=>x.p.action==="chatSend").pop().p`);
+  eq([p.ai, p.turnId], [1, run(c, `__turn`)]);
+  ok(run(c, `__toasts.some(t=>t.includes("回退网页"))`));
+  run(c, `handleNativeChat({ai:1,state:"done",text:"网页答",turnId:__turn});`);
+  eq(run(c, `chatSession`), null); });
+test("API:已出正文后中断保留定稿不回退重复发", async () => { const c = load();
+  setApi(c, "doubao", { key: "k", model: "m1" });
+  const enc = new TextEncoder(); let i = 0;
+  c.__fetch = async () => ({ ok: true, status: 200,
+    headers: { get: () => "text/event-stream" },
+    body: { getReader: () => ({ read: async () => {
+      if (i++ === 0) return { done: false,
+        value: enc.encode('data: {"choices":[{"delta":{"content":"半句答"}}]}\n') };
+      throw new Error("conn reset"); } }) } });
+  run(c, `state.ai="doubao";startReply("你好");`);
+  await flush();
+  eq(run(c, `[chatSession,__bridges.filter(x=>x.p.action==="chatSend").length]`),
+    [null, 0]); });
+test("API:带附件仍走网页不走API", async () => { const c = load(); let fetched = 0;
+  setApi(c, "doubao", { key: "k", model: "m1" });
+  c.__fetch = async () => { fetched++; throw new Error("x"); };
+  run(c, `state.ai="doubao";startReply("看附件",true);`);
+  await flush();
+  eq([fetched, run(c, `__bridges.filter(x=>x.p.action==="chatSend")[0].p.useTray`)],
+    [0, 1]); });
+test("API:群聊成员填API算在线并优先API派活", async () => { const c = load();
+  onlineAll(c, [0,1,2,3,4,5,6]);
+  setApi(c, "doubao", { key: "k", model: "m1" });
+  eq(run(c, `[groupAiOnline(1),groupPickSpeakers("@豆包 在吗")]`), [true, [1]]);
+  c.__fetch = sseFetch(['data: {"choices":[{"delta":{"content":"群API答"}}]}\n']);
+  run(c, `GROUP.on=true;groupSend("@豆包 在吗");`);
+  c.__advance(300); await flush();
+  eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").length`), 0);
+  eq(run(c, `GROUP.log.map(x=>x.name+":"+x.text)`), ["豆包:群API答"]); });
+test("API:群聊API失败回退网页派活", async () => { const c = load(); onlineAll(c);
+  setApi(c, "kimi", { key: "k", model: "m1" });
+  c.__fetch = async () => { throw new Error("cors"); };
+  run(c, `GROUP.on=true;groupSend("@Kimi 说");`);
+  c.__advance(300); await flush();
+  eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").map(x=>x.p.ai)`), [3]); });
+test("API:停止abort且不误停网页", async () => { const c = load();
+  setApi(c, "doubao", { key: "k", model: "m1" });
+  c.__fetch = (url, opts) => new Promise((_, rej) =>
+    opts.signal.addEventListener("abort", () => rej(new Error("aborted"))));
+  run(c, `state.ai="doubao";startReply("你好");stopChat();`);
+  await flush();
+  eq(run(c, `[chatSession,__bridges.filter(x=>x.p.action==="chatStop").length]`),
+    [null, 0]);
+  ok(run(c, `__toasts.includes("已停止生成")`)); });
+test("API:同家单聊网页+群聊API可并行", async () => { const c = load(); onlineAll(c);
+  setApi(c, "doubao", { key: "k", model: "m1" });
+  c.__fetch = sseFetch(['data: {"choices":[{"delta":{"content":"群答"}}]}\n']);
+  run(c, `state.ai="doubao";startReply("单聊附件",true);
+    startReply("群问",false,null,1,true);`);
+  eq(run(c, `chatSessions.size`), 2, "网页单聊与API群聊并行");
+  await flush();
+  eq(run(c, `[chatSessions.size,[...chatSessions.values()][0]._isGroup]`),
+    [1, false], "API群答定稿,网页单聊还在"); });
+test("API:设置页保存/清除落localStorage且启用判定跟随", () => { const c = load();
+  run(c, `state.ai="qianwen";__sheetEl=new __El("div");openApiSheet();
+    const s=__reg["#sheet"];
+    s.querySelector("#apiBaseAll").value="https://agg.example/v1";
+    s.querySelector("#apiKey").value="sk-qw";
+    s.querySelector("#apiModel").value="qwen-x";
+    s.querySelector("#apiSave").onclick();`);
+  eq(run(c, `[apiCfgFor(6).model,apiCfgFor(6).base,
+    JSON.parse(localStorage.getItem("ids27apicfg")).ais.qianwen.key]`),
+    ["qwen-x", "https://agg.example/v1", "sk-qw"]);
+  run(c, `__sheetEl=new __El("div");openApiSheet();
+    __reg["#sheet"].querySelector("#apiClear").onclick();`);
+  eq(run(c, `apiCfgFor(6)`), null); });
+test("API:密钥不进日志/导出(源码口径)", () => {
+  ok(html.includes('el.type==="password"?"":'), "点击日志须脱敏password");
+  ok(!/wlog\("API"[^;]*cfg\.key/.test(html), "API日志不许带密钥");
+  ok(!/exportLog[^}]*API_CFG/.test(html), "导出日志不许带API配置");
+  ok(html.includes('data-s="api"') && html.includes('id="apiKey" type="password"'),
+    "设置页应有聚合API入口与密码框"); });
+
+/* ================= 群聊记忆导出 ================= */
+test("导出:群记忆走原生saveMedia下载管理不走a.download", () => { const c = load();
+  setApi(c, "doubao", { key: "sk-secret-2", model: "m1" });
+  run(c, `groupMemAdd("用户","周六爬山");groupMemExport();`);
+  const p = run(c, `__bridges.filter(x=>x.p.action==="saveMedia").pop().p`);
+  eq([p.kind, p.mode, p.name], ["file", "download", "AI茶话会记忆.md"]);
+  const md = Buffer.from(p.url.split(",")[1], "base64").toString("utf8");
+  ok(md.includes("# AI茶话会记忆") && md.includes("周六爬山"), md);
+  ok(!md.includes("sk-secret-2") && !JSON.stringify(p).includes("sk-secret-2"),
+    "导出不许带密钥");
+  const seg = html.slice(html.indexOf("function groupMemExport()"),
+    html.indexOf("/* ===== 群聊插件"));
+  ok(!seg.includes("a.download") && !seg.includes("createObjectURL"),
+    "groupMemExport不许再用a.download"); });
+test("导出:无桥浏览器预览回退a.download", () => { const c = load();
+  run(c, `__hasBridge=false;groupMemAdd("用户","hi");groupMemExport();`);
+  const a = c.__created.filter(e => e.tagName === "A").pop();
+  ok(a && a.download === "AI茶话会记忆.md" && /^data:text\/markdown;base64,/.test(a.href),
+    "预览应a.download兜底"); });
+test("导出:群文件下载同走saveMedia(同类a.download修复)", () => {
+  const seg = html.slice(html.indexOf("function openGroupFiles()"),
+    html.indexOf("function groupUploadFiles"));
+  ok(seg.includes("saveDataUrlDownload(f.name,f.data)") && !seg.includes("a.download")); });
+
+/* ================= 长按气泡复制 ================= */
+function fakeBubble(c, text) {
+  const bub = run(c, `(()=>{const b=new __El("div");b.className="bubble";
+    const md=new __El("div");md.className="md";return b;})()`);
+  bub.querySelector(".md").textContent = text;
+  return bub;
+}
+function fakeTarget(bub, opts = {}) {
+  return { tagName: "DIV", closest: sel => {
+    if (sel.includes(".bubble")) return bub;
+    if (sel.includes("data-lp-kind")) return opts.att || null;
+    if (sel.startsWith("button")) return opts.interactive || null;
+    return null; } };
+}
+test("长按复制:纯文本气泡命中,空文本/气泡内按钮不抢", () => { const c = load();
+  const bub = fakeBubble(c, "你好世界"); c.__bub = bub;
+  c.__t1 = fakeTarget(bub);
+  ok(run(c, `lpTarget({target:__t1})===__bub`), "文本气泡应可长按");
+  c.__t2 = fakeTarget(bub, { interactive: {} });
+  eq(run(c, `lpTarget({target:__t2})`), null, "气泡内按钮不抢长按");
+  const empty = fakeBubble(c, "   "); c.__t3 = fakeTarget(empty);
+  eq(run(c, `lpTarget({target:__t3})`), null, "空文本不弹菜单"); });
+test("长按复制:附件长按优先于气泡复制", () => { const c = load();
+  const bub = fakeBubble(c, "带图回复"); c.__bub = bub;
+  const att = run(c, `(()=>{const a=new __El("button");
+    a.setAttribute("data-att","https://x/y.png");a.dataset.att="https://x/y.png";
+    a.dataset.kind="image";a.dataset.name="图";a.closest=()=>({});return a;})()`);
+  c.__att = att; c.__t = fakeTarget(bub, { att });
+  ok(run(c, `lpTarget({target:__t})===__att`), "附件应走下载菜单");
+  eq(run(c, `lpInfoFromEl(__att).kind`), "image"); });
+test("长按复制:气泡信息kind=text且正文只取.md", () => { const c = load();
+  const bub = fakeBubble(c, "第一行\n第二行"); c.__bub = bub;
+  const info = run(c, `lpInfoFromEl(__bub)`);
+  eq([info.kind, info.text, info.from], ["text", "第一行\n第二行", "msg"]); });
+test("长按复制:长按450ms弹复制菜单,点复制写入剪贴板,松手click被抑制", async () => {
+  const c = load(); const bub = fakeBubble(c, "要复制的话"); c.__bub = bub;
+  let copied = "";
+  c.navigator.clipboard = { writeText: async t => { copied = t; } };
+  const target = fakeTarget(bub);
+  const down = c.__docListeners.pointerdown[0];
+  down({ target, button: 0, isPrimary: true, pointerId: 1, clientX: 100, clientY: 200 });
+  c.__advance(500);
+  ok(run(c, `lpMenuEl&&lpMenuEl.innerHTML.includes("复制文本")`),
+    "长按应弹复制菜单: " + run(c, `lpMenuEl&&lpMenuEl.innerHTML`));
+  const up = c.__docListeners.pointerup[0];
+  up({ pointerId: 1 });
+  let prevented = false;
+  c.__docListeners.click[0]({ target,
+    preventDefault: () => { prevented = true; }, stopPropagation: () => {} });
+  ok(prevented, "长按松手click应被抑制");
+  run(c, `lpDo("copyText",lpInfoFromEl(__bub))`);
+  await flush();
+  eq([copied, run(c, `__toasts.includes("已复制")`)], ["要复制的话", true]); });
+test("长按复制:clipboard不可用时execCommand兜底,空文本明示", async () => {
+  const c = load(); c.navigator.clipboard = undefined; c.__execCopy = true;
+  eq(await run(c, `copyText("兜底文本","已复制")`), true);
+  ok(run(c, `__toasts.includes("已复制")`));
+  c.__execCopy = false;
+  eq(await run(c, `copyText("兜底文本","已复制")`), false);
+  eq(await run(c, `copyText("  ","已复制")`), false);
+  ok(run(c, `__toasts.includes("没有可复制的文本")`)); });
+test("长按复制:CSS压系统callout+contextmenu走自有菜单(源码口径)", () => {
+  ok(html.includes("#msgs .msg .bubble{-webkit-touch-callout:none}"));
+  ok(/contextmenu[\s\S]{0,200}lpTarget\(e\)/.test(html)); });
+
+await runTests();
 console.log(`\n${pass} passed, ${fail} failed`);
 if (failures.length) { console.log("失败清单:"); failures.forEach(f => console.log(" - " + f)); }
 process.exit(fail ? 1 : 0);

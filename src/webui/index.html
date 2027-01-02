@@ -772,6 +772,7 @@ body.kb-open #kbDownBtn{width:36px;opacity:1;transform:none;pointer-events:auto;
    关闭 dawn-exit 收缩,卡片/条目/缩略图全程圆角裁切无矩形直角 */
 .attCell,.attFile,.attAudio,.mvStage img,.mvStage video{
   -webkit-touch-callout:none;-webkit-user-drag:none;user-select:none}
+#msgs .msg .bubble{-webkit-touch-callout:none}
 .lpHold{transform:scale(.965)!important;transition:transform .34s var(--dawn-squash)}
 .lpScrim{position:fixed;inset:0;z-index:110;background:rgba(14,16,18,.34);
   opacity:0;transition:opacity .28s ease}
@@ -3260,7 +3261,8 @@ document.addEventListener("click",e=>{
   if(!el)return;
   const id=el.id?"#"+el.id:"";
   const da=[...el.attributes].filter(a=>a.name.startsWith("data-")).map(a=>a.name+"="+a.value).join(" ");
-  const txt=(el.innerText||el.value||"").trim().replace(/\s+/g," ").slice(0,40);
+  /* password 输入(聚合 API 密钥)永不进点击日志/WLOG 导出 */
+  const txt=el.type==="password"?"":(el.innerText||el.value||"").trim().replace(/\s+/g," ").slice(0,40);
   wlog("点击",`${el.tagName.toLowerCase()}${id} ${da} 「${txt}」屏=${state.screen}`);
 },true);
 /* 桥：原生侧不再跳旧界面；无桥（浏览器预览）如实提示，不编造结果 */
@@ -3316,6 +3318,139 @@ const AIS=[
  {key:"chatgpt",name:"ChatGPT",desc:"OpenAI",img:"../aiicons/ai-chatgpt.png"},
  {key:"qianwen",name:"千问",desc:"阿里巴巴",img:"../aiicons/ai-qianwen.png"},
 ];
+/* ===== 聚合 API 模式(OpenAI 兼容 /chat/completions) =====
+   设置页各家填密钥+模型名才启用;聚合接口地址七家共用,本家
+   地址优先,都留空用各家官方默认。单聊/AI茶话会优先 API 流式,
+   失败且未出正文时回退网页刮取(同 turnId 走原 chatSend 桥);
+   带附件仍走网页。密钥只存本机 localStorage(ids27apicfg),
+   不进 WLOG、不进导出、不经原生桥;日志只记哪家失败/状态码。 */
+const API_CFG_KEY="ids27apicfg";
+const API_DEFAULT_BASE={
+ muse:"https://api.anthropic.com/v1",
+ doubao:"https://ark.cn-beijing.volces.com/api/v3",
+ deepseek:"https://api.deepseek.com",
+ kimi:"https://api.moonshot.cn/v1",
+ gemini:"https://generativelanguage.googleapis.com/v1beta/openai",
+ chatgpt:"https://api.openai.com/v1",
+ qianwen:"https://dashscope.aliyuncs.com/compatible-mode/v1"};
+let API_CFG={base:"",ais:{}};
+try{const _ac=JSON.parse(localStorage.getItem(API_CFG_KEY)||"null");
+  if(_ac&&typeof _ac==="object")API_CFG={base:String(_ac.base||""),
+    ais:(_ac.ais&&typeof _ac.ais==="object")?_ac.ais:{}};}catch(e){}
+function apiCfgSave(){try{localStorage.setItem(API_CFG_KEY,
+  JSON.stringify(API_CFG));return true;}
+  catch(e){lsSaveFail("API 配置");return false;}}
+function apiRawCfg(idx){const a=AIS[idx];
+  return (a&&API_CFG.ais[a.key])||{};}
+function apiBaseNorm(b){return String(b||"").trim()
+  .replace(/\/+$/,"").replace(/\/chat\/completions$/i,"");}
+function apiCfgFor(idx){const a=AIS[idx];if(!a)return null;
+  const c=apiRawCfg(idx);
+  const key=String(c.key||"").trim(),model=String(c.model||"").trim();
+  if(!key||!model)return null;
+  const base=apiBaseNorm(c.base)||apiBaseNorm(API_CFG.base)
+    ||API_DEFAULT_BASE[a.key]||"";
+  if(!/^https?:\/\//i.test(base))return null;
+  return {key,model,base};}
+function apiChatUrl(base){return apiBaseNorm(base)+"/chat/completions";}
+function apiReqBody(cfg,text){return {model:cfg.model,stream:true,
+  messages:[{role:"user",content:String(text||"")}]};}
+/* OpenAI 兼容增量:delta.content 正文,reasoning_content 思考;
+   非流式 message 同口径。 */
+function apiDeltaText(obj){try{
+  const ch=obj&&obj.choices&&obj.choices[0];
+  if(!ch)return {content:"",think:""};
+  const d=ch.delta||ch.message||{};
+  return {content:typeof d.content==="string"?d.content:"",
+    think:typeof d.reasoning_content==="string"?d.reasoning_content
+      :(typeof d.reasoning==="string"?d.reasoning:"")};
+  }catch(e){return {content:"",think:""};}}
+function apiAbortSess(sess){
+  try{if(sess&&sess._apiAbort)sess._apiAbort.abort();}catch(e){}}
+/* API 失败回退网页:同 turnId 原 chatSend 桥;同家网页单/群占用
+   时等它完再发,不与网页页竞态。无桥如实报错给重试,不假成功。 */
+function apiFallbackWeb(sess){
+  if(!hasBridge()){
+    handleNativeChat({ai:sess.ai,state:"error",reason:"network",
+      text:AIS[sess.ai].name+" API 没接上，网页版也不可用，可点重新发送重试",
+      turnId:sess.turnId});return false;}
+  const send=()=>{
+    if(chatSessions.get(sessKeyOf(sess))!==sess||sess.stopped
+       ||sess._raceCancelled||sess._interrupted)return;
+    if(slotConflict(sess.ai,sess._isGroup,false)){
+      sess._apiFbTimer=setTimeout(send,1000);return;}
+    sess._webSent=true;
+    const p={action:"chatSend",ai:sess.ai,
+      text:sess.sendText||sess.userText,turnId:sess.turnId,
+      isIdList:0,preserveText:1};
+    if(sess.groupMuse)p.group=1;
+    if(sess.hadTray)p.useTray=1;
+    if(!bridge(p,{quiet:true}))
+      handleNativeChat({ai:sess.ai,state:"error",reason:"network",
+        turnId:sess.turnId});
+    else toast(AIS[sess.ai].name+" API 没接上，已回退网页版");};
+  send();return true;}
+async function apiChat(sess,cfg){
+  cfg=cfg||apiCfgFor(sess.ai);if(!cfg)return false;
+  sess._api=true;sess._webSent=false;
+  const ctl=(typeof AbortController!=="undefined")
+    ?new AbortController():null;
+  sess._apiAbort=ctl;
+  const timer=setTimeout(()=>{try{ctl&&ctl.abort();}catch(e){}},120000);
+  let text="",think="",status=0;
+  const alive=()=>chatSessions.get(sessKeyOf(sess))===sess
+    &&!sess._raceCancelled&&!sess._interrupted;
+  try{
+    const headers={"Content-Type":"application/json",
+      Authorization:"Bearer "+cfg.key};
+    if(/anthropic\.com/i.test(cfg.base))
+      headers["anthropic-dangerous-direct-browser-access"]="true";
+    const r=await fetch(apiChatUrl(cfg.base),{method:"POST",headers,
+      body:JSON.stringify(apiReqBody(cfg,sess.sendText||sess.userText)),
+      signal:ctl?ctl.signal:undefined});
+    status=r.status;
+    if(!r.ok)throw new Error("http "+r.status);
+    const ct=(r.headers&&r.headers.get
+      &&r.headers.get("content-type"))||"";
+    if(r.body&&r.body.getReader&&!/application\/json/i.test(ct)){
+      const reader=r.body.getReader(),dec=new TextDecoder();
+      let buf="";
+      for(;;){const {done,value}=await reader.read();if(done)break;
+        buf+=dec.decode(value,{stream:true});
+        let nl;while((nl=buf.indexOf("\n"))>=0){
+          const line=buf.slice(0,nl).trim();buf=buf.slice(nl+1);
+          if(!line.startsWith("data:"))continue;
+          const data=line.slice(5).trim();
+          if(!data||data==="[DONE]")continue;
+          let obj;try{obj=JSON.parse(data);}catch(e){continue;}
+          const d=apiDeltaText(obj);
+          if(d.think)think+=d.think;
+          if(d.content)text+=d.content;
+          if((d.content||d.think)&&alive())
+            handleNativeChat({ai:sess.ai,
+              state:d.content?"streaming":"thinking",
+              text,think,turnId:sess.turnId});}}}
+    else{const d=apiDeltaText(await r.json());
+      text=d.content;think=d.think;}
+    clearTimeout(timer);
+    if(sess.stopped){settleStopChat(sess,true);return true;}
+    if(!alive())return true; /* 竞速落选/插话已收尾,迟到结果丢弃 */
+    if(!text.trim())throw new Error("empty");
+    handleNativeChat({ai:sess.ai,state:"done",text,think,
+      turnId:sess.turnId});
+    return true;
+  }catch(e){
+    clearTimeout(timer);
+    if(sess.stopped){settleStopChat(sess,true);return true;}
+    if(!alive())return true;
+    /* 已出正文后中断:保留已生成定稿,不回退网页重复发一遍 */
+    if(text.trim()){
+      handleNativeChat({ai:sess.ai,state:"done",text,think,
+        turnId:sess.turnId});return true;}
+    wlog("API",AIS[sess.ai].name+" API 失败"
+      +(status?" http="+status:"")+",回退网页");
+    return apiFallbackWeb(sess);
+  }finally{if(sess._apiAbort===ctl)sess._apiAbort=null;}}
 function normApp(a){
   if(!a||typeof a!=="object")return null;
   const name=a.trackName||a.name||a.title||a.appName||"";
@@ -10012,7 +10147,15 @@ function mediaDimsFromEl(el){
       h=media.videoHeight||media.naturalHeight||0;
     if(w>0&&h>0)return{w,h};}
   return null;}
+function bubbleTextOf(bub){
+  const md=bub&&bub.querySelector?bub.querySelector(".md"):null;
+  return md?String(md.innerText||md.textContent||""):"";}
 function lpInfoFromEl(el){
+  /* 纯文本气泡长按复制:正文取 .md 渲染文本,不带附件/按钮文案 */
+  if(el.classList&&el.classList.contains("bubble")){
+    const text=bubbleTextOf(el);
+    return {kind:"text",url:"",cover:"",text,from:"msg",w:0,h:0,
+      name:text.trim().replace(/\s+/g," ").slice(0,60)};}
   let kind,url,name,cover="";
   if(el.hasAttribute("data-lp-kind")){
     kind=el.dataset.lpKind;url=el.dataset.lpUrl||"";
@@ -10035,13 +10178,22 @@ function lpTarget(e){
   if(!e.target.closest||e.target.closest(".lpScrim"))return null;
   if(e.target.closest("[data-mv-close],[data-mv-dl]"))return null;
   const el=e.target.closest("[data-lp-kind],[data-att],[data-mdlink]");
-  if(!el||!el.closest("#msgs,#mediaView"))return null;
-  /* 视频底部控件条(进度/播放)不抢长按,拖动 seek 不误弹菜单 */
-  if(e.target.tagName==="VIDEO"){
-    const r=e.target.getBoundingClientRect();
-    if(e.clientY>r.bottom-54)return null;
+  if(el&&el.closest("#msgs,#mediaView")){
+    /* 视频底部控件条(进度/播放)不抢长按,拖动 seek 不误弹菜单 */
+    if(e.target.tagName==="VIDEO"){
+      const r=e.target.getBoundingClientRect();
+      if(e.clientY>r.bottom-54)return null;
+    }
+    return el;
   }
-  return el;
+  /* 长按消息气泡复制文本:此前只认附件/链接,纯文本气泡长按
+     无处理且全局 user-select:none,复制失效。气泡内按钮/链接/
+     附件/媒体等交互元素不抢(各自点按/长按下载照旧)。 */
+  const bub=e.target.closest("#msgs .msg .bubble");
+  if(!bub)return null;
+  if(e.target.closest("button,a,input,textarea,select,audio,video,"
+     +".msgActs,.optActs,.stallBox"))return null;
+  return bubbleTextOf(bub).trim()?bub:null;
 }
 function lpCancelPress(){
   if(!lpPress)return;
@@ -10087,7 +10239,7 @@ document.addEventListener("contextmenu",e=>{
 document.addEventListener("click",e=>{
   if(!lpSuppressEl||Date.now()>lpSuppressUntil)return;
   const el=e.target.closest&&
-    e.target.closest("[data-lp-kind],[data-att],[data-mdlink]");
+    e.target.closest("[data-lp-kind],[data-att],[data-mdlink],#msgs .msg .bubble");
   if(el===lpSuppressEl){
     e.preventDefault();e.stopPropagation();lpSuppressEl=null;
   }
@@ -10122,6 +10274,7 @@ function lpDo(act,info){
       String(info.name||"视频").replace(/\.[^.]+$/,"")+"-封面",
       "album",info.from);
   else if(act==="copy")copyText(info.url,"链接已复制");
+  else if(act==="copyText")copyText(info.text,"已复制");
   else if(act==="open")
     openMediaView(info.kind,info.url,info.name||"附件预览",info.cover,
       info.w>0&&info.h>0?{w:info.w,h:info.h}:null);
@@ -10137,6 +10290,8 @@ function openLpMenu(info,x,y){
   const stream=/\.m3u8(\?|#|$)/i.test(url);
   const canSave=(isHttp||isData||isLocal)&&!stream;
   const items=[];
+  if(info.kind==="text")
+    items.push({act:"copyText",ic:"copy",label:"复制文本",primary:1});
   if((info.kind==="image"||info.kind==="video")&&canSave)
     items.push({act:"album",ic:"image",label:"保存到相册",primary:1});
   if(!url&&cover&&info.kind==="video")
@@ -10158,17 +10313,17 @@ function openLpMenu(info,x,y){
     items.push({act:"none",ic:"download",label:"暂时不能下载",
       sub:/^blob:/i.test(url)?"附件还在转换中":"地址还没就绪"});
   const tag={video:"视频",image:"图片",file:"文件",link:"链接",
-    audio:"音频"}[info.kind]||"附件";
+    audio:"音频",text:"消息"}[info.kind]||"附件";
   const thumb=info.kind==="image"?(url||cover):cover;
   const showThumb=thumb&&(/^https?:/i.test(thumb)||/^data:image\//i.test(thumb)||/^idmedia:\/\/local\//i.test(thumb));
   const scrim=document.createElement("div");scrim.className="lpScrim";
-  scrim.innerHTML=`<div class="lpMenu" role="menu" aria-label="${tag}下载菜单">
+  scrim.innerHTML=`<div class="lpMenu" role="menu" aria-label="${tag}${info.kind==="text"?"复制":"下载"}菜单">
     <div class="lpHead">${showThumb
       ?`<img src="${esc(thumb)}" alt="">`
       :`<span class="lpDoc">${ic(info.kind==="video"?"play":
-          info.kind==="audio"?"mic":"doc",20)}</span>`}
+          info.kind==="audio"?"mic":info.kind==="text"?"copy":"doc",20)}</span>`}
       <span class="lpMeta"><b>${esc(info.name||tag)}</b>
-      <span>${tag} · 长按下载</span></span></div>
+      <span>${tag} · ${info.kind==="text"?"长按复制":"长按下载"}</span></span></div>
     ${items.map((it,i)=>`<button class="lpItem${it.primary?" primary":""}"
       role="menuitem" style="--i:${i}" data-lp-act="${it.act}">
       <span class="lpIc">${ic(it.ic,18)}</span>${it.label}
@@ -10322,7 +10477,7 @@ function bindMsgDelegation(box){
       copyText(code,"代码已复制");return;}
     const cm=e.target.closest("[data-copy-msg]");
     if(cm){const md=cm.closest(".bubble")?.querySelector(".md");
-      copyText(md?md.innerText:"","已复制");return;}
+      copyText(md?(md.innerText||md.textContent||""):"","已复制");return;}
     const lk=e.target.closest("[data-mdlink]");
     if(lk){e.preventDefault();
       /* 媒体链接走统一预览控件展开;普通网页链接也在控件内展开,不跳系统浏览器 */
@@ -10344,14 +10499,30 @@ function bindMsgDelegation(box){
   });
 }
 async function copyText(t,okMsg){
-  if(!t)return;
-  try{await navigator.clipboard.writeText(t);toast(okMsg);}
-  catch(e){const ta=document.createElement("textarea");ta.value=t;
-    ta.style.cssText="position:fixed;opacity:0";document.body.appendChild(ta);
-    ta.select();try{if(document.execCommand("copy"))toast(okMsg);
-      else toast("复制失败，长按文字手动复制");}
-    catch(e2){toast("复制失败，长按文字手动复制");}
-    ta.remove();}
+  t=String(t??"");
+  if(!t.trim()){toast("没有可复制的文本");return false;}
+  try{
+    if(!navigator.clipboard||!navigator.clipboard.writeText)
+      throw new Error("no clipboard");
+    await navigator.clipboard.writeText(t);toast(okMsg);return true;
+  }catch(e){
+    /* WKWebView 本地页 clipboard 常不可用:隐藏 textarea+全选区
+       execCommand 兜底(iOS 须 setSelectionRange),恢复原选区 */
+    const ta=document.createElement("textarea");ta.value=t;
+    ta.setAttribute("readonly","");
+    ta.style.cssText="position:fixed;top:0;left:0;opacity:0";
+    document.body.appendChild(ta);
+    const sel=document.getSelection?document.getSelection():null;
+    const range=sel&&sel.rangeCount?sel.getRangeAt(0):null;
+    ta.focus();ta.select();
+    try{ta.setSelectionRange(0,t.length);}catch(e2){}
+    let ok=false;
+    try{ok=!!document.execCommand("copy");}catch(e2){}
+    ta.remove();
+    if(sel&&range){sel.removeAllRanges();sel.addRange(range);}
+    toast(ok?okMsg:"复制失败，请再试一次");
+    return ok;
+  }
 }
 function addMsg(who,text,ai,atts,opts){
   const box=$("#msgs");if(!box)return null;
@@ -10576,9 +10747,15 @@ function unregisterSess(sess){
   if(sess&&chatSessions.get(sessKeyOf(sess))===sess)
     chatSessions.delete(sessKeyOf(sess));
   syncForegroundSess();}
-function slotConflict(ai,isGroup){
+function slotConflict(ai,isGroup,willApi){
   if(ai===0)return null; /* Muse 主/群第二账号两槽可并行 */
-  return chatSessions.get(sessSlotKey(ai,!isGroup))||null;}
+  const other=chatSessions.get(sessSlotKey(ai,!isGroup))||null;
+  if(!other)return null;
+  /* 聚合 API 不占网页页:对方走 API(未回退网页)或本方将走 API
+     时同家单/群可并行;对方已在网页生成且本方也走网页才冲突。 */
+  if(other._api&&!other._webSent)return null;
+  if(willApi===undefined?!!apiCfgFor(ai):willApi)return null;
+  return other;}
 const GROUP={on:false,queue:[],userText:"",log:[],timer:0,round:0,
   pendingText:"",pendingTimer:0,evidence:{},failedAt:{},coolUntil:{},
   phase:"",winner:-1,racePool:[],deferred:[],_followQueued:false,allReply:false};
@@ -10614,6 +10791,7 @@ function accountOnline(idx,a,failKey){
      &&lastKnownFresh(a))return true;
   return false;}
 function aiOnline(idx){
+  if(apiCfgFor(idx))return true; /* 已填聚合 API:不依赖网页登录态 */
   const a=typeof accountOf==="function"?accountOf(idx):null;
   return accountOnline(idx,a,idx);}
 /* 茶话会 Muse 只认第二账号(ACCOUNT.groupMuse,独立登录态):
@@ -10623,6 +10801,7 @@ function groupMuseAccount(){
   return ACCOUNT&&ACCOUNT.groupMuse&&typeof ACCOUNT.groupMuse==="object"
     ?ACCOUNT.groupMuse:null;}
 function groupAiOnline(idx){
+  if(apiCfgFor(idx))return true; /* API 成员茶话会照常参与 */
   if(AIS[idx]&&AIS[idx].key!=="muse")return aiOnline(idx);
   return accountOnline(idx,groupMuseAccount(),groupFailKey(idx));}
 function aiPresenceHTML(idx,group=false){
@@ -10649,15 +10828,27 @@ function groupMemClear(){
   try{localStorage.removeItem(GROUP_MEM_KEY);}catch(e){}
   toast("群记忆已清除，再进群是全新记忆");
   addNotice("群记忆已清除，成员不再记得之前的群聊",true);}
+function utf8B64(str){const bytes=new TextEncoder().encode(String(str));
+  let bin="";for(let i=0;i<bytes.length;i+=8192)
+    bin+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  return btoa(bin);}
+/* WKWebView 里 a.download 点了没反应:有桥走现有原生 saveMedia
+   下载管理通道(data: 文件类落下载目录+写下载记录,原生提示
+   去向);无桥(浏览器预览)才用 a.download。返回是否已发出,
+   调用方不假报已保存。 */
+function saveDataUrlDownload(name,dataUrl){
+  if(hasBridge())return bridge({action:"saveMedia",url:dataUrl,
+    kind:"file",name,mode:"download"},
+    {preview:"需在 App 内导出，浏览器预览不能下载"});
+  const a=document.createElement("a");
+  a.href=dataUrl;a.download=name;a.click();return true;}
 function groupMemExport(){
   const md="# AI茶话会记忆\n\n"+GROUP_MEM.map(x=>{
     const d=new Date(x.t);
     return "- "+d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate()
       +" "+x.who+"："+x.text;}).join("\n")+"\n";
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(new Blob([md],{type:"text/markdown"}));
-  a.download="AI茶话会记忆.md";a.click();
-  setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
+  return saveDataUrlDownload("AI茶话会记忆.md",
+    "data:text/markdown;base64,"+utf8B64(md));}
 /* ===== 群聊插件(本地自写,仅借鉴开源思想,不含第三方代码) =====
    借鉴:AutoGen SelectorGroupChat 的 candidate/selector 选人(MIT)、
    SillyTavern lorebook 关键词触发与 talkativeness(AGPL-3.0,只借鉴
@@ -10942,7 +11133,7 @@ function openGroupFiles(){
   input.onchange=()=>{groupUploadFiles([...input.files]);};
   s.querySelectorAll("[data-gf-dl]").forEach(b=>b.onclick=()=>{
     const f=GROUP_FILES[+b.dataset.gfDl];if(!f||!f.data)return;
-    const a=document.createElement("a");a.href=f.data;a.download=f.name;a.click();});
+    saveDataUrlDownload(f.name,f.data);});
   s.querySelectorAll("[data-gf-del]").forEach(b=>b.onclick=()=>{
     GROUP_FILES.splice(+b.dataset.gfDel,1);groupFilesSave();openGroupFiles();});}
 function groupUploadFiles(files){
@@ -11018,7 +11209,8 @@ function groupCancelRaceSess(sess){
   clearTimeout(sess._groupWd);
   ignoreChatAi.add(sessKeyOf(sess));lastStopAt[sess.ai]=Date.now();
   GROUP.coolUntil[sess.ai]=Date.now()+3000;
-  bridge({action:"chatStop",ai:sess.ai,
+  apiAbortSess(sess);
+  if(!sess._api||sess._webSent)bridge({action:"chatStop",ai:sess.ai,
     ...(sess.groupMuse?{group:1}:{})},{quiet:true});
   sess.row?.remove();unregisterSess(sess);setThinking(false);}
 /* 先到先回:第一个出正文(流式/定稿/附件)的竞速成员上屏,
@@ -11048,7 +11240,8 @@ function groupArmWatchdog(sess,round){
     /* 胜出者/顺话者卡死:停原生,已生成保留定稿,推进顺话队列 */
     ignoreChatAi.add(sessKeyOf(sess));lastStopAt[sess.ai]=Date.now();
     GROUP.coolUntil[sess.ai]=Date.now()+3000;
-    bridge({action:"chatStop",ai:sess.ai,
+    apiAbortSess(sess);
+    if(!sess._api||sess._webSent)bridge({action:"chatStop",ai:sess.ai,
       ...(sess.groupMuse?{group:1}:{})},{quiet:true});
     sess.bubble.querySelector(".typing")?.remove();
     if(sess.text){groupReveal(sess);
@@ -11158,7 +11351,8 @@ function interruptChatSession(opts={}){
   else if(sess.mdEl)sess.mdEl.textContent=opts.emptyText||"已停止生成";
   ignoreChatAi.add(sessKeyOf(sess));lastStopAt[sess.ai]=Date.now();
   GROUP.coolUntil[sess.ai]=Date.now()+3000;
-  bridge({action:"chatStop",ai:sess.ai,
+  apiAbortSess(sess);
+  if(!sess._api||sess._webSent)bridge({action:"chatStop",ai:sess.ai,
     ...(sess.groupMuse?{group:1}:{})},{quiet:true});
   unregisterSess(sess);setThinking(false);return sess;}
 function groupInterruptCurrent(){
@@ -11279,7 +11473,8 @@ function sendChat(){
     toast("正在处理对话，请稍候再发");return;}
   if(!GROUP.on&&singleSess()){toast(singleSess().stopPending
     ?"正在停止，请稍候":"正在回复，点停止按钮可中断");return;}
-  if(!GROUP.on&&slotConflict(aiIdx(),false)){
+  if(!GROUP.on&&slotConflict(aiIdx(),false,
+      !!apiCfgFor(aiIdx())&&!(TRAY.n>0))){
     toast(curAI().name+" 正在群聊回复，等它回完再单聊，内容已保留");
     return;}
   /* 群聊不拦截:生成中/排队中用户随时插话,groupSend 取消旧轮次 */
@@ -11291,7 +11486,9 @@ function sendChat(){
   if(!text&&!useTray){toast("消息是空的，没有发送");return;}
   /* build431 假成功修复:桥不存在时不清空输入/附件、不落
      已发送气泡,内容原样留着。桥发送失败走 rollback 同理。 */
-  if(!hasBridge()){toast("需在 App 内使用 Chat，内容已保留");return;}
+  if(!hasBridge()&&!(GROUP.on?AIS.some((_,i)=>apiCfgFor(i))
+      :apiCfgFor(aiIdx())&&!(TRAY.n>0))){
+    toast("需在 App 内使用 Chat，内容已保留");return;}
   if(chatClearGuard&&chatClearGuard.ai===aiIdx())chatClearGuard=null;
   const trayNames=[...(TRAY.names||[])];
   const traySnap={n:TRAY.n,names:[...(TRAY.names||[])],
@@ -11332,9 +11529,10 @@ function startReply(text,useTray=false,rollback=null,aiOverride=null,isGroup){
   const sessAi0=(aiOverride!=null&&AIS[aiOverride])?aiOverride:aiIdx();
   if(chatSessions.has(sessSlotKey(sessAi0,grp))){
     toast("正在回复，点停止按钮可中断");return false;}
-  if(slotConflict(sessAi0,grp)){
+  const willApi=!!apiCfgFor(sessAi0)&&!useTray; /* 带附件仍走网页 */
+  if(slotConflict(sessAi0,grp,willApi)){
     toast(AIS[sessAi0].name+" 正在另一边回复，稍等一下");return false;}
-  if(!hasBridge()){
+  if(!hasBridge()&&!willApi){
     if(rollback)rollback();
     else toast("需在 App 内使用 Chat，内容已保留");
     return false;
@@ -11368,6 +11566,10 @@ function startReply(text,useTray=false,rollback=null,aiOverride=null,isGroup){
   /* build431 聊天文本永不是 ID 清单:preserveText/isIdList
      明示原生,长代码(>100行)也不许替换成清单占位;真清单
      只走 trayAddText 的 kind=idlib。turnId 供回调验轮次。 */
+  if(willApi){ /* 聚合 API 优先,失败在 apiChat 内回退网页 */
+    sess._api=true;armSessWatchdog(sess);
+    apiChat(sess).catch(()=>{});return true;}
+  sess._webSent=true;
   const payload={action:"chatSend",ai:sess.ai,text:sendText,
     turnId:sess.turnId,isIdList:0,preserveText:1};
   if(sess.groupMuse)payload.group=1;
@@ -11462,6 +11664,9 @@ function addStalled(sess,reason,level){
     if(!sess.text&&!sess.bubble.querySelector(".typing")){
       const t=document.createElement("div");t.className="typing";
       t.innerHTML="<i></i><i></i><i></i>";sess.bubble.appendChild(t);}
+    if(sess._api&&!sess._webSent&&apiCfgFor(sess.ai)){
+      apiAbortSess(sess);apiChat(sess).catch(()=>{});
+      toast("已重新走 API 请求");glideFollow();return;}
     if(!bridge(chatRetryPayload(sess),{quiet:true})){
       sess.stallShown=false;addStalled(sess,reason,level);
       toast("重试发送失败，请再试一次");return;}
@@ -11538,7 +11743,9 @@ function stopChat(){
       sess.stopped=true;sess.stopPending=true;sess._stopSettled=false;
       clearTimeout(sess._groupWd);
       lastStopAt[sess.ai]=Date.now();
-      bridge({action:"chatStop",ai:sess.ai,...(sess.groupMuse?{group:1}:{})},{quiet:true});
+      apiAbortSess(sess);
+      if(!sess._api||sess._webSent)
+        bridge({action:"chatStop",ai:sess.ai,...(sess.groupMuse?{group:1}:{})},{quiet:true});
       sess._stopTimer=setTimeout(()=>settleStopChat(sess,false),3000);});
     return;}
   const sess=singleSess();
@@ -11548,7 +11755,9 @@ function stopChat(){
   sess.stopped=true;sess.stopPending=true;sess._stopSettled=false;
   lastStopAt[sess.ai]=Date.now();
   toast("正在停止…");
-  bridge({action:"chatStop",ai:sess.ai,...(sess.groupMuse?{group:1}:{})},{quiet:true});
+  apiAbortSess(sess);
+  if(!sess._api||sess._webSent)
+    bridge({action:"chatStop",ai:sess.ai,...(sess.groupMuse?{group:1}:{})},{quiet:true});
   sess._stopTimer=setTimeout(()=>settleStopChat(sess,false),3000);
 }
 /* 原生流式回调 build422:thinking 思考增量 / streaming 正文+附件
@@ -11783,7 +11992,8 @@ function addRetry(sess,reason){
   wrap.querySelector('[data-rt="retry"]').dataset.group=sess.groupMuse?"1":"";
   wrap.querySelector('[data-rt="retry"]').dataset.grp=sess._isGroup?"1":"";
   wrap.querySelector('[data-rt="retry"]').onclick=()=>{
-    if(chatSessions.has(sessKeyOf(sess))||slotConflict(sess.ai,sess._isGroup)){
+    if(chatSessions.has(sessKeyOf(sess))
+       ||slotConflict(sess.ai,sess._isGroup,!!apiCfgFor(sess.ai)&&!sess.hadTray)){
       toast("正在回复，点停止按钮可中断");return;}
     if(sess.hadTray)toast("重试会一并核对原附件，不会只发文字");
     wrap.remove();_lastChatErr={key:"",at:0};
@@ -11800,6 +12010,8 @@ function addRetry(sess,reason){
     registerSess(sess);
     ignoreChatAi.delete(sessKeyOf(sess));
     setThinking(true);armSessWatchdog(sess);
+    if(apiCfgFor(sess.ai)&&!sess.hadTray){
+      sess._api=true;apiChat(sess).catch(()=>{});glideFollow();return;}
     if(!bridge(chatRetryPayload(sess),{quiet:true})){
       const err=document.createElement("div");err.className="errLine";
       err.textContent="发送失败，请重试";sess.bubble.appendChild(err);
@@ -11825,7 +12037,7 @@ function reviveRetry(btn){
   const revAi=btn.dataset.ai!=null&&AIS[+btn.dataset.ai]?+btn.dataset.ai:aiIdx();
   const revGrp=btn.dataset.grp==="1";
   if(chatSessions.has(sessSlotKey(revAi,revGrp))
-     ||slotConflict(revAi,revGrp)){
+     ||slotConflict(revAi,revGrp,!!apiCfgFor(revAi)&&btn.dataset.tray!=="1")){
     toast("正在回复，点停止按钮可中断");return;}
   const sess={ai:revAi,_isGroup:revGrp,userText:text,sendText:text,text:"",think:"",
     groupMuse:revAi===0&&btn.dataset.group==="1",
@@ -11837,6 +12049,8 @@ function reviveRetry(btn){
   t.innerHTML="<i></i><i></i><i></i>";bubble.appendChild(t);
   registerSess(sess);ignoreChatAi.delete(sessKeyOf(sess));
   setThinking(true);armSessWatchdog(sess);
+  if(apiCfgFor(sess.ai)&&!sess.hadTray){
+    sess._api=true;apiChat(sess).catch(()=>{});glideFollow();return;}
   if(!bridge(chatRetryPayload(sess),{quiet:true})){
     t.remove();
     const err=document.createElement("div");err.className="errLine";
@@ -11968,6 +12182,7 @@ function showSheet(html,kind){
   }
   /* 二级 sheet 统一返回：模型/提示词/额度回 Chat 设置抽屉，其余回来源屏 */
   const backLabel={model:curAI().name+" 设置",prompt:curAI().name+" 设置",
+    api:curAI().name+" 设置",
     quota:curAI().name+" 设置",account:"我的",phrases:"Chat",
     aiswitch:screenTitle(state.screen)}[kind];
   const backHTML=backLabel
@@ -12241,6 +12456,9 @@ function renderDrawerR(d){
       ${rowHTML("spark","var(--acc-l)","模型","当前 AI 的网页版模型说明",'data-s="model"')}
       ${rowHTML("doc","var(--acc)","系统提示词",
         curPrompt().on?"已启用 · 发送时自动带上":"本地编辑，按 AI 分开保存",'data-s="prompt"')}
+      ${rowHTML("key","var(--acc-d)","聚合 API",
+        apiCfgFor(aiIdx())?"已启用 · "+apiCfgFor(aiIdx()).model+" · 优先 API，失败回退网页"
+          :"填密钥+模型名，优先 API，失败回退网页",'data-s="api"')}
       ${rowHTML("key","var(--acc-d)","API 额度","七家 AI 登录状态与免费网页版说明",'data-s="quota"')}
     </div>
     <button class="btn ghost" id="clearChat" style="width:100%">清空并新建对话</button>`;
@@ -12253,6 +12471,7 @@ function renderDrawerR(d){
   d.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{
     const k=b.dataset.s;
     if(k==="model")openModelSheet();
+    else if(k==="api")openApiSheet();
     else if(k==="prompt")openPromptSheet();
     else openQuotaSheet();});
   d.querySelector("#clearChat").onclick=()=>{
@@ -12330,7 +12549,7 @@ function openAISheet(refresh=true){
       groupMemClear();closeOverlays();}};
   s.querySelector("#groupMemRow").onclick=()=>{
     if(!GROUP_MEM.length){toast("还没有群聊记忆，先拉群聊几句");return;}
-    groupMemExport();toast("群聊记忆文件已导出");};
+    if(!groupMemExport())toast("导出没发出去，请重试");};
   s.querySelector("#groupRow").onclick=()=>{
     closeOverlays();setGroupMode(!GROUP.on);};
   s.querySelector("#groupMuseRow").onclick=()=>
@@ -12382,6 +12601,8 @@ function openModelSheet(){
       <span style="display:block;font-size:12.5px;color:var(--sub);margin-top:2px">${esc(loginStatusText(aiIdx()))}</span></span>
     </div>
     <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0 0 6px">
+      ${apiCfgFor(aiIdx())?"当前已启用聚合 API，优先使用模型 "
+        +esc(apiCfgFor(aiIdx()).model)+"，失败回退网页版。":""}
       当前使用 ${esc(ai.name)} 网页版的默认模型，与在浏览器里打开 ${esc(ai.name)}
       时一致；具体模型版本以 ${esc(ai.name)} 网页版当前提供为准。
       深度思考 / 联网搜索等能力同样取决于该 AI 网页版是否支持。</p>
@@ -12422,13 +12643,61 @@ function openPromptSheet(){
     savePrompts();closeOverlays();renderDrawerRIfOpen();
     toast("系统提示词已保存"+(on?"并启用":""));};
 }
+/* 聚合 API 设置:各家密钥+模型名,聚合地址共用;密钥只存本机
+   localStorage,不进日志/导出。保存后单聊/茶话会优先 API。 */
+function openApiSheet(){
+  const ai=curAI(),idx=aiIdx(),raw=apiRawCfg(idx),cfg=apiCfgFor(idx);
+  const inp='style="width:100%;border:0;background:var(--chip);'
+    +'border-radius:14px;padding:12px;font-size:14px;outline:0" '
+    +'autocapitalize="none" autocorrect="off" spellcheck="false"';
+  const s=showSheet(`<h3>${esc(ai.name)} 聚合 API</h3>
+    <p style="font-size:13px;line-height:1.65;color:var(--sub);margin:0 0 10px">
+      填了密钥和模型名就启用：单聊和 AI 茶话会优先走 API（OpenAI
+      兼容接口），失败自动回退网页版；带附件仍走网页。密钥只保存在
+      本机，不进日志、不导出。地址填到 /v1 即可，不用带
+      /chat/completions。</p>
+    <div class="sec-t">聚合接口地址（七家共用，可留空）</div>
+    <input id="apiBaseAll" ${inp} placeholder="如 https://你的聚合站/v1，留空用各家官方默认" value="${esc(API_CFG.base||"")}">
+    <div class="sec-t" style="margin-top:12px">${esc(ai.name)} 接口地址（可留空）</div>
+    <input id="apiBase" ${inp} placeholder="留空用聚合地址；官方默认 ${esc(API_DEFAULT_BASE[ai.key]||"")}" value="${esc(raw.base||"")}">
+    <div class="sec-t" style="margin-top:12px">API 密钥</div>
+    <input id="apiKey" type="password" ${inp} placeholder="填 ${esc(ai.name)} 的 API 密钥，留空走网页版" value="${esc(raw.key||"")}">
+    <div class="sec-t" style="margin-top:12px">模型名</div>
+    <input id="apiModel" ${inp} placeholder="填模型名，如聚合站里对应的模型 ID" value="${esc(raw.model||"")}">
+    <p style="font-size:12.5px;line-height:1.6;color:var(--sub);margin:10px 2px 0">
+      ${cfg?"当前已启用，优先 API，失败回退网页。":"当前未启用，走网页版。"}</p>
+    <div class="confirmBtns">
+      <button class="btn ghost" id="apiClear">清除本家</button>
+      <button class="btn" id="apiSave">保存</button>
+    </div>`,"api");
+  s.querySelector("#apiSave").onclick=()=>{
+    const baseAll=s.querySelector("#apiBaseAll").value.trim(),
+      base=s.querySelector("#apiBase").value.trim(),
+      key=s.querySelector("#apiKey").value.trim(),
+      model=s.querySelector("#apiModel").value.trim();
+    if((baseAll&&!/^https?:\/\//i.test(baseAll))
+       ||(base&&!/^https?:\/\//i.test(base))){
+      toast("接口地址要以 http:// 或 https:// 开头");return;}
+    API_CFG.base=baseAll;
+    API_CFG.ais[ai.key]={base,key,model};
+    if(!apiCfgSave())return;
+    closeOverlays();renderDrawerRIfOpen();
+    toast(key&&model?ai.name+" API 已启用，优先 API，失败回退网页"
+      :(key||model?"密钥和模型名都填才启用，已保存":"已保存，走网页版"));};
+  s.querySelector("#apiClear").onclick=()=>{
+    delete API_CFG.ais[ai.key];
+    if(!apiCfgSave())return;
+    closeOverlays();renderDrawerRIfOpen();
+    toast(ai.name+" API 已清除，走网页版");};
+}
 /* API 额度页：七家登录状态 + 免费网页版说明 */
 function openQuotaSheet(refresh=true){
   if(refresh)bridge({action:"accountInfo"},{quiet:true}); /* 同账号 sheet,不 force */
   const s=showSheet(`<h3>API 额度</h3>
     <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0 0 8px">
-      这里的七家 AI 都走各自的免费网页版，不消耗 API 额度，也不需要填 API Key。
-      免费额度与限流规则以各家网页版为准；登录后通常能获得更完整的免费额度。</p>
+      没填聚合 API 的 AI 走各自的免费网页版，不消耗 API 额度；在设置里
+      给某家填了密钥和模型名后，那家优先走 API（消耗对应 API 额度），
+      失败自动回退网页版。免费额度与限流规则以各家网页版为准。</p>
     ${AIS.map((a,i)=>`<button class="aiRow" data-quotalogin="${i}">
       <img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt="" style="width:40px;height:40px">
       <span class="am"><b>${esc(a.name)} ${aiPresenceHTML(i)}</b><span>${esc(loginStatusText(i))}</span></span>
