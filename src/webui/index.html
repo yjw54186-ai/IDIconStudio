@@ -11128,7 +11128,17 @@ async function apiGroupCall(idx,messages,opts={}){
             const shown=apiStripThink(text);
             if(shown&&opts.onText)opts.onText(shown);}}}}
     else{
-      text=apiDeltaText(await r.json()).content;
+      /* build483 200 Load failed:先读文本再解析,JSON 不成按
+         SSE data: 行兜底(个别聚合口 stream:false 仍回流式) */
+      const raw=r.text?await r.text():JSON.stringify(await r.json());
+      try{text=apiDeltaText(JSON.parse(raw)).content;}
+      catch(e){
+        for(const line of String(raw||"").split("\n")){
+          const t=line.trim();
+          if(!t.startsWith("data:"))continue;
+          const data=t.slice(5).trim();
+          if(!data||data==="[DONE]")continue;
+          try{text+=apiDeltaText(JSON.parse(data)).content;}catch(e2){}}}
       const shown=apiStripThink(text);
       if(shown&&opts.onText)opts.onText(shown);}
     text=apiStripThink(text).trim();
@@ -11136,6 +11146,12 @@ async function apiGroupCall(idx,messages,opts={}){
     return text; /* 群回复不给私聊记在线证据 */
   }catch(e){
     if(e&&e.name==="AbortError")throw e;
+    /* build483 读体中断(Load failed)且还没出字:自动重试一次,
+       不让小豆传话因一次网络抖动整轮降级;已出字不重试防重复 */
+    if(!text&&!opts._retried483&&
+       /load failed|network|fetch/i.test(String(e&&e.message||e))){
+      wlog("API群聊",apiGroupName(idx)+" 读体中断自动重试一次");
+      return apiGroupCall(idx,messages,{...opts,_retried483:true});}
     wlog("API群聊",apiGroupName(idx)+" 失败"+(status?" http="+status:"")
       +" "+String(e&&e.message||e).slice(0,160));
     throw e;

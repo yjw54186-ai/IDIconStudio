@@ -5929,7 +5929,47 @@
           daMergeCache460 = { cid: '', list: [] };
           daNewConv460(function () {
             convOverride333 = '';
-            return daExactEl460(['新对话', '新建对话', 'New chat']);
+            /* build483 新对话入口就在侧栏,daExactEl460 把 aside/nav/
+               sidebar 整树排除永远找不到,只能导航首页,而 Muse
+               首页 path=/ 是主聊天会恢复旧历史,旁聊永远落不了位。
+               这里专找侧栏新对话钮:整词全等+排除历史行/输入区。 */
+            var words483 = ['新对话', '新建对话', '新旁聊', '新建旁聊',
+              '新聊天', '新建聊天', '开启新对话', '开始新对话',
+              'New chat', 'New side chat', 'New conversation'];
+            var els483 = document.querySelectorAll(
+              'button, [role="button"], a, div, span');
+            var best483 = null, bestArea483 = 1e18;
+            for (var i483 = 0; i483 < els483.length && i483 < 8000; i483++) {
+              var el483 = els483[i483];
+              if (!daVisible460(el483)) continue;
+              if (el483.closest && el483.closest(
+                  '[class*="conversation-item"], [class*="conv-item"], ' +
+                  '[contenteditable="true"], textarea')) continue;
+              var fields483 = [
+                daNorm460(el483.innerText || el483.textContent || ''),
+                daNorm460(el483.getAttribute &&
+                  el483.getAttribute('aria-label')),
+                daNorm460(el483.getAttribute &&
+                  el483.getAttribute('title'))];
+              var hit483 = false;
+              for (var j483 = 0; j483 < words483.length && !hit483; j483++)
+                for (var k483 = 0; k483 < fields483.length; k483++)
+                  if (fields483[k483] &&
+                      fields483[k483] === daNorm460(words483[j483]))
+                    hit483 = true;
+              if (!hit483) continue;
+              var r483 = el483.getBoundingClientRect();
+              var area483 = r483.width * r483.height;
+              if (area483 > 0 && area483 < bestArea483) {
+                bestArea483 = area483; best483 = el483;
+              }
+            }
+            if (best483 && best483.closest) {
+              var btn483 = best483.closest(
+                'button, [role="button"], a');
+              if (btn483) return btn483;
+            }
+            return best483 || daExactEl460(words483);
           }, DA460.home);
         }
         else if (name === 'stop') {

@@ -611,6 +611,18 @@ test("群聊卡顿节流与原生隔离",()=>{
     "旧回复不冒充本轮");
   ok(vc.includes("_idleTicks482")&&!vc.includes("static int idleTicks435"),
     "轮询空闲计数按窗口实例");});
+test("假定稿门控未真发不认回复",()=>{
+  const shell=fs.readFileSync(path.join(root,"src/modules/38-webui-shell.inc.m"),"utf8");
+  const bridge=fs.readFileSync(path.join(root,"src/dualchat/bridge-claude.js"),"utf8");
+  ok(shell.includes("g_wuiChatHold483")&&shell.includes("if (g_wuiChatHold483[idx]) continue;"),
+    "门控中轮询跳过,不认旧回复定稿");
+  ok(shell.includes("真发前才开认领")&&shell.includes("门控中停止未派活"),
+    "落位真发才开认领,门控中停止取消派活");
+  ok(shell.includes("门控作废,绝不迟到派活"),"被取代的门控不迟到派活");
+  ok(bridge.includes("build483 新对话入口就在侧栏")&&bridge.includes("新旁聊"),
+    "Muse新对话钮含侧栏查找,不再只导航首页恢复主聊天");
+  ok(html.includes("读体中断自动重试一次")&&html.includes("SSE data:"),
+    "小豆200读体中断重试+SSE兜底解析");});
 for(const [name,fn] of tests){
   try{await fn();pass++;}catch(e){fail++;console.log("FAIL "+name+" :: "+(e.stack||e));}
 }

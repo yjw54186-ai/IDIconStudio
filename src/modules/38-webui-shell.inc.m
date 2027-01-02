@@ -156,6 +156,7 @@ static int  g_wuiPacksDirtyBg;   /* 后台期收到刷新:不注入,回前台 ti
    出停止/重试/登录层入口,60s 无增量定稿保留已生成(附件期待 120s,桥心跳在不杀,
    绝对上限 30 分钟防卡死);error 后 park 基线供 chatRetry 幂等续等。) */
 static int    g_wuiChatOn[14];        /* 1=正在等该 AI 回复 */
+static int    g_wuiChatHold483[14];   /* 1=旁聊门控中提示词未真发,轮询禁认回复防假定稿 */
 static int    g_wuiChatSawGen[14];    /* 见过 generating=YES */
 static int    g_wuiChatStopped[14];   /* chatStop 已发,等桥确认生成态真停 */
 static double g_wuiChatStopAt[14];    /* chatStop 下发时刻(确认超时判定) */
@@ -1456,6 +1457,7 @@ static void wuiEmitChatAtts(int idx, const char *state, const char *text, id_t v
 }
 static void wuiChatClearPoll(int idx) {
     g_wuiChatOn[idx] = 0;
+    g_wuiChatHold483[idx] = 0;
     g_wuiChatStopped[idx] = 0;
     g_wuiChatStopAt[idx] = 0;
     g_wuiChatSawGen[idx] = 0;
@@ -1495,6 +1497,7 @@ static void wuiChatClearPoll(int idx) {
    续等,不拿旧回复冒充也不重复发送。新发送/切换/新建才 Clear。 */
 static void wuiChatParkPoll(int idx) {
     g_wuiChatOn[idx] = 0;
+    g_wuiChatHold483[idx] = 0;
     g_wuiChatStopped[idx] = 0;
     g_wuiChatStopAt[idx] = 0;
     g_wuiChatProbeUntil[idx] = 0;
@@ -2013,6 +2016,7 @@ static void wuiChatSend(id_t body) {
     g_wuiChatBaseSrc[idx] = wuiDup(wuiChatSrcsJSON(vc));
     g_wuiChatLastSrc[idx] = wuiDup("[]");
     g_wuiChatAttExpect[idx] = wuiChatMediaExpect(copy) || trayN > 0;
+    g_wuiChatHold483[idx] = needSide474 ? 1 : 0;
     g_wuiChatStart[idx] = caNow();
     g_wuiChatLastInc[idx] = g_wuiChatStart[idx];
     g_wuiChatLastProg433[idx] = g_wuiChatStart[idx]; /* build433 */
@@ -2033,6 +2037,14 @@ static void wuiChatSend(id_t body) {
         __block int tries481 = 0;
         __block void (^poll481)(void) = NULL;
         void (^step481)(void) = ^{
+            /* 本轮已被停止/清空/新发送取代:门控作废,绝不迟到派活 */
+            if (!g_wuiChatHold483[slotSend474] ||
+                !g_wuiChatTurnId[slotSend474] ||
+                strcmp(g_wuiChatTurnId[slotSend474], turn474)) {
+                free(copy474); free(turn474);
+                if (poll481) { _Block_release(poll481); poll481 = NULL; }
+                return;
+            }
             if (wuiRoleSideLanded481(slotSend474, vc474)) {
                 /* build482 落位后重抓基线:发送前基线是切旁聊前
                    的页面,页面恢复旧历史时同文旧回复(日志多角色
@@ -2047,7 +2059,32 @@ static void wuiChatSend(id_t body) {
                 free(g_wuiChatBaseSearch[slotSend474]);
                 g_wuiChatBaseSearch[slotSend474] =
                     wuiDup(wuiChatSearchOf(vc474));
+                free(g_wuiChatBaseAtts[slotSend474]);
+                g_wuiChatBaseAtts[slotSend474] =
+                    wuiDup(wuiChatAttsJSON(vc474));
+                free(g_wuiChatBaseSrc[slotSend474]);
+                g_wuiChatBaseSrc[slotSend474] =
+                    wuiDup(wuiChatSrcsJSON(vc474));
+                free(g_wuiChatLast[slotSend474]);
+                g_wuiChatLast[slotSend474] = wuiDup("");
+                free(g_wuiChatLastAtts[slotSend474]);
+                g_wuiChatLastAtts[slotSend474] = wuiDup("[]");
+                free(g_wuiChatLastThink[slotSend474]);
+                g_wuiChatLastThink[slotSend474] = wuiDup("");
+                free(g_wuiChatLastSearch[slotSend474]);
+                g_wuiChatLastSearch[slotSend474] = wuiDup("");
+                free(g_wuiChatLastSrc[slotSend474]);
+                g_wuiChatLastSrc[slotSend474] = wuiDup("[]");
+                g_wuiChatTurnSeen433[slotSend474] = 0;
+                g_wuiChatSawGen[slotSend474] = 0;
+                g_wuiChatGenOffAt[slotSend474] = 0;
+                g_wuiChatStableAt[slotSend474] = 0;
+                g_wuiChatStart[slotSend474] = caNow();
+                g_wuiChatLastInc[slotSend474] = g_wuiChatStart[slotSend474];
+                g_wuiChatLastProg433[slotSend474] =
+                    g_wuiChatStart[slotSend474];
                 g_wuiRoleSideSent481[slotSend474] = 1;
+                g_wuiChatHold483[slotSend474] = 0; /* 真发前才开认领 */
                 crumbLog("webui 角色旁聊已落位派活 slot=%s webui.chat",
                          daKeyOf(slotSend474));
                 m2(vc474, "hostSendText:turnId:", ns(copy474),
@@ -2108,6 +2145,14 @@ static void wuiChatStop(id_t body) {
        done 收尾;超时未确认 emit 非定案 stalled
        reason=stop-unconfirmed,网页 3s 定时如实报未确认,
        不拿 done 冒充已停。轮询 stopped 分支处理确认/超时。 */
+    if (g_wuiChatHold483[idx]) {
+        /* 门控中提示词还没真发:取消门控即已停止,不等桥确认;
+           门控块见 hold=0/turnId 已清自动作废不迟到派活 */
+        wuiEmitChatEx(idx, "done", "", "", "", NULL, "stopped", 0);
+        crumbLog("webui chat 门控中停止未派活 ai=%d webui.chat", idx);
+        wuiChatClearPoll(idx);
+        return;
+    }
     g_wuiChatStopped[idx] = 1;
     g_wuiChatStopAt[idx] = caNow();
     if (!g_wuiChatOn[idx]) {
@@ -2145,6 +2190,11 @@ static void wuiChatRetry(id_t body) {
         return;
     }
     double now = caNow();
+    if (g_wuiChatHold483[idx]) {
+        crumbLog("webui chatRetry 门控中等待落位 ai=%s webui.chat",
+                 daKeyOf(idx));
+        return;
+    }
     if (g_wuiChatOn[idx]) {
         if (ceSafeSel(vc, "hostScrapeNow")) v0(vc, "hostScrapeNow");
         g_wuiChatRescrapeAt[idx] = now;
@@ -2698,6 +2748,11 @@ static void wuiChatPollTick(void) {
     double now = caNow();
     for (int idx = 0; idx < 14; idx++) { /* 含第二账号/角色窗口 */
         if (!g_wuiChatOn[idx]) continue;
+        /* build483 假定稿根修:旁聊未落位、提示词未真 hostSend 前
+           轮询一律不认 streaming/done/旧回复;终态只由落位门控
+           (落位派活/超时报错)或停止给出。旧版基线在切旁聊前抓,
+           页面恢复旧历史即被认成本轮定稿(多角色 done 同长复读)。 */
+        if (g_wuiChatHold483[idx]) continue;
         id_t vc = g_daVC[idx];
         if (!vc) {
             if (g_wuiChatStopped[idx]) {

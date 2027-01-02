@@ -407,10 +407,10 @@ test("群聊:入口打开独立群聊房", () => {
 test("原生:排队90s过期有失败回传不静默", () => {
   const m = fs.readFileSync(path.join(root, "src/dualchat/DAWebBridge.m"), "utf8");
   ok(m.includes("排队超90秒") && m.includes("expireQueued443")); });
-test("版本:482", () => {
+test("版本:483", () => {
   const y = fs.readFileSync(path.join(root, "cloud/project.yml"), "utf8");
-  ok((y.match(/CURRENT_PROJECT_VERSION: "482"/g) || []).length >= 1 &&
-     !/CURRENT_PROJECT_VERSION: "(?!482")/.test(y)); });
+  ok((y.match(/CURRENT_PROJECT_VERSION: "483"/g) || []).length >= 1 &&
+     !/CURRENT_PROJECT_VERSION: "(?!483")/.test(y)); });
 
 /* ================= ChatGPT 连通实证 ================= */
 test("ChatGPT:已登录但无连通实证(onlineState未知)标离线不派活", () => { const c = load(); onlineAll(c);
