@@ -2,10 +2,11 @@
 
 @implementation DAProvider
 @synthesize providerId=_providerId, name=_name, homeURL=_homeURL, bridgeResource=_bridgeResource,
-            handlerName=_handlerName, state=_state, r=_r, g=_g, b=_b, proxyHint=_proxyHint, note=_note;
+            handlerName=_handlerName, state=_state, r=_r, g=_g, b=_b, proxyHint=_proxyHint, note=_note,
+            dataStoreId=_dataStoreId;
 - (void)dealloc {
     [_providerId release]; [_name release]; [_homeURL release]; [_bridgeResource release];
-    [_handlerName release]; [_note release]; [super dealloc];
+    [_handlerName release]; [_note release]; [_dataStoreId release]; [super dealloc];
 }
 @end
 
@@ -41,5 +42,18 @@ static DAProvider *mk(NSString *pid, NSString *name, NSString *url, NSString *br
             nil];
     }
     return all;
+}
++ (DAProvider *)groupMuseProvider {
+    static DAProvider *group = nil;
+    if (!group) {
+        group = [mk(@"muse-group", @"Muse", @"https://muse.ai/",
+                    @"bridge-claude", 0, 0.16, 0.42, 0.95, YES,
+                    @"AI茶话会第二账号：独立登录态，与单聊主账号互不影响") retain];
+        group.handlerName = @"daBridge_muse"; /* 桥 JS 写死此名,同主账号桥 */
+        /* 固定 UUID:同一独立持久化 store 跨重启复用,第二账号
+           cookie 保留;与 defaultDataStore(主账号)完全隔离。 */
+        group.dataStoreId = @"7A3E1C42-9B5D-4E8F-A6C1-2D4F8B0E5A97";
+    }
+    return group;
 }
 @end

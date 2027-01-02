@@ -383,6 +383,12 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 }
 - (DAProvider *)provider { return _provider; }
 - (NSInteger)aiIdx { return _aiIdx; }
+/* Muse 页面机制(常驻刮取轮询/生成看门狗)按 provider 认,不按
+   下标:茶话会第二账号 VC 下标 7 同样是 muse.ai 页面,须同口径;
+   历史门控/宿主身份仍只认主账号下标 0,不串单聊。 */
+- (BOOL)isMuseProvider474 {
+    return [[_provider.providerId lowercaseString] hasPrefix:@"muse"];
+}
 - (BOOL)generating { return _generating; }
 - (BOOL)loggedInKnown { return _loggedInKnown; }
 - (BOOL)loggedIn { return _loggedIn; }
@@ -1545,7 +1551,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     if ([_bridge isMuse318]) [_bridge museLockFrame318:[self webFrameShown]];
     if (!_started) { _started = YES; [_bridge loadIfNeeded]; }
     else { [_bridge refreshConversations]; [_bridge scrapeMessages]; }
-    if (_aiIdx == 0) [self startClaudePoll323]; /* build323 切入即常驻轮询,不等桥报gen/pending */
+    if ([self isMuseProvider474]) [self startClaudePoll323]; /* build323 切入即常驻轮询,不等桥报gen/pending;茶话会第二账号同 */
     if (_generating) [self armGenTick316]; /* build346 切回恢复走秒单链 */
     if (_revealActive248) { /* build331 切回恢复逐字tick(deactivate停过) */
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(revealTick248) object:nil];
@@ -3925,14 +3931,14 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
        存最新一份,窗到期回放同一回调真加载。 */
     /* build282 评审:同内容force上报不刷新看门狗计时(移签名去重后),
        否则末条user每5s同表回调把idle永续命、生成态永不释放 */
-    if (gen && _aiIdx == 0 && !_genWatchArmed320) {
+    if (gen && [self isMuseProvider474] && !_genWatchArmed320) {
         /* build320 看门狗真断点:旧版每轮gen回调cancel+重排12s,
            桥2s一轮force刮取回调不断,看门狗永远等不到到期,
            思考中20秒不释放(319真机)。已装不重置,到期按idle判定。 */
         _genWatchArmed320 = YES;
         [self performSelector:@selector(genWatch281) withObject:nil afterDelay:12.0];
     }
-    if (_aiIdx == 0 && _isCurrent323) [self startClaudePoll323]; /* build323 无条件,不依赖桥报gen */
+    if ([self isMuseProvider474] && _isCurrent323) [self startClaudePoll323]; /* build323 无条件,不依赖桥报gen */
     if (daHostDrawerCloseWindow()) {
         [self log331:@"closewin" sig:[NSString stringWithFormat:@"%lu",
             (unsigned long)[messages count]]
@@ -4048,7 +4054,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
           ![cid isEqualToString:_lastCid327]) [self clearSigRing331];
       NSString *baseSig331 = [self sig331ForMessages:merged];
       NSString *sig = baseSig331;
-      if (_aiIdx != 0 && gen) /* 非Claude生成态翻转仍触发(原口径) */
+      if (![self isMuseProvider474] && gen) /* 非Claude生成态翻转仍触发(原口径) */
           sig = [sig stringByAppendingString:@"|gen"];
       NSString *modelSig331 = [self sig331ForMessages:_messages];
       BOOL ringHit331 = [_sigRing331 containsObject:sig];
@@ -4680,7 +4686,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     [self notifyState];
     /* 匿名口径分开:Kimi/Gemini/ChatGPT/千问未登录可游客聊天,
        不报红色失效;Muse/豆包/DeepSeek 须登录才红字提示。 */
-    if (_aiIdx >= 3)
+    if (_aiIdx >= 3 && ![self isMuseProvider474]) /* 茶话会第二账号下标7仍须登录 */
         [self status:@"未登录，可游客聊天" kind:0];
     else
         [self status:@"未登录，点网页版登录" kind:3];
@@ -5270,7 +5276,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     [self doReload];
     [self status:@"发送中…" kind:1];
     _generating = YES;
-    if (_aiIdx == 0) { /* build282 发送即装看门狗,不等gen回调 */
+    if ([self isMuseProvider474]) { /* build282 发送即装看门狗,不等gen回调;茶话会第二账号同 */
         _lastMsgAt281 = [[NSDate date] timeIntervalSince1970];
         _genWatch281 = 0;
         [NSObject cancelPreviousPerformRequestsWithTarget:self
@@ -5977,7 +5983,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
     (左圆■/发送中不永久卡死),回复迟到仍可正常入表。流式期回调
     不断刷新_lastMsgAt281,长生成不误杀。仅Claude(aiIdx0)。 */
     _genWatchArmed320 = NO;
-    if (_aiIdx != 0 || !_generating) { _genWatch281 = 0; return; }
+    if (![self isMuseProvider474] || !_generating) { _genWatch281 = 0; return; }
     double idle281 = [[NSDate date] timeIntervalSince1970] - _lastMsgAt281;
     if (idle281 < 11.0) { /* build317 */
         _genWatchArmed320 = YES;
@@ -6008,7 +6014,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
    evaluate刮一轮,切走停、切回启,发送瞬间本地置生成态+立即刮。
    不依赖桥post/generating/pending任一条件。 */
 - (void)startClaudePoll323 {
-    if (_aiIdx != 0 || !_isCurrent323 || _claudePollTimer323) return;
+    if (![self isMuseProvider474] || !_isCurrent323 || _claudePollTimer323) return;
     _claudePollTimer323 = [[objc_getClass("NSTimer") timerWithTimeInterval:1.5 target:self
         selector:@selector(musePoll320) userInfo:nil repeats:YES] retain];
     [[objc_getClass("NSRunLoop") mainRunLoop] addTimer:_claudePollTimer323
@@ -6024,7 +6030,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 }
 - (void)armMusePoll320 { [self startClaudePoll323]; }
 - (void)musePoll320 {
-    if (_aiIdx != 0 || !_isCurrent323) { [self stopClaudePoll323]; return; }
+    if (![self isMuseProvider474] || !_isCurrent323) { [self stopClaudePoll323]; return; }
     /* perf470 隐藏/后台停刮:App非活跃时evaluate只耗电抢帧,回前台
        由生命周期/切页路补刮;生成中进后台靠后台任务+回前台对账 */
     if ([[UIApplication sharedApplication] applicationState] !=

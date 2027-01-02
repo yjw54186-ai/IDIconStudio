@@ -45,6 +45,7 @@ typedef enum { WKNavigationTypeLinkActivated=0, WKNavigationTypeFormSubmitted=1,
 @interface WKWebsiteDataStore : NSObject
 + (id)defaultDataStore;
 + (id)nonPersistentDataStore;
++ (id)dataStoreForIdentifier:(id)identifier; /* iOS17+ 独立持久化 store */
 @end
 @interface WKWebViewConfiguration : NSObject
 - (void)setUserContentController:(WKUserContentController *)c;

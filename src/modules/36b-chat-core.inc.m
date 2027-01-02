@@ -7,7 +7,7 @@
    登录态由网页桥判定）、dbEvalFwdIdle（24 内空实现）、dbHistLayoutSync
    （消息表自理贴底）、dbContainerPause（托盘暂停语义）、loginExport/
    Import（26 改走 WKWebsiteDataStore cookie）。 */
-static id_t g_daVC[7];            /* DAChatViewController 六家保活 */
+static id_t g_daVC[8];            /* DAChatViewController 七家保活+槽位7茶话会Muse第二账号(隐藏,不进切换/左卡) */
 static int g_daCur = -1;          /* 当前 AI 下标，-1 未载入 */
 static int g_daCurLoaded;
 static char *g_daDraft[7];        /* 每 AI 输入草稿（切换保留） */
@@ -20,9 +20,10 @@ static id_t daVCEnsure(int idx);
 static void daStateSyncToHost(int idx);
 
 static const char *daKeyOf(int idx) {
-    static const char *keys[7] = { "muse", "doubao", "deepseek",
-                                   "kimi", "gemini", "chatgpt", "qianwen" };
-    return (idx >= 0 && idx < 7) ? keys[idx] : "muse";
+    static const char *keys[8] = { "muse", "doubao", "deepseek",
+                                   "kimi", "gemini", "chatgpt", "qianwen",
+                                   "muse-group" };
+    return (idx >= 0 && idx < 8) ? keys[idx] : "muse";
 }
 static void daLoadCur(void) {
     if (g_daCurLoaded) return;
@@ -99,7 +100,7 @@ static int aiAnyBusy(void) {
 }
 /* DAChatViewController 实例（类在 dualchat 编译单元，运行时查找） */
 static id_t daVCEnsure(int idx) {
-    if (idx < 0 || idx >= 7) idx = 0;
+    if (idx < 0 || idx >= 8) idx = 0; /* 7=茶话会Muse第二账号槽位 */
     if (g_daVC[idx]) return g_daVC[idx];
     id_t regCls = K("DAProviderRegistry");
     id_t vcCls = K("DAChatViewController");
@@ -107,9 +108,16 @@ static id_t daVCEnsure(int idx) {
         crumbLog("新核心类缺失 reg=%p vc=%p", (void *)regCls, (void *)vcCls);
         return NULL;
     }
-    id_t providers = m0(regCls, "allProviders");
-    id_t provider = providers && countOf(providers) > (unsigned long)idx
+    id_t provider = NULL;
+    if (idx == 7) {
+        /* 第二账号 provider:独立持久化 dataStore 隔离 cookie */
+        if (respondsTo(regCls, "groupMuseProvider"))
+            provider = m0(regCls, "groupMuseProvider");
+    } else {
+        id_t providers = m0(regCls, "allProviders");
+        provider = providers && countOf(providers) > (unsigned long)idx
                   ? atIndex(providers, (unsigned long)idx) : NULL;
+    }
     if (!provider) return NULL;
     id_t vc = m0(vcCls, "alloc");
     vc = ((id_t (*)(id_t, SEL_T, id_t, long))objc_msgSend)(
@@ -128,7 +136,7 @@ static void daVCActivate(int idx) {
     if (vc) v0(vc, "activate");
 }
 static void daVCDeactivate(int idx) {
-    if (idx >= 0 && idx < 7 && g_daVC[idx]) v0(g_daVC[idx], "deactivate");
+    if (idx >= 0 && idx < 8 && g_daVC[idx]) v0(g_daVC[idx], "deactivate");
 }
 /* 中卡挂载：消息表整页铺满（inset 让位悬浮头/快捷栏/输入框），
    宿主旧滚动区隐藏（保留作布局参照，不再显示旧气泡）。 */
@@ -614,10 +622,23 @@ void dbRecvSoundPlay435(int aiIdx) {
 }
 /* 发送真被网页接受(桥证据确认,每轮至多一次)才响发送音 */
 void daHostSendAccepted443(int aiIdx) {
-    if (aiIdx < 0 || aiIdx >= 7) return;
+    if (aiIdx < 0 || aiIdx >= 8) return; /* 含茶话会第二账号发送音 */
     dbSendSoundPlay331(aiIdx);
 }
+void wuiAccountPush474(void); /* 38:账号态推网页(茶话会第二账号登录变化) */
 void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
+    if (aiIdx == 7) {
+        /* 茶话会第二账号:不写主账号/当前页状态;登录态真变化才推
+           网页刷新在线判定(notifyState 密发,同态不重复推)。 */
+        static int lastGroupLogged474 = -2;
+        if ((loggedIn == 0 || loggedIn == 1) &&
+            loggedIn != lastGroupLogged474) {
+            lastGroupLogged474 = loggedIn;
+            crumbLog("茶话会Muse第二账号登录态=%d", loggedIn);
+            wuiAccountPush474();
+        }
+        return;
+    }
     if (aiIdx < 0 || aiIdx >= 7) return;
     g_aiStateGen[aiIdx] = generating; if (generating && !g_aiStateGenAt253[aiIdx]) g_aiStateGenAt253[aiIdx] = caNow(); if (!generating) g_aiStateGenAt253[aiIdx] = 0;
     /* build286 登录态:未知(-1)不覆盖已确认态。旧版每次notifyState

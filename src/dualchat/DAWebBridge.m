@@ -9,6 +9,7 @@ extern id objc_msgSend(id, SEL);
 #endif
 /* build346 宿主左卡删除通道(实现在36b):桥注册供左卡取消删除队列,
    单删成功回读通知宿主清墓碑/收纳,不等45s猜测清理。 */
+extern Class objc_getClass(const char *name); /* 桩头无 NSUUID 等声明,运行时取类 */
 extern void daHostBridge346(int aiIdx, void *bridge);
 extern void daHostBridgeGone346(int aiIdx, void *bridge);
 extern void daHostDeleteOk346(int aiIdx, const char *cid);
@@ -265,6 +266,28 @@ static BOOL daNumValue(id v, double *out) {
                       cid:(NSString *)cid;
 @end
 
+/* provider 指定 dataStoreId 时走独立持久化 store(茶话会 Muse
+   第二账号隔离 cookie);系统不支持(iOS<17)时退非持久化 store
+   仍隔离,绝不回退 defaultDataStore 串到主账号。 */
+static WKWebsiteDataStore *daDataStoreForProvider(DAProvider *provider) {
+    NSString *sid = provider.dataStoreId;
+    if ([sid length]) {
+        id uuid = [[objc_getClass("NSUUID") alloc] initWithUUIDString:sid]; /* 桩头无 NSUUID 声明 */
+        if (uuid && [WKWebsiteDataStore respondsToSelector:
+                        @selector(dataStoreForIdentifier:)]) {
+            WKWebsiteDataStore *store =
+                [WKWebsiteDataStore dataStoreForIdentifier:uuid];
+            [uuid release];
+            if (store) return store;
+        } else {
+            [uuid release];
+            DABootLog(@"独立 dataStore 不可用,退非持久化隔离(不串主账号)");
+        }
+        return [WKWebsiteDataStore nonPersistentDataStore];
+    }
+    return [WKWebsiteDataStore defaultDataStore];
+}
+
 @implementation DAWebBridge
 @synthesize provider=_provider, delegate=_delegate, webView=_webView,
             conversations=_conversations, sideItems=_sideItems, currentConversationId=_currentConversationId, presenter=_presenter;
@@ -277,6 +300,8 @@ static BOOL daNumValue(id v, double *out) {
    (精确 full/nav,无 signal/sub),新家忘了登记也不会裸奔。 */
 - (NSDictionary *)allowlistEntry {
     NSString *pid = [[_provider providerId] lowercaseString];
+    /* 茶话会第二账号 muse-group 与主账号同域同桥,共用 muse 白名单 */
+    if ([pid isEqualToString:@"muse-group"]) pid = @"muse";
     NSDictionary *entry = pid ? [daAllowlistTable() objectForKey:pid] : nil;
     if (entry) return entry;
     NSString *home = daNormHost([[NSURL URLWithString:
@@ -397,10 +422,11 @@ static BOOL daNumValue(id v, double *out) {
         WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
         if (_isMuse318) {
             /* build318 Muse独立浏览器(用户令:不和其他AI一样的浏览器参数):
-               专属configuration/UCC,登录态仍defaultDataStore(与现行一致,
-               换浏览器不登出,cookie不迁移);手机内容模式+JS全开+媒体
-               自动播放放开;不注入桌面viewport、不改页面viewport meta。 */
-            [config setWebsiteDataStore:[WKWebsiteDataStore defaultDataStore]];
+               专属configuration/UCC,主账号登录态defaultDataStore(与现行一致,
+               换浏览器不登出,cookie不迁移);茶话会第二账号走独立持久化
+               store 隔离 cookie。手机内容模式+JS全开+媒体自动播放放开;
+               不注入桌面viewport、不改页面viewport meta。 */
+            [config setWebsiteDataStore:daDataStoreForProvider(provider)];
             if ([config respondsToSelector:@selector(setLimitsNavigationsToAppBoundDomains:)])
                 ((void (*)(id, SEL, BOOL))objc_msgSend)(config,
                     @selector(setLimitsNavigationsToAppBoundDomains:), NO);
@@ -2058,8 +2084,8 @@ _loginVisible = YES;
         [NSNumber numberWithInteger:idx] forKey:@"index"]];
 }
 /* build332 双浏览器:展示聊天一个+后台隐藏任务一个(六家同)。
-   删除走后台通道与当前聊天并行互不干扰;按需建(首删才建,同
-   defaultDataStore登录态共享),空闲60秒释放防发热/内存,120帧不砍。
+   删除走后台通道与当前聊天并行互不干扰;按需建(首删才建,与本桥
+   同 dataStore 登录态共享,第二账号不串主账号),空闲60秒释放。
    后台通道消息只放行diagnostic/clearAllProgress/error,消息/会话
    列表永不进模型防串台。 */
 - (void)ensureTaskWeb332 {
@@ -2067,7 +2093,7 @@ _loginVisible = YES;
         selector:@selector(releaseTaskWeb332) object:nil];
     if (_taskWeb332) return;
     WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
-    [cfg setWebsiteDataStore:[WKWebsiteDataStore defaultDataStore]];
+    [cfg setWebsiteDataStore:daDataStoreForProvider(_provider)];
     _taskUcc332 = [[WKUserContentController alloc] init];
     [_taskUcc332 removeScriptMessageHandlerForName:_provider.handlerName]; /* build347 监听去重 */
     [_taskUcc332 addScriptMessageHandler:self name:_provider.handlerName];
@@ -2251,9 +2277,11 @@ _loginVisible = YES;
     return [roots containsObject:s];
 }
 - (int)aiIdx335 {
-    /* 顺序与宿主 kMxAssistants/DAProviderRegistry 一致 */
+    /* 茶话会第二账号槽位 7:宿主左卡/删除通道按 0..6 守卫忽略,
+       不顶替主账号桥注册;顺序与宿主 kMxAssistants 一致 */
     NSArray *order = [NSArray arrayWithObjects:@"muse", @"doubao",
         @"deepseek", @"kimi", @"gemini", @"chatgpt", @"qianwen", nil];
+    if ([_provider.providerId isEqualToString:@"muse-group"]) return 7;
     NSUInteger i = [order indexOfObject:_provider.providerId ?: @""];
     return i == NSNotFound ? 0 : (int)i;
 }
