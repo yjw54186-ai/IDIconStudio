@@ -429,6 +429,9 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 - (NSInteger)hostOnlineState474 {
     return _bridge ? _bridge.onlineState474 : -1;
 }
+- (double)hostOnlineAt474 {
+    return _bridge ? _bridge.onlineAt474 : 0;
+}
 - (NSArray *)hostTakeSendFailures443 {
     NSString *qk = [NSString stringWithFormat:@"%p", (void *)self];
     NSMutableArray *q = [daSendFail443 objectForKey:qk];

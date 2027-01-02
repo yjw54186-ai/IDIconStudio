@@ -876,6 +876,24 @@ static id_t wuiChatEnsureAI(int idx) {
     if (vc) daVCActivate(idx);
     return vc;
 }
+/* 单聊/群聊并行发送:另一槽正在生成时不切 g_daCur、不 deactivate
+   正在回复的那家(旧版切走停其轮询,另一边像被打断);目标 VC 挂
+   底层保活+激活,两槽各自轮询定稿,回调按 turnId 分流。 */
+static id_t wuiChatEnsureForSend474(int idx) {
+    if (idx == 7) return wuiGroupMuseEnsure474();
+    int otherBusy474 = 0;
+    for (int i = 0; i < 8; i++)
+        if (i != idx && g_wuiChatOn[i]) otherBusy474 = 1;
+    if (!otherBusy474) return wuiChatEnsureAI(idx);
+    museBuildLazy();
+    id_t vc = daVCEnsure(idx);
+    if (!vc) return NULL;
+    wuiGroupMuseMountView474(vc); /* 挂底层保活,不切当前AI */
+    daVCActivate(idx);
+    crumbLog("webui chatSend 并行槽 ai=%s 不切当前AI webui.chat",
+             daKeyOf(idx));
+    return vc;
+}
 /* build422 增量事件:正文/思考/搜索/附件/原因一次带齐,网页层
    分别增量渲染;atts 为 NULL 不带附件字段(旧附件不重推)。 */
 static void wuiEmitChatEx2(int idx, const char *state, const char *text,
@@ -1540,7 +1558,7 @@ static void wuiChatSend(id_t body) {
         return;
     }
     char *copy = wuiDup(text ? text : "");   /* 切 AI 过程不依赖 body 存活 */
-    id_t vc = wuiChatEnsureAI(idx);
+    id_t vc = wuiChatEnsureForSend474(idx);
     if (!vc || !copy) {
         free(copy);
         crumbLog("webui chatSend AI 核心没起来 ai=%d webui.chat", idx);
@@ -4870,29 +4888,33 @@ static void wuiEmitAccount(void) {
                 }
             }
         }
-        long online474 = -1;
+        long online474 = -1; double onlineAt474 = 0;
         if (vc && ceSafeSel(vc, "hostOnlineState474"))
             online474 = (long)mLL(vc, "hostOnlineState474");
+        if (vc && ceSafeSel(vc, "hostOnlineAt474"))
+            onlineAt474 = mDouble(vc, "hostOnlineAt474");
         char item[448];
         if (i < 7)
             snprintf(item, sizeof(item),
                      "%s{\"idx\":%d,\"known\":%s,\"loggedIn\":%s,\"unread\":%d,"
                      "\"lastKnown\":%ld,\"lastKnownLoggedIn\":%s,"
-                     "\"lastKnownAt\":%.0f,\"onlineState\":%ld}",
+                     "\"lastKnownAt\":%.0f,\"onlineState\":%ld,"
+                     "\"onlineAt\":%.0f}",
                      i ? "," : "", i, known ? "true" : "false",
                      logged ? "true" : "false",
                      g_aiUnread[i] < 0 ? 0 : g_aiUnread[i],
                      lastKnown, lastKnown == 1 ? "true" : "false",
-                     lastKnownAt, online474);
+                     lastKnownAt, online474, onlineAt474);
         else /* 茶话会 Muse 第二账号:独立字段,不混主账号 ais[0] */
             snprintf(item, sizeof(item),
                      "],\"groupMuse\":{\"known\":%s,\"loggedIn\":%s,"
                      "\"lastKnown\":%ld,\"lastKnownLoggedIn\":%s,"
-                     "\"lastKnownAt\":%.0f,\"onlineState\":%ld}",
+                     "\"lastKnownAt\":%.0f,\"onlineState\":%ld,"
+                     "\"onlineAt\":%.0f}",
                      known ? "true" : "false",
                      logged ? "true" : "false",
                      lastKnown, lastKnown == 1 ? "true" : "false",
-                     lastKnownAt, online474);
+                     lastKnownAt, online474, onlineAt474);
         ok = wuiBufAdd(&js, &len, &cap, item);
     }
     if (ok) ok = wuiBufAdd(&js, &len, &cap, "});");
