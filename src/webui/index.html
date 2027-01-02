@@ -1541,9 +1541,9 @@ html[data-mode="dark"] #miniProg{
 /* 中心图标上移,给下方「几点」让位;未读角标压在点阵之上 */
 #msgBtn>svg,#msgBtn .eq{transform:translateY(-5px)}
 #msgBtn .badge{z-index:3}
-#msgBtn .ringHour{position:absolute;left:50%;bottom:3.5px;transform:translateX(-50%);z-index:2;
-  pointer-events:none;color:var(--acc-d);font-size:8.5px;font-weight:800;
-  line-height:1;letter-spacing:.02em;white-space:nowrap}
+#msgBtn .ringHour{position:absolute;left:50%;bottom:5px;transform:translateX(-50%);z-index:2;
+  pointer-events:none;color:var(--acc-d);font-size:7px;font-weight:800;
+  line-height:1;letter-spacing:0;white-space:nowrap;max-width:30px;text-align:center}
 #msgBtn .ringHour.pop{animation:ringHourPop .45s var(--dawn-spring)}
 @keyframes ringHourPop{0%{transform:translateX(-50%) scale(.6)}60%{transform:translateX(-50%) scale(1.18)}100%{transform:translateX(-50%) scale(1)}}
 /* build408 顶部搜索钮:流体向下延展小窗(DawnUI gooey 形变) */
@@ -1749,7 +1749,7 @@ body.kb-open #inputBar{border-radius:30px 30px 0 0;--gr:30px 30px 0 0}
 #msgBtn .ringDots i{transform:translate(-50%,-50%) rotate(var(--a)) translateY(-20.5px) scale(.72)}
 #msgBtn .ringDots i.lit{transform:translate(-50%,-50%) rotate(var(--a)) translateY(-20.5px) scale(1)}
 #msgBtn .ringDots i.now{transform:translate(-50%,-50%) rotate(var(--a)) translateY(-20.5px) scale(1.9)}
-#msgBtn .ringHour{bottom:4px}
+#msgBtn .ringHour{bottom:5px;font-size:7px}
 #searchPill{height:54px;border-radius:27px;padding:0 8px 0 6px}
 #miniCover{width:36px;height:36px}
 #miniProg{left:86px;right:80px;bottom:4px}
@@ -2656,7 +2656,9 @@ body.no-glass #quickBar .qseg button.on{background:var(--chip)}
 /* 微信式输入栏:圆钮44/胶囊高44,笑脸两态同尺寸同高 */
 #inputBar.wxBar{background:none!important;border:0!important;box-shadow:none!important;
  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
- padding:0;gap:8px;align-items:center}
+ padding:0;gap:8px;align-items:center;width:calc(100% - 24px);
+ max-width:calc(100% - 24px);min-width:0;box-sizing:border-box;
+ clip-path:none;-webkit-clip-path:none;overflow:visible}
 body.kb-open #inputBar.wxBar{margin:8px 12px 8px;padding:0}
 body.wx-panel #inputBar.wxBar{margin-bottom:8px}
 .wxCirc,#wxCapsule{background:var(--mat);border:.5px solid var(--mat-brd);
@@ -2668,16 +2670,18 @@ body.liquid .wxCirc,body.liquid #wxCapsule{background:var(--lq);border:.5px soli
  backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri))}
 body.no-glass .wxCirc,body.no-glass #wxCapsule{background:var(--card);
  -webkit-backdrop-filter:none;backdrop-filter:none}
-.wxCirc{width:44px;height:44px;min-width:44px;border-radius:50%;display:grid;place-items:center;flex:none;cursor:pointer}
+.wxCirc{width:44px;height:44px;min-width:44px;border-radius:50%;display:grid;place-items:center;flex:0 0 44px;cursor:pointer}
+#inputBar.wxBar #sendBtn{width:44px;height:44px;min-width:44px;flex:0 0 44px}
 .wxCirc svg,#wxCapsule svg{width:26px;height:26px;display:block}
-#wxCapsule{flex:1;min-width:0;min-height:44px;border-radius:22px;display:flex;align-items:center;
+#wxCapsule{flex:1 1 0;min-width:0;min-height:44px;border-radius:22px;display:flex;align-items:center;
  padding:0 6px 0 14px;position:relative;cursor:pointer}
 #wxCapsule #chatInput{flex:1;min-width:0;padding:10px 0;font-size:16px;line-height:1.35}
 #wxHint{position:absolute;left:0;right:44px;top:50%;transform:translateY(-50%);text-align:center;
  font-size:16px;color:var(--sub);pointer-events:none;white-space:nowrap}
 #wxHint.voice{color:var(--ink);font-weight:600;right:0}
 #wxHint svg{display:inline-block;width:20px;height:20px;vertical-align:-4px;margin-right:4px}
-.wxInBtn{width:36px;height:44px;flex:none;display:grid;place-items:center;background:none;border:0;color:var(--ink);cursor:pointer;padding:0}
+.wxInBtn{width:36px;height:44px;flex:none;display:grid;place-items:center;background:none!important;border:0!important;box-shadow:none!important;color:var(--ink);cursor:pointer;padding:0}
+body.liquid #inputBar.wxBar .wxInBtn{background:none!important;border:0!important;box-shadow:none!important}
 .wxHide{display:none!important}
 #inputBar.wxBar #sendBtn{display:none}
 #inputBar.wxBar #sendBtn.wxShow{display:grid}
@@ -12133,7 +12137,10 @@ function report(){
    if(live&&live.getBoundingClientRect().width>=20)el=live;}
   if(!el&&ai.key==="muse"&&!overlayOpen()){
    const top=$("#topAvaBtn");const scr=document.querySelector(".screen.on");
-   el=(scr&&scr.id==="scr-chat"&&top&&top.offsetParent)?top:$("#centerAvaWrap");}}
+   el=(scr&&scr.id==="scr-chat"&&top&&top.offsetParent)?top:$("#centerAvaWrap");
+   /* 键盘弹起 Dock 已滑出隐藏,原生头像层不能再锚 Dock 中央悬空露出 */
+   if(el&&el.id==="centerAvaWrap"&&(document.body.classList.contains("kb-open")||
+     parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--kb"))>80))el=null;}}
  if(!el){lastEl=null;cur=null;from=null;
   if(last!=="off"){last="off";bridge({action:"museAvatar",visible:0},{quiet:true});}return;}
  const r=el.getBoundingClientRect();
