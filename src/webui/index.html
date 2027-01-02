@@ -703,8 +703,9 @@ body.kb-open #kbDownBtn{width:36px;opacity:1;transform:none;pointer-events:auto;
 .codeInputRow button{flex:none;font-size:12.5px;font-weight:700;padding:8px 14px;
   border-radius:999px;background:var(--acc);color:var(--on-acc)}
 .codeFrame{width:100%;height:0;border:0;display:block;background:#fff;border-radius:12px;
+  clip-path:inset(0 round 12px);-webkit-clip-path:inset(0 round 12px);
   transition:height .42s var(--dawn-tide)}
-.codeFrame.show{height:260px;margin-top:8px}
+.codeFrame.show{height:260px;max-height:125lvh;margin-top:8px}
 /* 模拟器展开界面:遮罩淡入+手机框 gooey 展开,关闭逆动画后才移除 */
 #codeSim{position:fixed;inset:0;z-index:95;display:flex;flex-direction:column;
   background:rgba(14,16,18,.52);opacity:0;transition:opacity .32s ease;
@@ -2797,22 +2798,26 @@ html[data-theme="white"] body.no-glass .row .ric,html[data-theme="white"] body.n
 #inputBar.wxLongR #wxCapsule{transform:scale(1.02,.94)}
 #inputBar.wxLongC #wxCapsule{transform:scale(1.03,.93)}
 #inputBar.wxLongC .wxCirc{transform:scale(.94)}
-#emojiBar{flex:none;display:none;margin:0 12px 0;overflow:hidden;border-radius:26px;
- padding:14px;max-height:282px;overflow-y:auto;position:relative;z-index:4}
+#emojiBar{flex:none;display:none;margin:0 12px 0;border-radius:26px;
+ padding:8px;max-height:calc(100lvh - var(--sat) - 180px);overflow-y:auto;
+ overscroll-behavior:contain;-webkit-overflow-scrolling:touch;position:relative;z-index:4}
 #emojiBar.show{display:block} /* 固定输入栏上方,transform/opacity 展开收回 */
 #inputBar.wxBar{transition:none}
 body.wx-switching .wxCirc,body.wx-switching #wxCapsule{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 #scr-chat.on>#quickBar,#scr-chat.on>#trayBar,#scr-chat.on>#inputBar,#scr-chat.on>#emojiBar{animation:none}
-#emojiBar .codeResHead{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+#emojiBar .codeResHead{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 8px 0}
 #emojiBar .codeResHead b{font-size:16px;color:var(--ink)}
 #emojiBar .codeResLang{font-size:12px;font-weight:700;color:var(--acc);background:color-mix(in srgb,var(--acc) 16%,transparent);border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);border-radius:999px;padding:3px 10px}
 #emojiBar .codeResHead .sp{flex:1}
 #emojiBar .codeResRun{border:0;cursor:pointer;border-radius:999px;padding:7px 14px;font-weight:700;color:var(--on-acc);background:color-mix(in srgb,var(--acc) 88%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.55)}
-#emojiBar .codeResBody{border-radius:18px;padding:12px;background:color-mix(in srgb,var(--acc) 8%,transparent);border:1px solid color-mix(in srgb,var(--acc) 22%,transparent);max-height:190px;overflow-y:auto}
-#emojiBar .codeResLog{font-family:ui-monospace,Menlo,monospace;font-size:13px;line-height:1.55;color:var(--ink);white-space:pre-wrap;word-break:break-word}
+/* 高度自适应:内容区不设固定上限、不内滚,随日志/预览自然伸缩;
+   面板到视口上限才整体滚动。圆角同心链:面板26-内距8=内容18,
+   内容18-内距6=预览12,预览再 clip-path 裁圆角不露方边/白边 */
+#emojiBar .codeResBody{border-radius:18px;padding:6px;background:color-mix(in srgb,var(--acc) 8%,transparent);border:1px solid color-mix(in srgb,var(--acc) 22%,transparent);overflow:hidden}
+#emojiBar .codeResLog{font-family:ui-monospace,Menlo,monospace;font-size:13px;line-height:1.55;color:var(--ink);white-space:pre-wrap;word-break:break-word;padding:6px 8px 2px}
 #emojiBar .codeResLog .lg-err{color:#e5484d}#emojiBar .codeResLog .lg-warn{color:#d97706}
 #emojiBar .codeResLog .lg-sys{color:var(--muted)}#emojiBar .codeResLog .lg-ret{color:var(--acc);font-weight:700}
-#emojiBar .codeResFrame{display:none;width:100%;height:150px;border:0;border-radius:14px;background:#fff;margin-top:10px}
+#emojiBar .codeResFrame{display:none;width:100%;height:260px;max-height:125lvh;border:0;border-radius:12px;clip-path:inset(0 round 12px);-webkit-clip-path:inset(0 round 12px);background:#fff;margin-top:6px;transition:height .35s var(--dawn-tide)}
 #emojiBar .codeResFrame.show{display:block}
 #emojiBar .codeResEmpty{text-align:center;color:var(--muted);padding:26px 10px;font-size:14px;line-height:1.7}
 /* 录音全屏最终版(照微信布局学形、材质换液态玻璃跟随主题):
@@ -3031,7 +3036,12 @@ body.kb-open #chatFloat #inputBar.wxBar{margin:8px 12px}
 body.liquid #chatFloat #quickBar,body.liquid #chatFloat #emojiBar{
  -webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5)}
 #chatFloat #quickBar.closing,#chatFloat #emojiBar.closing{pointer-events:none}
-#chatFloat #emojiBar{max-height:min(282px,calc(100lvh - var(--sat) - max(calc(84px + var(--sab)*.32),var(--floatkb,0px)) - 84px))}
+/* 代码面板向上自适应生长:底边锚定输入栏上方(bottom:100%),
+   高度随内容伸缩但顶部不得越过顶部头像下沿。CSS 先按常规
+   输入栏高兜底限高(顶边不高于 sat+64,头像下沿约 sat+48);
+   JS syncCodePanelMax 再按实测头像/输入栏位置收紧,输入栏
+   变高/托盘出现/键盘变化时同样不越界、不挡输入栏,超高内滚 */
+#chatFloat #emojiBar{max-height:calc(100lvh - var(--sat) - max(calc(84px + var(--sab)*.32),var(--floatkb,0px)) - 124px)}
 #quickGrid.qkIn .qk{animation:none} /* 面板整体动画,不再逐磁贴起层重绘 */
 /* 聊天页 sheet/抽屉同样止于输入栏上方,不盖输入栏与 Dock;
    sheet 改小位移淡入,不再从屏底穿过输入栏/Dock 上滑 */
@@ -4002,7 +4012,7 @@ const MAIN_TABS=new Set(TABS.map(t=>t.id));
 const SCREEN_TITLE={home:"工作台",idlib:"ID库",chat:"Chat",packs:"图标包",mine:"我的",...SUBPAGE};
 const FALLBACK_PARENT={maintain:"home",pending:"home",
   packicons:"packs",notify:"home",compress:"maintain",desktop:"packs",
-  wallpaper:"maintain",
+  wallpaper:"mine",
   dlmgr:"maintain",localmusic:"home"};
 const navStack=[]; /* [{id,scroll}] 来源屏栈，栈顶为上一层 */
 const isMain=id=>MAIN_TABS.has(id);
@@ -5034,7 +5044,6 @@ function renderPacks(){
       ${rowHTML("link","var(--acc-l)","手动绑定图标","在当前包里选图标，再选要绑定的应用",'data-act="bind"')}
       ${rowHTML("wand","var(--acc)","AI 设计缺失图标","用当前 AI 补齐没有的图标",'data-act="aidesign"')}
       ${rowHTML("eye","var(--acc-d)","桌面预览","预览当前包图标排到桌面上的效果",'data-act="desktop"')}
-      ${rowHTML("image","var(--acc)","壁纸库",`当前「${curWall().name}」· ${WALLPREF.appBg?"App 背景已开":"换壁纸并同步桌面预览"}`,'data-act="wallpaper"')}
       ${rowHTML("sliders","var(--acc-l)","匹配范围",
         PACKMGMT.scopeAll==null?"正在读取当前范围…"
         :PACKMGMT.scopeAll?"当前：全部包":"当前：只当前包",'data-act="scope"')}
@@ -5986,7 +5995,6 @@ function renderSub(id){
       <div class="sec-t">发现</div><div class="card rows">
       ${rowHTML("star","var(--acc-d)","每日推荐","点按打开",'data-tool="daily"')}
       ${rowHTML("spark","color-mix(in srgb,var(--acc) 66%,#000)","AI 设计图标","描述一句话生成图标",'data-tool="aidesign"')}
-      ${rowHTML("image","var(--acc)","壁纸库",`当前「${curWall().name}」· ${WALLPREF.appBg?"App 背景已开":"内置渐变与自定义图片，点选即换"}`,'data-tool="wallpaper"')}
       ${rowHTML("eye","var(--acc-l)","桌面预览","预览图标排到桌面上的效果",'data-tool="desktop"')}
       </div>
       <div class="sec-t" data-sec="危险" style="color:var(--danger)">危险操作</div><div class="card rows">
@@ -7790,8 +7798,8 @@ function renderMine(){
     <span>${curVersionLabel()}</span></span>
     <button class="btn" data-mine="login" style="padding:9px 16px">账号</button>
   </div>
-  <div class="sec-t" data-sec="外观">主题色</div>
-  <div class="card"><div class="swatches">
+  <div class="sec-t" data-sec="外观">外观</div>
+  <div class="card"><div class="animLab">主题色</div><div class="swatches">
     ${THEMES.map((t,i)=>`<button class="swatch ${i===9?"swatchWhite ":""}${!state.customColor&&i===state.theme?"on":""}" data-theme="${i}"
       style="--c:${i===9?"#8e8e93":t[1]};background:linear-gradient(145deg,color-mix(in srgb,${t[1]} 75%,#fff),${t[1]})"
       aria-label="${t[0]}主题"></button>`).join("")}
@@ -7800,12 +7808,14 @@ function renderMine(){
   </div><p style="margin:11px 2px 0;font-size:12.5px;color:var(--sub)">
     当前：<span id="themeName">${state.customColor?"自定义 "+esc(state.customColor):THEMES[state.theme][0]}</span> · 点选实时换色，彩虹圆为自定义颜色</p>
   <button class="btn" id="themeReset" style="margin-top:12px;width:100%">恢复默认（白色 · 跟随系统）</button></div>
-  <div class="sec-t">深浅模式</div>
-  <div class="card"><div class="seg" id="modeSeg">
+  <div class="card" style="margin-top:12px"><div class="animLab">深浅模式</div><div class="seg" id="modeSeg">
     ${[["light","浅色"],["dark","深色"],["system","跟随系统"]].map(m=>
       `<button data-mode="${m[0]}" class="${state.mode===m[0]?"on":""}">${m[1]}</button>`).join("")}
   </div></div>
-  <div class="sec-t">液态玻璃</div>
+  <div class="card rows" style="margin-top:12px">
+    ${rowHTML("image","var(--acc)","壁纸库",`当前「${curWall().name}」· ${WALLPREF.appBg?"App 背景已开":"内置渐变与自定义图片，点选即换"}`,'data-mine="wallpaper"')}
+  </div>
+  <div class="sec-t">效果与动画</div>
   <div class="card rows"><button class="row" id="glassRow">
     <span class="ric" style="--c:var(--acc-d)">${ic("spark",18)}</span>
     <span class="rm"><b>液态玻璃效果</b><span>开：全局 iOS26 系统级液态玻璃，强度跟随系统设置同步；关：普通半透明材质</span></span>
@@ -7821,8 +7831,7 @@ function renderMine(){
       <span style="font-size:12px;color:var(--sub)">色调</span></span></span>
     <button class="miniBtn${state.glassFollow?" on":""}" id="glassFollowBtn">跟随系统</button>
     </div></div>
-  <div class="sec-t">气泡与文字动画</div>
-  <div class="card">
+  <div class="card" style="margin-top:12px">
     <div class="animLab">气泡入场</div>
     <div class="seg" id="bubbleAnimSeg">
       ${[["liquid","A 液态展开"],["pop","B 轻弹入场"],["fade","C 淡入上浮"]].map(m=>
@@ -7839,8 +7848,7 @@ function renderMine(){
     </button>
     <p style="margin:11px 2px 0;font-size:12.5px;color:var(--sub)">两组可任意组合，选完立即保存；历史消息不重播，系统减弱动态开启时自动改为淡入。</p>
   </div>
-  <div class="sec-t">消息音效</div>
-  <div class="card rows"><button class="row" id="chatSoundRow">
+  <div class="card rows" style="margin-top:12px"><button class="row" id="chatSoundRow">
     <span class="ric" style="--c:var(--acc-d)">${ic("bell",18)}</span>
     <span class="rm"><b>发送 / 接收音效</b><span>iOS 系统消息音；发送成功与回复完成时各响一次，静音时不响</span></span>
     <span class="sw${state.chatSound?" on":""}" id="chatSoundSw"></span></button></div>
@@ -7917,6 +7925,7 @@ function renderMine(){
     else if(m==="messages")go("notify");
     else if(m==="onlineupdate")openOnlineUpdate();
     else if(m==="dlmgr")go("dlmgr");
+    else if(m==="wallpaper")go("wallpaper");
     else if(m==="login")openAccountSheet();
     else if(m==="uploadlog")openLogSheet();
     else if(m==="licenses")openLicensesSheet();
@@ -8159,7 +8168,28 @@ const reducedMotion=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
    (show+height auto+opacity/transform 清除),防面板停在 height:0/
    opacity:0 而 expandOpen=true,下次点＋变关闭、看起来打不开 */
 let quickGen=0;
+/* 代码面板限高实测:底边锚定输入栏上方向上生长,顶边不得
+   高于顶部头像最低部。头像下沿取左 AI/中唱片/右胶囊三者
+   rect.bottom 最大值;面板底边取 settled 位置(扣除展开动画
+   translateY,scale 原点在底边不影响底边)。maxHeight=
+   底边-头像下沿-8 间距,内容超高时面板内滚动,输入栏不动 */
+function syncCodePanelMax(){
+  const eb=$("#emojiBar");
+  if(!eb||!eb.classList.contains("show"))return;
+  let avatarBottom=0;
+  ["#aiSwitch","#chatMusicBtn","#chatHead .headR"].forEach(sel=>{
+    const el=$(sel);
+    if(el)avatarBottom=Math.max(avatarBottom,el.getBoundingClientRect().bottom);});
+  if(!avatarBottom)return;
+  let ty=0;
+  try{const m=new DOMMatrixReadOnly(getComputedStyle(eb).transform);
+    if(isFinite(m.m42))ty=m.m42;}catch(e){}
+  const settledBottom=eb.getBoundingClientRect().bottom-ty;
+  const maxH=Math.floor(settledBottom-avatarBottom-8);
+  if(maxH>0)eb.style.maxHeight=maxH+"px";
+}
 function syncPanelSpace(){
+  syncCodePanelMax();
   const qb=$("#quickBar"),eb=$("#emojiBar");
   const h=Math.max(
     qb&&qb.classList.contains("show")&&!qb.classList.contains("closing")?qb.offsetHeight:0,
@@ -8168,6 +8198,7 @@ function syncPanelSpace(){
   if(h&&typeof followMsgs!=="undefined"&&followMsgs)
     requestAnimationFrame(()=>{try{pinMsgsBottom()}catch(e){}});
 }
+addEventListener("resize",()=>requestAnimationFrame(syncPanelSpace));
 function quickSettle(qb,gen){
   if(gen!==quickGen)return;
   /* 终态双向强制:show 必须与 expandOpen 一致。旧版只在开时补
@@ -8513,14 +8544,25 @@ function wxCodePanelRender(){
   const card=wxLatestCodeCard();
   const srcLog=card?card.querySelector(".codeLog"):null;
   const has=!!(srcLog&&srcLog.children.length);
-  empty.hidden=has;log.innerHTML=has?srcLog.innerHTML:"";
+  empty.hidden=has;log.hidden=!has;log.innerHTML=has?srcLog.innerHTML:"";
   if(lang){lang.hidden=!card;lang.textContent=card?(card.querySelector(".cl")?.textContent||""):"";}
   if(run){run.hidden=!card;run.textContent=has?"▶ 重新运行":"▶ 运行";}
   if(frame){const sf=card?card.querySelector(".codeFrame"):null;
     const show=!!(sf&&sf.classList.contains("show")&&sf.getAttribute("srcdoc"));
     frame.classList.toggle("show",show);
-    if(show&&frame.getAttribute("srcdoc")!==sf.getAttribute("srcdoc"))frame.srcdoc=sf.getAttribute("srcdoc");
-    if(!show)frame.removeAttribute("srcdoc");}
+    if(show){const src=sf.getAttribute("srcdoc");
+      if(frame.dataset.src!==src){frame.dataset.src=src;
+        /* 面板预览换独立令牌,只收高度回传(sizeOnly),
+           日志仍以代码卡为准,不重复记、不误停卡片运行 */
+        if(frame.dataset.tok&&typeof CODE_RUNS!=="undefined")CODE_RUNS.delete(frame.dataset.tok);
+        const tok="p"+(++codeSeq)+"-"+Date.now();frame.dataset.tok=tok;
+        if(typeof CODE_RUNS!=="undefined")CODE_RUNS.set(tok,{frame,log,sizeOnly:true,done:false});
+        frame.style.height="";
+        frame.srcdoc=src.replace(/const __tok="[^"]*";/,
+          "const __tok="+JSON.stringify(tok)+";");}}
+    else{if(frame.dataset.tok&&typeof CODE_RUNS!=="undefined")CODE_RUNS.delete(frame.dataset.tok);
+      frame.dataset.tok="";frame.dataset.src="";frame.style.height="";
+      frame.removeAttribute("srcdoc");}}
 }
 function wxEmojiAnim(show){
   const eb=$("#emojiBar");if(!eb)return;
@@ -9294,7 +9336,17 @@ console.error=(...a)=>__send("err",a.map(__fmt).join(" "));
 addEventListener("error",e=>__send("err",(e.message||"脚本错误")+
   (e.lineno?" (第 "+e.lineno+" 行)":"")));
 addEventListener("unhandledrejection",e=>__send("err","未处理拒绝: "+__fmt(e.reason)));
-new MutationObserver(()=>__send("dom","")).observe(document.documentElement,
+/* 内容高度回传:宿主据此自适应 iframe 高度,预览完整显示不截断 */
+const __size=()=>{try{const b=document.body,e=document.documentElement;
+  const h=Math.max(b?b.scrollHeight:0,b?b.offsetHeight:0,e?e.scrollHeight:0);
+  if(h>0)__send("size",Math.ceil(h));}catch(_){}};
+let __sizeQ=false;
+const __queueSize=()=>{if(__sizeQ)return;__sizeQ=true;
+  requestAnimationFrame(()=>{__sizeQ=false;__size();});};
+addEventListener("load",__queueSize,true);
+addEventListener("resize",__queueSize);
+[50,300,800].forEach(t=>setTimeout(__queueSize,t));
+new MutationObserver(()=>{__send("dom","");__queueSize();}).observe(document.documentElement,
   {childList:true,subtree:true,attributes:true});
 <\/script>`;
 function codeSrcdoc(lang,code,token){
@@ -9339,6 +9391,15 @@ addEventListener("message",e=>{
   const d=e.data;if(!d||typeof d!=="object"||!d.__code)return;
   const run=CODE_RUNS.get(d.__code);
   if(!run||e.source!==run.frame.contentWindow)return;
+  if(d.kind==="size"){const h=parseFloat(d.text);
+    if(isFinite(h)&&h>0){const cap=Math.max(220,Math.min(1200,innerHeight*1.25));
+      const nh=Math.round(Math.min(Math.max(h,80),cap));
+      if(Math.abs((parseFloat(run.frame.style.height)||0)-nh)>2){
+        run.frame.style.height=nh+"px";
+        if(run.frame.id==="codeResFrame"&&typeof syncPanelSpace==="function")
+          requestAnimationFrame(syncPanelSpace);}}
+    return;}
+  if(run.sizeOnly)return;
   if(d.kind==="dom"){run.onDom&&run.onDom();return;}
   if(d.kind==="done"){run.finish();return;}
   codeLogLine(run.log,d.kind,d.text);
