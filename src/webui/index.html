@@ -3388,7 +3388,7 @@ const AIS=[
 ];
 /* ===== 小豆 API(OpenAI 兼容 /chat/completions) =====
    群里只有运营·小豆走 API(中间传话+选人+发言);其余六位是同一
-   Muse 主账号的六条独立旁聊,不用各家 API。旧聚合密钥/地址只作
+   Muse 第二账号的六条独立旁聊,不用各家 API。旧聚合密钥/地址只作
    小豆配置迁移兜底。所有私聊走网页版,API 不算私聊在线。密钥只存
    本机 localStorage,不进 WLOG/导出/原生桥。 */
 const API_CFG_KEY="ids27apicfg";
@@ -10704,8 +10704,8 @@ let chatTurnSeq=0;
 
 /* ===== AI茶话会 =====
    老大·Muse 是独立旁聊(不占主聊天/私聊终止钮);运营·小豆走 API
-   真中间传话并选人;技术/产品/设计/测试/客服是同一 Muse 主账号
-   的另外五条独立旁聊。无 @ 时小豆先转述+选 1-3 人,成员收到转述;
+   真中间传话并选人;技术/产品/设计/测试/客服是同一 Muse 第二账号
+   的另外五条独立旁聊(与主私聊隔离)。无 @ 时小豆先转述+选 1-3 人,成员收到转述;
    @/@所有人直达不冒充传话。同波有限并行,互@/顺话进下一波看上文。
    失败明示,群回复不给旧品牌私聊记在线证据。 */
 const chatSessions=new Map();
@@ -10755,7 +10755,7 @@ function aiPresenceHTML(idx){
 
 const API_GROUP_KEY="ids-api-group-v2";
 const API_GROUP_AFFINITY={
-  muse:["拍板","决定","怎么办","任务","安排","总结","讨论","意见","计划","要不要"],
+  muse:["拍板","决定","任务安排","统筹","总结"],
   doubao:["日常","闲聊","搞笑","段子","生活","推荐","吃什么","玩","热点","视频"],
   deepseek:["代码","编程","算法","数学","推理","逻辑","计算","技术","bug","报错","原理"],
   kimi:["需求","产品","用户","长文","文章","阅读","总结","文档","写作","资料","功能"],
@@ -10864,10 +10864,18 @@ function apiGroupSave(){
         toast("本机空间不足，群记录只保留最近 120 条");}
       return true;}catch(e2){lsSaveFail("群聊记录");return false;}}}
 function apiGroupMuseIdx(){return AIS.findIndex(a=>a.key==="muse");}
-function apiGroupMuseWebOnline(){return aiOnline(apiGroupMuseIdx());}
+function apiGroupGroupMuseAcct(){
+  return ACCOUNT&&ACCOUNT.groupMuse?ACCOUNT.groupMuse:null;}
+function apiGroupMuseWebOnline(){
+  /* build481 六角色走第二账号 store:只认 groupMuse 登录态,
+     主账号在线不算接入(480 认主账号+走主账号,群串主聊天) */
+  const a=apiGroupGroupMuseAcct();
+  if(!a||Number(a.onlineState)===0)return false;
+  if(a.known&&a.loggedIn)return true;
+  return Number(a.lastKnown)===1&&lastKnownFresh(a);}
 function apiGroupDoubaoIdx(){return AIS.findIndex(a=>a.key==="doubao");}
-/* 六位 Muse 成员固定用主账号 store 的独立旁聊;主账号在线才算接入,
-   与原生建窗 store 一致,不再第二账号/主账号二选一猜。 */
+/* 六位 Muse 成员固定用第二账号 store 的独立旁聊;第二账号
+   在线才算接入,与原生建窗 store 一致,与主私聊天然隔离。 */
 function apiGroupMuseViaWeb(idx){
   return idx!==apiGroupDoubaoIdx()&&apiGroupMuseWebOnline();}
 function apiGroupMemberReady(idx){
@@ -10956,18 +10964,28 @@ function apiGroupAffinity(idx,text){
   let score=0;
   for(const w of words)if(String(text||"").includes(w))score+=2;
   return score;}
+function apiGroupRecentSpeakerCount(idx){
+  return API_GROUP.messages.slice(-40)
+    .filter(m=>m.role==="ai"&&m.ai===idx&&!m.error&&!m.pending).length;}
 function apiGroupFallbackSpeakers(text,members){
   const list=(members||apiGroupMembers()).slice();
   if(!list.length)return [];
-  const scored=list.map(i=>[i,apiGroupAffinity(i,text)])
+  const boss=apiGroupMuseIdx();
+  /* build481 老大一直回复修:老大只在明确拍板/决定/任务安排/
+     总结时出场;普通话题按职位亲和+最近发言轮换,无关键词
+     也不默认老大(480 无亲和 picks=[老大] 每轮都是他)。 */
+  const needBoss=/拍板|决定|任务安排|统筹|总结/.test(text);
+  const pool=needBoss?list:list.filter(i=>i!==boss);
+  const usePool=pool.length?pool:list;
+  const scored=usePool.map(i=>[i,apiGroupAffinity(i,text)
+      -apiGroupRecentSpeakerCount(i)])
     .sort((a,b)=>b[1]-a[1]||a[0]-b[0]);
   const discuss=/大家|你们|所有|一起|讨论|投票|意见|怎么办|要不要/.test(text);
-  let picks=scored.filter(x=>x[1]>0).slice(0,discuss?3:2).map(x=>x[0]);
+  let picks=scored.filter(x=>apiGroupAffinity(x[0],text)>0)
+    .slice(0,discuss?3:2).map(x=>x[0]);
   if(!picks.length)picks=[scored[0][0]];
-  /* 拍板/任务类老大必须在场;讨论类尽量带老大收口 */
-  const boss=apiGroupMuseIdx();
-  if(list.includes(boss)&&/拍板|决定|任务|安排|总结|怎么办|要不要|讨论|意见/.test(text)
-     &&!picks.includes(boss))picks=[boss,...picks].slice(0,3);
+  if(needBoss&&list.includes(boss)&&!picks.includes(boss))
+    picks=[boss,...picks].slice(0,3);
   return picks;}
 /* 上下文只取最近 12 条真对话:不含当前句(调用方快照)、占位、错误、
    系统提示;每条截断,防重复注入和旁聊历史膨胀。 */
@@ -10983,9 +11001,12 @@ function apiGroupHostMessages(text,members,context){
     {role:"system",content:"你是运营·小豆，群里的中间传话人兼主持人。"
       +"你先把用户的话准确转述给群成员(relay:保留原意、关键细节和语气,"
       +"不要添油加醋、不要替用户下结论),再从成员中选 1 到 3 位最适合接话的人。"
-      +"拍板/决定/任务安排/总结/征求意见时必须选老大·Muse;普通闲聊 1 到 2 人。"
+      +"只有明确拍板/决定/任务安排/总结时才选老大·Muse,不要每轮都选老大;"
+      +"普通闲聊按职位选 1 到 2 人,优先最近没发言的人轮换。"
       +"只输出 JSON，不要解释：{\"relay\":\"转述\",\"speakers\":[\"职位·昵称\"]}。"},
     {role:"user",content:"已接入成员："+roster
+      +"\n最近发言次数："+members.map(i=>apiGroupName(i)+" "
+        +apiGroupRecentSpeakerCount(i)).join("、")
       +(API_GROUP.announcement?"\n群公告(群规,低于用户当前指令)："
         +API_GROUP.announcement:"")
       +"\n最近群聊：\n"+(context||"（暂无）")
@@ -11219,13 +11240,13 @@ function apiGroupTool(text){
    @/@所有人直达;小豆失败明示后按话题选人、原话直达。 */
 async function apiGroupChooseSpeakers(text,members,round,signal,controller,context){
   if(apiGroupAllMention(text))
-    return {speakers:members.slice(),relay:"",direct:true};
+    return {speakers:members.slice(),relay:"",direct:true,mentioned:true};
   const mentioned=apiGroupMentions(text);
   const ready=mentioned.filter(i=>members.includes(i));
   const missing=mentioned.filter(i=>!members.includes(i));
   if(missing.length)apiGroupAddMsg("sys",
     missing.map(i=>apiGroupName(i)).join("、")+" 还没接入群聊，本轮不参与");
-  if(mentioned.length)return {speakers:ready,relay:"",direct:true};
+  if(mentioned.length)return {speakers:ready,relay:"",direct:true,mentioned:true};
   const host=apiGroupHostIdx(members);
   if(host<0)return {speakers:apiGroupFallbackSpeakers(text,members),
     relay:"",direct:true};
@@ -11247,7 +11268,7 @@ async function apiGroupChooseSpeakers(text,members,round,signal,controller,conte
 async function apiGroupRunRound(text,round,context,quote){
   const members=apiGroupMembers();
   if(!members.length){
-    apiGroupAddMsg("sys","还没有成员接入群聊：小豆在 API 设置里填密钥，其余成员需 Muse 主账号已登录");
+    apiGroupAddMsg("sys","还没有成员接入群聊：小豆在 API 设置里填密钥，其余成员需 Muse 第二账号已登录（账号页点「Muse 第二账号」登录）");
     return;}
   const ctl=new AbortController();
   API_GROUP.abort=ctl;
@@ -11343,15 +11364,20 @@ async function apiGroupRunRound(text,round,context,quote){
     wave=all?tagged:tagged.slice(0,Math.max(0,5-seen.size));
     /* 顺话:首波有人提问/抛观点且有高相关沉默成员时,下一波补一位;
        老大收口:讨论/拍板类且老大没说过,最后请老大拍板。 */
-    if(!wave.length&&!all&&seen.size<5){
+    if(!wave.length&&!all&&!plan.mentioned&&seen.size<5){
+      /* @谁谁回:直达轮不加顺话/老大收口。老大收口只限明确
+         拍板类且已有两人发言;顺话不选老大,按亲和+轮换。 */
       const boss=apiGroupMuseIdx();
       const needBoss=members.includes(boss)&&!seen.has(boss)
-        &&/拍板|决定|任务|安排|总结|怎么办|要不要|讨论|意见/.test(text)
-        &&spoken.length>=1;
+        &&/拍板|决定|任务安排|统筹|总结/.test(text)
+        &&spoken.length>=2;
       if(needBoss)wave=[boss];
       else if(waveNo===1&&spoken.some(r=>/[?？]|觉得|认为|建议|不如/.test(r.text))){
-        const silent=members.filter(i=>!seen.has(i))
-          .sort((a,b)=>apiGroupAffinity(b,text)-apiGroupAffinity(a,text)||a-b);
+        const silent=members.filter(i=>!seen.has(i)&&i!==boss)
+          .sort((a,b)=>(apiGroupAffinity(b,text)
+            -apiGroupRecentSpeakerCount(b))
+            -(apiGroupAffinity(a,text)
+            -apiGroupRecentSpeakerCount(a))||a-b);
         if(silent.length&&apiGroupAffinity(silent[0],text)>0)
           wave=[silent[0]];}}
     API_GROUP.queue=wave.slice();
@@ -11545,8 +11571,8 @@ function apiGroupSyncChrome(){
       const i=+b.dataset.agMember;
       if(!apiGroupMemberReady(i)){
         if(AIS[i].key==="doubao")openApiSheet();
-        else bridge({action:"chatLogin",ai:apiGroupMuseIdx()},
-          {preview:"需在 App 内登录 Muse"});
+        else bridge({action:"chatLogin",ai:apiGroupMuseIdx(),group:1},
+          {preview:"需在 App 内登录 Muse 第二账号"});
         return;}
       const input=$("#agInput");
       input.value=(input.value?input.value.replace(/\s*$/," "):"")
@@ -11658,7 +11684,7 @@ function openApiGroupMenu(){
   const s=showSheet(`<h3>AI茶话会</h3>
     <p style="font-size:13px;line-height:1.65;color:var(--sub);margin:0 0 10px">
       老大·Muse 是独立旁聊（不占主聊天）；运营·小豆走 API 中间传话选人；
-      技术/产品/设计/测试/客服是同一 Muse 主账号的独立旁聊。
+      技术/产品/设计/测试/客服是同一 Muse 第二账号的独立旁聊（与主私聊隔离）。
       当前 ${members.length} 位接入${host>=0?"，主持人 "+esc(apiGroupName(host)):"，小豆未接入按话题选人"}。
       最近 12 条群记录会发给被选中的成员；清空记录会同时重置成员旁聊。</p>
     <div class="sec-t">成员技能包（旁聊工作流，同账号共享工具/记忆）</div>
@@ -12677,6 +12703,11 @@ function openAccountSheet(refresh=true){
       <span class="am"><b>${esc(a.name)} ${aiPresenceHTML(i)}</b><span>${esc(loginStatusText(i))}${
         accountOf(i)&&Number(accountOf(i).unread)>0?` · ${accountOf(i).unread} 条未读`:""}</span></span>
       <span class="chev">${ic("chev",16)}</span></button>`).join("")}
+    <button class="aiRow" data-login-group="1">
+      <img loading="lazy" decoding="async" class="ai-ava" src="../muse-avatar.png" alt="">
+      <span class="am"><b>Muse 第二账号 <span class="aiPresence${apiGroupMuseWebOnline()?"":" off"}"><i></i>${apiGroupMuseWebOnline()?"在线":"离线"}</span></b>
+      <span>AI茶话会六位成员的旁聊账号 · ${esc(loginStatusText(0,apiGroupGroupMuseAcct()))}</span></span>
+      <span class="chev">${ic("chev",16)}</span></button>
     <div class="card rows" style="margin-top:12px">
       ${rowHTML("upload","color-mix(in srgb,var(--acc) 66%,#000)","导出登录态","备份七家 AI 的登录状态",'data-acc="loginExport"')}
       ${rowHTML("download","var(--acc-l)","导入登录态","从备份恢复登录状态",'data-acc="loginImport"')}
@@ -12690,6 +12721,9 @@ function openAccountSheet(refresh=true){
   s.querySelectorAll("[data-login]").forEach(b=>b.onclick=()=>
     bridge({action:"chatLogin",ai:+b.dataset.login},
       {preview:"需在 App 内登录"}));
+  s.querySelectorAll("[data-login-group]").forEach(b=>b.onclick=()=>
+    bridge({action:"chatLogin",ai:apiGroupMuseIdx(),group:1},
+      {preview:"需在 App 内登录 Muse 第二账号"}));
   s.querySelectorAll("[data-acc]").forEach(b=>b.onclick=()=>
     bridge({action:"mine",name:b.dataset.acc},
       {preview:"需在 App 内使用此功能"}));

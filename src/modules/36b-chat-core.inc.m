@@ -117,11 +117,13 @@ static id_t daVCEnsure(int idx) {
         if (respondsTo(regCls, "groupMuseProvider"))
             provider = m0(regCls, "groupMuseProvider");
     } else if (idx >= 8) {
-        /* Muse 多角色窗口:固定主账号 store(老大独立旁聊+五职位
-           旁聊),与网页在线判定同口径;不再第二账号/主账号二选一。 */
+        /* Muse 多角色窗口:固定第二账号 store(老大独立旁聊+五职位
+           旁聊),与主私聊 cookie/会话天然隔离;网页在线判定认
+           groupMuse(第二账号),同口径。build481:480 走主账号
+           且旁聊没切成,群派活串进主聊天。 */
         static const char *roleKeys[6] = { "deepseek", "kimi", "gemini",
                                            "chatgpt", "qianwen", "muse" };
-        int useGroup = 0;
+        int useGroup = 1; /* 第二账号 store 隔离 */
         if (respondsTo(regCls, "roleMuseProviderForKey:useGroupStore:"))
             provider = ((id_t (*)(id_t, SEL_T, id_t, int))objc_msgSend)(
                 regCls, S("roleMuseProviderForKey:useGroupStore:"),

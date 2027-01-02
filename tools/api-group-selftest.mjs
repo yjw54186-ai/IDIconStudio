@@ -129,7 +129,9 @@ test("成员判定豆包API其余Claude扮演",()=>{const c=load();eq(run(c,`api
   run(c,`API_CFG.ais.doubao={key:"k",model:"m"};API_CFG.ais.kimi={key:"k",model:"m"};`);
   eq(run(c,`apiGroupMembers()`),[1],"只有豆包API算接入,Kimi的API不再算");
   run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};`);
-  eq(run(c,`apiGroupMembers()`),[0,1,2,3,4,5,6],"Muse在线六角色全接入");});
+  eq(run(c,`apiGroupMembers()`),[1],"只有主账号在线不算接入,六角色走第二账号");
+  run(c,`ACCOUNT={ais:[],groupMuse:{known:true,loggedIn:true,onlineState:1}};`);
+  eq(run(c,`apiGroupMembers()`),[0,1,2,3,4,5,6],"第二账号在线六角色全接入");});
 test("职位命名老大带队",()=>{const c=load();
   eq(run(c,`AIS.map((_,i)=>apiGroupName(i))`),
     ["老大·Muse","运营·小豆","技术·阿深","产品·小月",
@@ -202,11 +204,24 @@ test("旁聊地址存下复用不重建",()=>{
     "轮询捕获新旁聊地址并落盘");
   ok(shell.includes("角色旁聊切回已存地址复用")
     &&shell.includes("hostSwitchConversation:")
-    &&shell.includes("needSide474 == 2 ? 2800LL : 1800LL"),
-    "下次切回已存旁聊复用并等导航,不重建");
+    &&shell.includes("落位轮询门控"),
+    "下次切回已存旁聊复用并轮询落位,不重建");
   ok(shell.includes("角色旁聊已存地址失效清存开新")
     &&shell.includes("角色旁聊复用未落位重试"),
     "已存地址失效重试后清存开新条");});
+test("老大不一直回复轮换选人",()=>{const c=load();allApi(c);
+  const members=run(c,`apiGroupMembers()`);
+  ok(!run(c,`apiGroupFallbackSpeakers("今天天气不错",${JSON.stringify(members)})`).includes(0),
+    "无关键词不默认老大");
+  ok(!run(c,`apiGroupFallbackSpeakers("怎么办啊",${JSON.stringify(members)})`).includes(0),
+    "怎么办不叫老大");
+  ok(run(c,`apiGroupFallbackSpeakers("这个事拍板决定一下",${JSON.stringify(members)})`).includes(0),
+    "明确拍板才带老大");
+  run(c,`API_GROUP.messages=Array.from({length:6},(_,k)=>({id:"m"+k,role:"ai",ai:2,text:"答",t:k,reactions:{},mine:[]}));`);
+  ok(!run(c,`apiGroupFallbackSpeakers("代码报错了",${JSON.stringify(members)})`).includes(2)
+    ||run(c,`apiGroupRecentSpeakerCount(2)`)===6,"最近发言多被轮换降权");
+  ok(html.includes("不要每轮都选老大")&&html.includes("!plan.mentioned"),
+    "主持人不每轮选老大,@直达不加收口");});
 test("豆包当主持人",()=>{const c=load();allApi(c);
   eq(run(c,`[apiGroupMembers().length,apiGroupHostIdx()]`),[7,1]);
   eq(run(c,`apiGroupHostIdx()`),1,"主持人恒运营·小豆");});
@@ -380,8 +395,8 @@ test("豆包API失败明示且角色继续",async()=>{const c=load();allApi(c);
     ?'{"relay":"用户想讨论","speakers":["产品","运营"]}':{__status:401,__msg:"bad key"});
   await run(c,`apiGroupSend("讨论")`);
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>[m.ai,m.error])`),
-    [[3,false],[1,true],[0,false]],"讨论类老大收口");
-  eq(run(c,`__bridges.filter(p=>p.action==="chatSend").length`),2);});test("流式正文上屏且思考字段不显示",async()=>{const c=load();allApi(c);
+    [[3,false],[1,true]],"讨论类不带老大收口,老大不一直回复");
+  eq(run(c,`__bridges.filter(p=>p.action==="chatSend").length`),1);});test("流式正文上屏且思考字段不显示",async()=>{const c=load();allApi(c);
   c.__fetch=async(url,opts)=>{
     const body=JSON.parse(opts.body);
     if(body.messages[0].content.includes("只输出 JSON"))
@@ -504,7 +519,7 @@ test("群聊房返回按钮可见且保留Dock",()=>{
   ok(html.includes("body.kb-open .agComposer{margin-bottom:calc(8px"),"键盘打开时群输入栏贴键盘");
   ok(html.includes("API_GROUP.open)closeApiGroup();go(t.id)"),"点 Dock 先关群聊房再切屏");});
 test("Muse角色窗口加入群聊",async()=>{const c=load();
-  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};`);
+  run(c,`ACCOUNT={ais:[],groupMuse:{known:true,loggedIn:true,onlineState:1}};`);
   eq(run(c,`apiGroupMembers()`),[0,2,3,4,5,6],"无豆包API时六角色在");
   eq(run(c,`apiGroupHostIdx()`),-1,"无豆包API时无主持人");
   const p=run(c,`apiGroupSend("@老大 在吗")`);
@@ -529,7 +544,7 @@ test("Muse角色窗口加入群聊",async()=>{const c=load();
     run(c,`apiGroupHandleWebTurn({ai:${b.ai},turnId:${JSON.stringify(b.turnId)},state:"done",text:"到"})`);
   await p;});
 test("其他家API配置不影响角色扮演",async()=>{const c=load();
-  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};
+  run(c,`ACCOUNT={ais:[],groupMuse:{known:true,loggedIn:true,onlineState:1}};
     API_CFG.ais.muse={key:"k",model:"m"};API_CFG.ais.deepseek={key:"k",model:"m"};`);
   let fetched=0;c.__fetch=async()=>{fetched++;throw new Error("x");};
   c.__roleAuto=()=>"角色答";
@@ -561,11 +576,17 @@ test("占位气泡重启不永久…",()=>{const c=load({"ids-api-group-v2":
 test("群回复不给旧品牌记在线证据",()=>{
   ok(!html.includes("CHAT_EVIDENCE[idx]=Date.now()")
     &&!html.includes("CHAT_EVIDENCE[entry.idx]"));});
-test("原生主账号固定懒建重置落位校验",()=>{
+test("原生第二账号隔离懒建重置落位真校验",()=>{
   const shell=fs.readFileSync(path.join(root,"src/modules/38-webui-shell.inc.m"),"utf8");
   const core=fs.readFileSync(path.join(root,"src/modules/36b-chat-core.inc.m"),"utf8");
-  ok(core.includes("int useGroup = 0;"),"角色窗固定主账号store");
-  ok(shell.includes("懒建:进群不预建"),"进群不预建六窗");
+  ok(core.includes("int useGroup = 1;"),"角色窗固定第二账号store与主私聊隔离");
+  ok(shell.includes("wuiRoleSideLanded481")&&shell.includes("hostNewConvVerifiedAt481"),
+    "落位认桥verified+消息归零,不拿首页URL猜");
+  ok(!shell.includes("(!hasCurSend474 || !preSend474"),
+    "480恒真校验式已删");
+  ok(html.includes("ACCOUNT.groupMuse")&&html.includes("Muse 第二账号"),
+    "网页认第二账号且账号页有入口");
+  ok(shell.includes("六个角色窗仍懒建"),"进群不预建六窗");
   ok(shell.includes("wuiGroupResetRoles474")&&shell.includes("groupResetRoles"));
   ok(shell.includes("角色旁聊落位失败不派活"),"落位失败不派活");
   ok(shell.includes("只认已存地址本身"),"不收养普通对话");});

@@ -63,7 +63,7 @@
     NSMutableArray *_revealQueue250; NSMutableSet *_revealDone250; /* build250 收消息全存容器逐个释放 */
     NSArray *_buffered251; NSMutableArray *_attQueue251; BOOL _uiPending251; BOOL _attActive251; /* build251 单条流式队列:模型先提交/UI合并/附件串行 */
     double _lastMsgAt281; int _genWatch281; BOOL _genWatchArmed320; BOOL _musePollArmed320; BOOL _isCurrent323; id _claudePollTimer323; /* build323 Muse常驻轮询 */ /* build320 看门狗防重置+原生主动轮询刮取 */ /* build281 Muse生成看门狗:无消息回调超时强刮/释放生成态 */
-    NSString *_lastCid327; NSInteger _sendTry327; /* build327 Muse统一提交门/发送同步重试 */
+    NSString *_lastCid327; NSInteger _sendTry327; double _newConvVerifiedAt481; /* build327 Muse统一提交门/发送同步重试 */
     id _flightLink328; UIView *_flightClone328; double _flightT0_328; CGFloat _flightSlim328; CGRect _flightDest328; NSUInteger _flightGen328; /* build328 气泡与粒子同轨迹逐帧飞行 */
     BOOL _clearLatch313; BOOL _clearFresh313; NSString *_clearCid313; NSArray *_clearBan313; NSInteger _clearBase313; /* build313 清除闩锁epoch:清除前旧消息永不复活 */
     NSMutableDictionary *_convCache; NSString *_switchCid;
@@ -107,6 +107,7 @@
 - (NSInteger)hostOnlineState474; /* -1未知 0离线 1在线 */
 - (double)hostOnlineAt474; /* 在线态实证时刻 epoch 秒,0=无实证 */
 - (NSString *)hostCurrentURL474; /* 当前网页完整地址,无页回空串 */
+- (double)hostNewConvVerifiedAt481; /* 桥回读新对话已验证时刻,0=未验证 */
 /* 定案发送失败队列(队列丢弃/附件超限/看门狗定案),宿主轮询取走
    后按 turnId 回网页气泡明示失败可重试;每项 {turnId,method,detail} */
 - (NSArray *)hostTakeSendFailures443;
