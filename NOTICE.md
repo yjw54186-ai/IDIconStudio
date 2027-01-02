@@ -17,3 +17,8 @@
 
 - 音乐播放器:自有插件宿主(cloud/IDMusic*.swift),按插件源
   index.json 与插件格式 1 加载第三方音乐插件,插件版权归各作者。
+
+- AI茶话会群聊引擎以 lorecraft group.js 为底适配重写
+  (https://github.com/tomaswade596-boop/lorecraft),MIT License,
+  Copyright (c) 2026 lorecraft 作者。导演选人/依次发言/群记忆
+  总结结构源自该项目,桥接与在线判定为本项目适配。

@@ -3277,6 +3277,9 @@ _loginVisible = YES;
         return;
     } /* build314 内容视图建好后补压(创建期子视图可能未建) */
     _onlineState474 = 1; _onlineAt474 = [[NSDate date] timeIntervalSince1970];
+    /* 进程终止/掉线恢复后主动推在线态,茶话会第二账号不假离线 */
+    if ([_delegate respondsToSelector:@selector(bridge:diagnostic:)])
+        [_delegate bridge:self diagnostic:@"online474"];
     [self noteURL337]; [self healWebFrame337:@"didFinish"]; /* build337 */
     DABootLog([NSString stringWithFormat:@"web didFinish %@ url=%@", _provider.providerId,
         [[wv URL] absoluteString]]);

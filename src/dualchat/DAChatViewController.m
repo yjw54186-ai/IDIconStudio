@@ -4877,6 +4877,8 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 - (void)bridge:(DAWebBridge *)b diagnostic:(NSString *)text {
     if (![text length]) return;
     daHostCrumb([[NSString stringWithFormat:@"diag %@ %@", _provider.providerId, text] UTF8String]);
+    if ([text isEqualToString:@"online474"])
+        daHostState((int)_aiIdx, 2, _loggedInKnown ? (_loggedIn ? 1 : 0) : -1, "");
     if ([text hasPrefix:@"toggle-calibration460"])
         [self beginToggleCalibration460:text];
     /* build174 网页提示诊断只进日志,不进气泡 */

@@ -631,8 +631,8 @@ void daHostState(int aiIdx, int generating, int loggedIn, const char *title) {
         /* 茶话会第二账号:不写主账号/当前页状态;登录态真变化才推
            网页刷新在线判定(notifyState 密发,同态不重复推)。 */
         static int lastGroupLogged474 = -2;
-        if ((loggedIn == 0 || loggedIn == 1) &&
-            loggedIn != lastGroupLogged474) {
+        if (generating == 2 || ((loggedIn == 0 || loggedIn == 1) &&
+            loggedIn != lastGroupLogged474)) {
             lastGroupLogged474 = loggedIn;
             crumbLog("茶话会Muse第二账号登录态=%d", loggedIn);
             wuiAccountPush474();
