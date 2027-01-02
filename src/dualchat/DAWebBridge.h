@@ -78,6 +78,7 @@
     double _lastProgressAt443; NSString *_lastContentSig443; BOOL _bridgeGenerating443;
     double _lastAcceptedAt443; double _progressNotifyAt443;
     NSInteger _lastKnownLogin443; double _lastKnownLoginAt443; /* 上次已知登录态+时刻(落盘,非当前态) */
+    NSInteger _onlineState474; double _onlineAt474; /* 在线态 -1未知 0离线(连不上/进程终止) 1在线(页面加载/桥消息实证) */
     NSMutableDictionary *_downloads460; /* WKDownload -> {path,name} 生成文件下载登记 */
 }
 @property (nonatomic, retain) DAProvider *provider;
@@ -97,6 +98,8 @@
    重启后当前态未知时供界面显示「上次已知(时间)」,不得当当前态。 */
 @property (nonatomic, assign) NSInteger lastKnownLogin443;
 @property (nonatomic, assign) double lastKnownLoginAt443;
+@property (nonatomic, assign) NSInteger onlineState474;
+@property (nonatomic, assign) double onlineAt474;
 - (id)initWithProvider:(DAProvider *)provider delegate:(id<DAWebBridgeDelegate>)delegate;
 - (void)attachToContainer:(UIView *)container; /* hidden, full-size, keeps SPA alive */
 - (void)loadIfNeeded;

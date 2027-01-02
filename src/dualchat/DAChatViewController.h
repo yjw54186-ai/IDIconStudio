@@ -103,6 +103,7 @@
    当前态未知时供宿主展示「上次已知(时间)」,不得当当前态。 */
 - (NSInteger)hostLastKnownLogin443;
 - (double)hostLastKnownLoginAt443;
+- (NSInteger)hostOnlineState474; /* -1未知 0离线 1在线 */
 /* 定案发送失败队列(队列丢弃/附件超限/看门狗定案),宿主轮询取走
    后按 turnId 回网页气泡明示失败可重试;每项 {turnId,method,detail} */
 - (NSArray *)hostTakeSendFailures443;

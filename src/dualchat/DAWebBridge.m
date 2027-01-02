@@ -270,7 +270,8 @@ static BOOL daNumValue(id v, double *out) {
             conversations=_conversations, sideItems=_sideItems, currentConversationId=_currentConversationId, presenter=_presenter;
 @synthesize lastProgressAt443=_lastProgressAt443, bridgeGenerating443=_bridgeGenerating443,
             lastSendAcceptedAt443=_lastAcceptedAt443,
-            lastKnownLogin443=_lastKnownLogin443, lastKnownLoginAt443=_lastKnownLoginAt443;
+            lastKnownLogin443=_lastKnownLogin443, lastKnownLoginAt443=_lastKnownLoginAt443,
+            onlineState474=_onlineState474, onlineAt474=_onlineAt474;
 
 /* 桥来源白名单:本家三档表;未知 provider 兜底只认 homeURL host
    (精确 full/nav,无 signal/sub),新家忘了登记也不会裸奔。 */
@@ -378,7 +379,7 @@ static BOOL daNumValue(id v, double *out) {
         _tombstoneAt346 = [[NSMutableDictionary alloc] init]; /* build346 */
         _sendQueue317 = [[NSMutableArray alloc] init]; /* build317 */
         _queueFail443 = [[NSMutableArray alloc] init];
-        _lastKnownLogin443 = -1;
+        _lastKnownLogin443 = -1; _onlineState474 = -1;
         { /* 上次已知登录态落盘恢复:只作「上次已知」展示,不种子当前态,
              当前态仍须本轮探针/实证确认,防已登出仍假报已登录 */
           NSUserDefaults *ud443 = [NSUserDefaults standardUserDefaults];
@@ -3247,6 +3248,7 @@ _loginVisible = YES;
                    withObject:nil afterDelay:1.0];
         return;
     } /* build314 内容视图建好后补压(创建期子视图可能未建) */
+    _onlineState474 = 1; _onlineAt474 = [[NSDate date] timeIntervalSince1970];
     [self noteURL337]; [self healWebFrame337:@"didFinish"]; /* build337 */
     DABootLog([NSString stringWithFormat:@"web didFinish %@ url=%@", _provider.providerId,
         [[wv URL] absoluteString]]);
@@ -3277,6 +3279,7 @@ _loginVisible = YES;
     daHostCrumb([[NSString stringWithFormat:
         @"build337 网页进程被杀恢复 %@ reload当前URL=%@ frame定格不清模型",
         _provider.providerId, cur337 ?: @"(空)"] UTF8String]);
+    _onlineState474 = 0; _onlineAt474 = [[NSDate date] timeIntervalSince1970];
     DABootLog([NSString stringWithFormat:@"web process terminated build282掉线隔离 %@ reload", _provider.providerId]);
     _loaded = YES;
     if ([_delegate respondsToSelector:@selector(bridge:didFail:)])
@@ -3313,6 +3316,7 @@ _loginVisible = YES;
         DABootLog([NSString stringWithFormat:@"web didFail取消忽略 build282 %@ code=-999", _provider.providerId]);
         return;
     }
+    _onlineState474 = 0; _onlineAt474 = [[NSDate date] timeIntervalSince1970];
     DABootLog([NSString stringWithFormat:@"web didFail build282掉线隔离 %@ url=%@ err=%@", _provider.providerId,
         [[wv URL] absoluteString], [err localizedDescription]]);
     if ([_delegate respondsToSelector:@selector(bridge:didFail:)])
@@ -3514,6 +3518,7 @@ _loginVisible = YES;
        登录态以展示浏览器为准;验证码/401只明示删除失败走左页。
        旧版loginBlocked放行后先命中展示分支翻登录态,任务分支成死代码 */
     BOOL fromTask334 = _taskWeb332 && [message webView] == _taskWeb332;
+    if (!fromTask334) { _onlineState474 = 1; _onlineAt474 = [[NSDate date] timeIntervalSince1970]; }
     if (fromTask334 && ![action isEqualToString:@"clearAllProgress"]) {
         if ([action isEqualToString:@"deleteResult"] &&
             [data isKindOfClass:[NSDictionary class]]) {

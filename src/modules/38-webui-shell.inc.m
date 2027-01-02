@@ -4819,16 +4819,19 @@ static void wuiEmitAccount(void) {
                 }
             }
         }
-        char item[320];
+        long online474 = -1;
+        if (vc && ceSafeSel(vc, "hostOnlineState474"))
+            online474 = (long)mLL(vc, "hostOnlineState474");
+        char item[384];
         snprintf(item, sizeof(item),
                  "%s{\"idx\":%d,\"known\":%s,\"loggedIn\":%s,\"unread\":%d,"
                  "\"lastKnown\":%ld,\"lastKnownLoggedIn\":%s,"
-                 "\"lastKnownAt\":%.0f}",
+                 "\"lastKnownAt\":%.0f,\"onlineState\":%ld}",
                  i ? "," : "", i, known ? "true" : "false",
                  logged ? "true" : "false",
                  g_aiUnread[i] < 0 ? 0 : g_aiUnread[i],
                  lastKnown, lastKnown == 1 ? "true" : "false",
-                 lastKnownAt);
+                 lastKnownAt, online474);
         ok = wuiBufAdd(&js, &len, &cap, item);
     }
     if (ok) ok = wuiBufAdd(&js, &len, &cap, "]});");
