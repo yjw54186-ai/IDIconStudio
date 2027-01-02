@@ -3317,6 +3317,11 @@ const AIS=[
  {key:"chatgpt",name:"ChatGPT",desc:"OpenAI",img:"../aiicons/ai-chatgpt.png"},
  {key:"qianwen",name:"千问",desc:"阿里巴巴",img:"../aiicons/ai-qianwen.png"},
 ];
+/* 群 Muse 第二账号头像独立:不挂 museLive 实时层(那是主账号),
+   不被主账号 poster 换图;未抓到第二账号真头像前用随包静态图。 */
+const GROUP_MUSE_AVA="../muse-avatar.png";
+function groupAvaSrc(ai){return ai===0?GROUP_MUSE_AVA:AIS[ai].img;}
+function groupAvaAttr(ai){return ai===0?' data-gmuse="1"':"";}
 /* ===== 聚合 API 模式(OpenAI 兼容 /chat/completions) =====
    设置页各家填密钥+模型名才启用;聚合接口地址七家共用,本家
    地址优先,都留空用各家官方默认。单聊/AI茶话会优先 API 流式,
@@ -8789,7 +8794,13 @@ function wxSyncBar(){
   let groupBusy=false,fgBusy=false;
   try{groupBusy=GROUP.on&&!!(GROUP.active||GROUP.pendingText);
     fgBusy=!!foregroundSess();}catch(e){fgBusy=!!chatSession;}
-  if(send){const on=has||fgBusy||groupBusy,was=send.classList.contains("wxShow");
+  /* 群聊输入状态(聚焦/键盘开)不显示终止钮:空输入时按钮收起,
+     有字时是发送钮;没在输入时生成中才显示终止钮可停 */
+  const groupInput=!!(typeof GROUP!=="undefined"&&GROUP.on&&
+    (document.activeElement===input||
+     document.body.classList.contains("kb-open")));
+  if(send){const on=has||((fgBusy||groupBusy)&&!groupInput),
+    was=send.classList.contains("wxShow");
     if(send.dataset.wxInit===undefined){send.dataset.wxInit="1";
       send.classList.add("wxNoAnim");send.classList.toggle("wxShow",on);
       requestAnimationFrame(()=>requestAnimationFrame(()=>send.classList.remove("wxNoAnim")));}
@@ -10690,7 +10701,12 @@ function syncSendBtn(){
   let groupBusy=false,fgBusy=false;
   try{groupBusy=GROUP.on&&!!(GROUP.active||GROUP.pendingText);
     fgBusy=!!foregroundSess();}catch(e){fgBusy=!!chatSession;}
-  if((fgBusy||groupBusy)&&!(document.body.classList.contains("group-on")&&hasContent)){
+  /* 群聊输入状态不显示终止钮:有内容/聚焦/键盘开都是发送钮
+     (空输入时禁用并由 wxSyncBar 收起),随时插话优先于停止 */
+  const groupInput=GROUP.on&&(hasContent||
+    document.activeElement===input||
+    document.body.classList.contains("kb-open"));
+  if((fgBusy||groupBusy)&&!groupInput){
     btn.disabled=false;btn.classList.add("stop");
     btn.innerHTML=ic("stop",16);btn.setAttribute("aria-label","停止生成");}
   else{btn.classList.remove("stop");btn.innerHTML=ic("up",18);
@@ -10783,15 +10799,18 @@ function lastKnownFresh(a){
   return at>0&&Date.now()/1000-at<=900&&Date.now()/1000-at>=-60;}
 function accountOnline(idx,a,failKey){
   if(a&&Number(a.onlineState)===0)return false;
-  if(GROUP.failedAt[failKey]&&Date.now()-GROUP.failedAt[failKey]<120000)
+  const failAge=Date.now()-(GROUP.failedAt[failKey]||0);
+  if(GROUP.failedAt[failKey]&&failAge>=-5000&&failAge<120000)
     return false;
-  if(GROUP.evidence[failKey]&&Date.now()-GROUP.evidence[failKey]<600000)
+  const evAge=Date.now()-(GROUP.evidence[failKey]||0);
+  if(GROUP.evidence[failKey]&&evAge>=-5000&&evAge<600000)
     return true;
   const key=AIS[idx]&&AIS[idx].key;
   if(key==="chatgpt"){
     if(!a||Number(a.onlineState)!==1)return false;
     const at=Number(a.onlineAt)||0;
-    if(at&&Date.now()/1000-at>1800)return false;
+    if(at&&(Date.now()/1000-at>1800||at-Date.now()/1000>60))
+      return false;
     if(a.known&&a.loggedIn)return true;
     return Number(a.lastKnown)===1&&lastKnownFresh(a);}
   if(a&&a.known&&a.loggedIn)return true;
@@ -10891,8 +10910,9 @@ const GROUP_AFFINITY={
  chatgpt:["代码","编程","英文","写作","创意","头脑风暴","方案"],
  qianwen:["中文","诗词","历史","文化","搜索","新闻","国产"]};
 function groupAffinityScore(idx,text){
-  const words=GROUP_AFFINITY[AIS[idx].key]||[];let s=0;
-  for(const w of words)if(text.includes(w))s+=2;
+  const words=(AIS[idx]&&GROUP_AFFINITY[AIS[idx].key])||[];let s=0;
+  const t=typeof text==="string"?text:String(text??"");
+  for(const w of words)if(t.includes(w))s+=2;
   return s;}
 /* --- 插件:记忆检索(中文二元组+英文词重叠打分,自写) --- */
 function groupTokens(s){
@@ -10902,7 +10922,8 @@ function groupTokens(s){
   for(let i=0;i+1<han.length;i++)out.add(han.slice(i,i+2));
   return out;}
 function groupMemRecall(query){
-  if(!GROUP_MEM.length)return "";
+  if(!Array.isArray(GROUP_MEM)||!GROUP_MEM.length)return "";
+  GROUP_MEM=GROUP_MEM.filter(x=>x&&typeof x==="object"&&x.text);
   const recent=GROUP_MEM.slice(-10);
   if(!groupPlugOn("recall")||!query)
     return GROUP_MEM.slice(-30).map(groupMemLine).join("\n").slice(-6000);
@@ -10917,8 +10938,10 @@ function groupMemRecall(query){
   if(!olderText)return recentText.slice(-6000);
   const budget=Math.max(0,6000-recentText.length-1);
   return (olderText.slice(0,budget)+"\n"+recentText).trim();}
-function groupMemLine(x){const d=new Date(x.t);
-  return "["+(d.getMonth()+1)+"/"+d.getDate()+" "+x.who+"] "+x.text;}
+function groupMemLine(x){if(!x||!x.text)return "";
+  const d=new Date(x.t);const valid=!isNaN(d.getTime());
+  return "["+(valid?(d.getMonth()+1)+"/"+d.getDate():"?/?")+" "
+    +String(x.who||"成员")+"] "+String(x.text);}
 /* --- 插件:群知识条目(lorebook 思想自写) --- */
 const GROUP_LORE_KEY="ids-group-lore-v1";
 let GROUP_LORE=[];try{const _l=JSON.parse(
@@ -10927,9 +10950,11 @@ let GROUP_LORE=[];try{const _l=JSON.parse(
 function groupLoreSave(){try{localStorage.setItem(GROUP_LORE_KEY,
   JSON.stringify(GROUP_LORE));}catch(e){}}
 function groupLoreContext(text){
-  if(!groupPlugOn("lore")||!GROUP_LORE.length)return "";
-  const hit=GROUP_LORE.filter(e=>String(e.k||"").split(/[,，、\s]+/)
-    .filter(Boolean).some(k=>text.includes(k)));
+  if(!groupPlugOn("lore")||!Array.isArray(GROUP_LORE)||!GROUP_LORE.length)return "";
+  const t=typeof text==="string"?text:String(text??"");
+  const hit=GROUP_LORE.filter(e=>e&&typeof e==="object"&&
+    String(e.k||"").split(/[,，、\s]+/)
+    .filter(k=>k.length>=2).some(k=>t.includes(k)));
   if(!hit.length)return "";
   return "群知识条目(与当前话题相关,自然运用,不要复述条目本身)：\n"
     +hit.slice(0,5).map(e=>"- "+String(e.c||"").slice(0,300)).join("\n")+"\n";}
@@ -10956,10 +10981,25 @@ function groupFileSummary(f,text){
     catch(e){return "JSON(解析失败,按原文)";}}
   return "共"+text.length+"字";}
 function groupFileContext(text){
-  if(!groupPlugOn("fileparse")||!GROUP_FILES.length)return "";
-  const mentioned=GROUP_FILES.filter(f=>text.includes(f.name)
-    ||text.includes(String(f.name||"").replace(/\.[^.]+$/,"")));
-  const generic=/群文件|文件里|附件|文档里|表格里/.test(text);
+  if(!groupPlugOn("fileparse")||!Array.isArray(GROUP_FILES)
+     ||!GROUP_FILES.length)return "";
+  const t=typeof text==="string"?text:String(text??"");
+  const low=t.toLowerCase();
+  /* 空名/纯扩展名不恒注入;短主名(a.txt 的 a)只认全名,
+     主名>=2字才认主名,纯英文短主名须词界防 banana 误命中 */
+  const mentioned=GROUP_FILES.filter(f=>{
+    if(!f||typeof f!=="object")return false;
+    const name=String(f.name||"").trim();if(!name)return false;
+    const stem=name.replace(/\.[^.]+$/,"").trim();
+    if(!stem)return false;
+    if(low.includes(name.toLowerCase()))return true;
+    if(stem.length<2)return false;
+    if(/^[A-Za-z0-9_-]+$/.test(stem)&&stem.length<4)
+      return new RegExp("(^|[^A-Za-z0-9_-])"+
+        stem.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+
+        "([^A-Za-z0-9_-]|$)","i").test(t);
+    return low.includes(stem.toLowerCase());});
+  const generic=/群文件|文件里|附件|文档里|表格里/.test(t);
   const targets=(mentioned.length?mentioned
     :(generic?GROUP_FILES.slice(0,2):[])).slice(0,2);
   const parts=[];
@@ -10986,7 +11026,7 @@ function groupPollCard(title,options){
   groupMemAdd("投票","发起投票「"+title+"」:"+options.join(" / "));}
 function groupToolCommand(text){
   /* 返回: null=不是命令; ""=已本地处理; 字符串=改写后派活文本 */
-  if(!groupPlugOn("tools"))return null;
+  if(typeof text!=="string"||!groupPlugOn("tools"))return null;
   const m=text.match(/^[\\/／](\S+)\s*([\s\S]*)$/);if(!m)return null;
   const cmd=m[1],arg=(m[2]||"").trim();
   if(cmd==="插件"||cmd==="help"){
@@ -11009,7 +11049,7 @@ function groupToolCommand(text){
     if(parts.length<3){addNotice("投票用法:/投票 标题|选项1|选项2",true);return "";}
     groupPollCard(parts[0],parts.slice(1,9));return "";}
   if(cmd==="大家投票"){
-    const opts=arg.split(/[|｜]/).map(s=>s.trim()).filter(Boolean);
+    const opts=arg.split(/[|｜]/).map(s=>s.trim()).filter(Boolean).slice(0,8);
     if(opts.length<2){addNotice("大家投票用法:/大家投票 选项1|选项2",true);return "";}
     GROUP._toolHint="插件工具提示:这是一次群投票,选项为:"
       +opts.map((o,i)=>(i+1)+"."+o).join(" ")+"。请明确说出你投哪一项"
@@ -11034,8 +11074,15 @@ function groupReactSave(){
   while(keys.length>200)delete GROUP_REACT[keys.shift()];
   try{localStorage.setItem(GROUP_REACT_KEY,
     JSON.stringify(GROUP_REACT));}catch(err){}}
+let _groupReactSeq=0;
 function groupReactKey(sess){
-  return groupReactHash(AIS[sess.ai].name+sess.text.slice(0,120));}
+  if(!sess||!AIS[sess.ai])return "r0";
+  /* 同成员同文案不同轮次是两条消息:按会话实例唯一,不串计数;
+     同一会话多次调用同 key(AI点+用户点共用) */
+  if(!sess._reactId)sess._reactId="m"+Date.now().toString(36)
+    +"-"+(++_groupReactSeq)+"-"
+    +groupReactHash(AIS[sess.ai].name+String(sess.text||"").slice(0,120));
+  return sess._reactId;}
 /* AI也能点表情:成员说完后,其他在线成员按相关性/随机给反应,
    不给自己点,每位至多一次;计数与用户点击共用同一口径,
    谁点的记在 _who,用户自己的开关记 _mine 不冲掉AI计数。 */
@@ -11199,17 +11246,29 @@ function groupUploadFiles(files){
     r.onerror=()=>{toast(file.name+" 读取失败");
       if(--pending===0&&added)openGroupFiles();};
     r.readAsDataURL(file);});}
+function groupNormAt(text){
+  return String(text??"").replace(/＠/g,"@");}
+function groupAllMention(text){
+  return /@所有人|@全体|@大家/.test(groupNormAt(text));}
 function groupMentions(text,onlineOnly=true){
-  const hits=[];const low=String(text||"").toLowerCase();
+  const src=groupNormAt(text);
+  const hits=[];const low=src.toLowerCase();
   AIS.forEach((a,i)=>{
     const needle="@"+a.name.toLowerCase();let pos=low.indexOf(needle);
     while(pos>=0){
-      const after=String(text)[pos+needle.length]||"";
+      const before=pos>0?src[pos-1]:"";
+      const after=src[pos+needle.length]||"";
+      const after2=src[pos+needle.length+1]||"";
+      /* 邮箱样式不误认:a@豆包.com(@前是邮箱字符,或名字后
+         紧跟 .域名);中文前置(你好@豆包)照认 */
+      const emailLike=/[A-Za-z0-9._%+\-]/.test(before)
+        ||(after==="."&&/[A-Za-z]/.test(after2));
       /* 英文名后跟字母/数字是别的词(@KimiX)不认;中文名后跟汉字
          是正常说话(@豆包你好)照认 */
-      if(!/[A-Za-z0-9_]/.test(after)){hits.push({i,pos});break;}
+      if(!emailLike&&!/[A-Za-z0-9_]/.test(after)){
+        hits.push({i,pos});break;}
       pos=low.indexOf(needle,pos+1);}});
-  if(/@所有人|@全体|@大家/.test(text))
+  if(groupAllMention(src))
     return AIS.map((_,i)=>i).filter(i=>!onlineOnly||groupAiOnline(i));
   const out=hits.sort((x,y)=>x.pos-y.pos).map(x=>x.i);
   return onlineOnly?out.filter(groupAiOnline):out;}
@@ -11238,7 +11297,9 @@ function groupConvSave(){
     {summary:c.summary,facts:c.facts,createdAt:c.createdAt}));}
   catch(e){}}
 function convMemberChars(conv){
-  return (conv.memberIds||[]).filter(i=>AIS[i]);}
+  const ids=conv&&Array.isArray(conv.memberIds)?conv.memberIds
+    :AIS.map((_,i)=>i);
+  return [...new Set(ids.filter(i=>Number.isInteger(i)&&AIS[i]))];}
 /* 解析导演返回的 JSON 决定:{"speakers":[成员序号或名字]}
    (lorecraft parseDirectorDecision 适配:名字/下标都认,去重,
    丢未知,截断3人;垃圾输入返回空不抛错) */
@@ -11247,7 +11308,7 @@ function parseDirectorDecision(content,memberCount){
   let obj=null;
   if(m){try{obj=JSON.parse(m[0]);}catch(e){obj=null;}}
   const raw=obj&&Array.isArray(obj.speakers)?obj.speakers:[];
-  const limit=memberCount||AIS.length;
+  const limit=memberCount==null?AIS.length:Math.max(0,memberCount|0);
   const out=[];
   for(const x of raw){
     let i=-1;
@@ -11260,15 +11321,21 @@ function parseDirectorDecision(content,memberCount){
 const GROUP_TALK={muse:.75,doubao:.95,deepseek:.8,kimi:.65,
   gemini:.6,chatgpt:.8,qianwen:.7}; /* 发言欲 talkativeness */
 function decideSpeakers(conv,text){
+  text=typeof text==="string"?text:String(text??"");
   const members=convMemberChars(conv).filter(groupAiOnline);
   if(!members.length)return {speakers:[],note:"无人在线"};
-  const mentioned=groupMentions(text);
-  if(/@所有人|@全体|@大家/.test(text)
+  const mentioned=groupMentions(text).filter(i=>members.includes(i));
+  if(groupAllMention(text)
      ||String(GROUP._toolHint||"").includes("群投票"))
     return {speakers:members,note:"@所有人全回依次"};
-  if(mentioned.length)
-    return {speakers:mentioned,note:"@指定必回"};
-  if(groupMentions(text,false).length)
+  if(mentioned.length){
+    const offline=groupMentions(text,false)
+      .filter(i=>convMemberChars(conv).includes(i)
+        &&!mentioned.includes(i));
+    return {speakers:mentioned,note:"@指定必回"+(offline.length
+      ?"；"+offline.map(i=>AIS[i].name).join("、")+"离线，本轮不派":"")};}
+  if(groupMentions(text,false)
+       .some(i=>convMemberChars(conv).includes(i)))
     return {speakers:[],note:"只@了离线成员,不顶替"};
   /* 没@:导演按话题相关性+发言欲选1-3人,相关性高者先说;
      插件关时退化为发言欲排序。随机只作同分抖动,不压相关性。 */
@@ -11295,21 +11362,34 @@ function buildGroupSystemPrompt(conv,ai,text){
   return "【群聊】你正在一个群聊里,当前在线成员："+(names||me)
     +"。你是其中的「"+me+"」。离线成员不在场,不要@离线成员。\n";}
 function buildGroupContext(conv){
-  return conv.messages.slice(-12).map(m=>
-    (m.role==="user"?"用户":AIS[m.ai].name)+"："
+  const msgs=conv&&Array.isArray(conv.messages)?conv.messages:[];
+  return msgs.slice(-12).filter(m=>m&&typeof m==="object").map(m=>
+    (m.role==="user"?"用户":(AIS[m.ai]?AIS[m.ai].name:"成员"))+"："
     +String(m.content||"").slice(0,200)).join("\n");}
 function groupPrompt(ai,text,log){
-  const prev=(log||GROUP.log).map(x=>x.name+"："+x.text.slice(0,400)).join("\n");
-  const mem=groupMemText(text);
+  if(!AIS[ai])ai=1;
+  text=typeof text==="string"?text:String(text??"");
+  /* 提示词总长封顶:各段限额,防记忆+文件+超长文本叠加撑爆
+     网页输入框被截断/发送失败;用户文本保留前5000字 */
+  const userText=text.length>5000?text.slice(0,5000)+"…(后略)":text;
+  const prev=(Array.isArray(log)?log:GROUP.log)
+    .filter(x=>x&&x.name&&x.text)
+    .map(x=>x.name+"："+String(x.text).slice(0,400)).join("\n")
+    .slice(-1500);
+  const mem=groupMemText(text).slice(-3000);
   const conv=groupConv();
+  const ann=String(GROUP_ANN||"").trim().slice(0,500);
   return buildGroupSystemPrompt(conv,ai,text)
-    +(GROUP_ANN.trim()?"群公告：「"+GROUP_ANN.trim()+"」，聊天时遵守公告。\n":"")
-    +(conv.summary?"群聊总结(导演记忆,自然延续不要复述)："+conv.summary+"\n":"")
-    +(conv.facts.length?"重要记忆："+conv.facts.join("；")+"\n":"")
+    +(ann?"群公告：「"+ann+"」，聊天时遵守公告。\n":"")
+    +(conv.summary?"群聊总结(导演记忆,自然延续不要复述)："
+      +String(conv.summary).slice(0,600)+"\n":"")
+    +(conv.facts.length?"重要记忆："
+      +conv.facts.join("；").slice(0,1000)+"\n":"")
     +(mem?"以下是群聊记忆(以前聊过的内容,一直保留,请记住并自然延续,不要复述记忆本身)：\n"+mem+"\n":"")
-    +groupLoreContext(text)+groupFileContext(text)
-    +(GROUP._toolHint||"")
-    +"用户在群里说：「"+text+"」\n"
+    +groupLoreContext(text).slice(0,1500)
+    +groupFileContext(text).slice(0,3000)
+    +String(GROUP._toolHint||"").slice(0,1000)
+    +"用户在群里说：「"+userText+"」\n"
     +(prev?"前面已经有人回了：\n"+prev+"\n轮到你接话,顺着前面的人聊。\n"
       :"导演选了你接话,直接说话不要等别人。\n")
     +"只聊群里正在聊的话题：紧扣用户这条和前面成员的话接话,可以回应用户、"
@@ -11358,11 +11438,13 @@ function groupArmWatchdog(sess,round){
 /* lorecraft 群记忆总结适配:无空闲模型做LLM总结,本地抽取式
    总结+事实(最近发言压缩),文件在就保留,清记忆一并清。 */
 function summarizeGroupConversation(conv){
-  const recent=GROUP_MEM.slice(-20);
+  if(!conv||typeof conv!=="object")return;
+  if(!Array.isArray(conv.facts))conv.facts=[];
+  const recent=GROUP_MEM.filter(x=>x&&x.text).slice(-20);
   if(!recent.length)return;
   conv.summary=recent.map(x=>x.who+"："+String(x.text).slice(0,50))
     .join("；").slice(-600);
-  const facts=GROUP_MEM.filter(x=>/记住|我叫|生日|不吃|喜欢|讨厌|答应|约定/.test(x.text))
+  const facts=GROUP_MEM.filter(x=>x&&x.text&&/记住|我叫|生日|不吃|喜欢|讨厌|答应|约定/.test(x.text))
     .map(x=>String(x.text).slice(0,60));
   conv.facts=[...new Set([...conv.facts,...facts])].slice(-20);
   conv.sinceSummary=0;groupConvSave();}
@@ -11380,6 +11462,7 @@ function groupTurnFinish(round){
    冷却/同家单聊冲突者等候不跳过;离线中途掉线明示跳过。 */
 function groupNext(round=GROUP.round){
   if(round!==GROUP.round||groupSessions().length)return;
+  GROUP.queue=GROUP.queue.filter(i=>Number.isInteger(i)&&AIS[i]);
   const dropped=GROUP.queue.filter(i=>!groupAiOnline(i));
   GROUP.queue=GROUP.queue.filter(groupAiOnline);
   if(dropped.length)addNotice(dropped.map(i=>AIS[i].name).join("、")
@@ -11401,6 +11484,11 @@ function groupNext(round=GROUP.round){
     GROUP.timer=setTimeout(()=>groupNext(round),300);return;}
   const sess=chatSessions.get(sessSlotKey(ai,true));
   if(sess){sess.groupRound=round;groupArmWatchdog(sess,round);}
+  else{/* startReply 声称成功却没注册会话:按没接上推进,
+          不让轮次永久 active/红钮残留 */
+    GROUP.failedAt[groupFailKey(ai)]=Date.now();
+    addNotice(AIS[ai].name+" 这次没接上，已跳过",true);
+    GROUP.timer=setTimeout(()=>groupNext(round),300);}
   syncSendBtn();}
 /* 打断当前生成并妥善收尾(插话/切群聊/切单聊/切AI共用):
    半句保留在原气泡(群气泡回单聊隐藏、单聊气泡进群隐藏,隔离不串),
@@ -11434,7 +11522,7 @@ function groupInterruptCurrent(){
 function groupStartRound(text){
   GROUP.pendingText="";GROUP.userText=text;GROUP.log=[];
   GROUP.winner=-1;
-  GROUP.allReply=/@所有人|@全体|@大家/.test(text)
+  GROUP.allReply=groupAllMention(text)
     ||String(GROUP._toolHint||"").includes("群投票");
   GROUP.phase="director";GROUP.active=true;
   const conv=groupConv();
@@ -11442,6 +11530,8 @@ function groupStartRound(text){
   if(conv.messages.length>200)conv.messages=conv.messages.slice(-200);
   const decision=decideSpeakers(conv,text);
   GROUP.queue=decision.speakers.slice();
+  if(GROUP.queue.length&&/离线，本轮不派/.test(decision.note||""))
+    addNotice(decision.note.split("；").slice(1).join("；"),true);
   if(!GROUP.queue.length){
     GROUP.active=false;GROUP.phase="";
     addNotice(groupMentions(text,false).length
@@ -11450,6 +11540,8 @@ function groupStartRound(text){
     syncSendBtn();return;}
   groupNext(GROUP.round);}
 function groupSend(text){
+  text=typeof text==="string"?text:String(text??"");
+  if(!text.trim()){syncSendBtn();return;}
   const toolOut=groupToolCommand(text);
   if(toolOut===""){syncSendBtn();return;} /* 本地命令已处理,不派活 */
   if(toolOut)text=toolOut; /* 改写派活(如大家投票),提示在 _toolHint */
@@ -11473,11 +11565,22 @@ function groupSend(text){
     if(GROUP.pendingText!==text)return;
     if(ACCOUNT_AT<acctReqAt&&Date.now()-acctReqAt<900){
       GROUP.pendingTimer=setTimeout(fire,100);return;}
+    /* 登录态还在自动确认中(有成员未知)且当前无人可派/被@者
+       离线:多等几秒让后台预热探完,不因没手动点过就误判离线;
+       全员已知则不等,最多等6秒不卡死 */
+    const unknown=AIS.some((_,i)=>!apiCfgFor(i)&&
+      !(typeof accountOf==="function"&&accountOf(i)&&accountOf(i).known)
+      &&!(AIS[i].key==="muse"&&groupMuseAccount()&&groupMuseAccount().known));
+    const needWait=!groupOnlineIdx().length
+      ||groupMentions(text,false).some(i=>!groupAiOnline(i));
+    if(unknown&&needWait&&Date.now()-acctReqAt<6000){
+      bridge({action:"accountInfo"},{quiet:true,force:true});
+      GROUP.pendingTimer=setTimeout(fire,1000);return;}
     groupStartRound(text);};
   GROUP.pendingTimer=setTimeout(fire,interrupting?550:180);
   syncSendBtn();}
 function groupAfterReply(sess){
-  if(!sess||sess.groupRound!==GROUP.round)return;
+  if(!sess||!AIS[sess.ai]||sess.groupRound!==GROUP.round)return;
   clearTimeout(sess._groupWd);
   if(sess.text){GROUP.evidence[groupFailKey(sess.ai)]=Date.now();
     delete GROUP.failedAt[groupFailKey(sess.ai)];}
@@ -11499,7 +11602,7 @@ function groupAfterReply(sess){
     groupMentions(sess.text).forEach(i=>{
       if(i!==sess.ai&&!spoken.has(AIS[i].name)&&!GROUP.queue.includes(i)
          &&GROUP.log.length+GROUP.queue.length<5)GROUP.queue.push(i);});}
-  GROUP.queue=GROUP.queue.filter(groupAiOnline);
+  /* 排队中途掉线不在这里静默过滤:交给 groupNext 明示跳过 */
   if(GROUP.queue.length&&!groupSessions().length){
     clearTimeout(GROUP.timer);const round=GROUP.round;
     GROUP.timer=setTimeout(()=>groupNext(round),700+Math.random()*1400);}
@@ -11542,7 +11645,7 @@ function restoreGroupHistory(){
     if(ai<0){addNotice(who+"："+x.text,true);n++;continue;}
     const d=document.createElement("div");
     d.className="msg ai grp";d.dataset.grpRestored="1";
-    d.innerHTML=`<img loading="lazy" decoding="async" class="mava ai-ava" src="${AIS[ai].img}" alt="">`
+    d.innerHTML=`<img loading="lazy" decoding="async" class="mava ai-ava"${groupAvaAttr(ai)} src="${groupAvaSrc(ai)}" alt="">`
       +`<div><div class="grpName">${esc(who)}</div>`
       +`<div class="bubble"><div class="md">${mdHTML(x.text)}</div></div></div>`;
     box.appendChild(d);
@@ -11646,7 +11749,7 @@ function startReply(text,useTray=false,rollback=null,aiOverride=null,isGroup){
   const prevFinal=(lastAiFinalByAi[prevKey]||"").length>=prevDom.length
     ?(lastAiFinalByAi[prevKey]||""):prevDom;
   const d=document.createElement("div");d.className="msg ai"+(grp?" grp":"");
-  d.innerHTML=`<img decoding="async" class="mava ai-ava" src="${AIS[sessAi].img}" alt="">
+  d.innerHTML=`<img decoding="async" class="mava ai-ava"${grp?groupAvaAttr(sessAi):""} src="${grp?groupAvaSrc(sessAi):AIS[sessAi].img}" alt="">
     <div>${grp?`<div class="grpName">${esc(AIS[sessAi].name)}</div>`:""}<div class="bubble"><div class="md"></div><div class="typing"><i></i><i></i><i></i></div></div></div>`;
   box.appendChild(d);animateMsgIn(d,"ai");
   if(grp===GROUP.on)followAgain();
@@ -12616,8 +12719,8 @@ function openAISheet(refresh=true){
       <span class="am"><b>AI茶话会</b><span>${GROUP.on?"群聊中 · 点此退出":"拉群聊 · 仅在线成员参与"} · ${groupOnlineIdx().length} 人在线</span></span>
       <span class="tick">${ic("check",19)}</span></button>
     <button class="aiRow" id="groupMuseRow">
-      <span class="museLive" style="position:relative;display:block">
-      <img loading="lazy" decoding="async" class="ai-ava" src="${AIS[0].img}" alt=""></span>
+      <span style="position:relative;display:block">
+      <img loading="lazy" decoding="async" class="ai-ava" data-gmuse="1" src="${GROUP_MUSE_AVA}" alt=""></span>
       <span class="am"><b>Muse 茶话会账号 ${aiPresenceHTML(0,true)}</b><span>群聊专用第二账号 · ${esc(loginStatusText(0,groupMuseAccount()))} · 点按登录</span></span>
       <span class="chev">${ic("chev",16)}</span></button>
     ${AIS.map((a,i)=>`<button class="aiRow ${a.key===state.ai?"on":""}" data-ai="${a.key}">
@@ -14035,8 +14138,19 @@ function init(){
   initWallpaperNative(); /* 启动从原生恢复/迁移自定义壁纸 */
   document.addEventListener("visibilitychange",()=>{
     /* 回前台可能刚在系统设置改过玻璃强度,强制重查一次 */
-    if(!document.hidden)requestGlassTint(true);});
-  bridge({action:"accountInfo"},{quiet:true});
+    if(!document.hidden){requestGlassTint(true);
+      /* 回前台自动刷新各家登录态,不用手动逐个点 AI 切换 */
+      bridge({action:"accountInfo"},{quiet:true,force:true});}});
+  bridge({action:"accountInfo"},{quiet:true,force:true});
+  /* 前台定时自动刷新登录态(原生侧节流预热,已知在线不重探) */
+  setInterval(()=>{
+    if(document.hidden)return;
+    const sheet=$("#sheet");
+    if(state.screen==="chat"||state.screen==="mine"
+       ||state.screen==="notify"
+       ||(sheet&&sheet.classList.contains("show")))
+      bridge({action:"accountInfo"},{quiet:true,force:true});
+  },45000);
   if(!userAvatar)bridge({action:"avatarGet"},{quiet:true});
   go("home");
   let _rszT=0;
@@ -14070,6 +14184,7 @@ window.__setMusePoster=function(u){if(!u||typeof u!=="string")return;
  const apply=()=>{if(m)m.img=u;
   document.querySelectorAll("img.ai-ava,.histHead img,#topAva,#centerAva").forEach(im=>{
    if(im.id==="centerAva"&&GROUP.on)return; /* 群聊中间是用户头像 */
+   if(im.dataset&&im.dataset.gmuse)return; /* 第二账号头像不被主账号poster换掉 */
    const src=im.getAttribute("src")||"";
    if(src.indexOf("muse-avatar.png")>=0||(old&&src===old))im.src=u;});
   if(curAI().key==="muse"){const t=$("#topAva"),c=$("#centerAva");

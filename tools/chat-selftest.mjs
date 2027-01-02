@@ -23,7 +23,7 @@ function slice(start, end) {
   return html.slice(a, b);
 }
 const SEGMENTS = [
-  slice("const AIS=[", "\n];") + "\n];",
+  slice("const AIS=[", "/* ===== 聚合 API"),
   slice("/* ===== 聚合 API", "function normApp("),
   slice("function accountOf(", "function toggleRowHTML"),
   slice("function applyUserAvatar(", "window.__onNativeAvatar"),
@@ -1032,10 +1032,10 @@ test("原生:槽位7映射group标记且回网页ai=0", () => {
 test("原生:排队90s过期有失败回传不静默", () => {
   const m = fs.readFileSync(path.join(root, "src/dualchat/DAWebBridge.m"), "utf8");
   ok(m.includes("排队超90秒") && m.includes("expireQueued443")); });
-test("版本:476", () => {
+test("版本:477", () => {
   const y = fs.readFileSync(path.join(root, "cloud/project.yml"), "utf8");
-  ok((y.match(/CURRENT_PROJECT_VERSION: "476"/g) || []).length >= 1 &&
-     !/CURRENT_PROJECT_VERSION: "(?!476")/.test(y)); });
+  ok((y.match(/CURRENT_PROJECT_VERSION: "477"/g) || []).length >= 1 &&
+     !/CURRENT_PROJECT_VERSION: "(?!477")/.test(y)); });
 
 /* ================= ChatGPT 连通实证 ================= */
 test("ChatGPT:已登录但无连通实证(onlineState未知)标离线不派活", () => { const c = load(); onlineAll(c);
@@ -1278,6 +1278,13 @@ test("长按复制:clipboard不可用时execCommand兜底,空文本明示", asyn
 test("长按复制:CSS压系统callout+contextmenu走自有菜单(源码口径)", () => {
   ok(html.includes("#msgs .msg .bubble{-webkit-touch-callout:none}"));
   ok(/contextmenu[\s\S]{0,200}lpTarget\(e\)/.test(html)); });
+
+test("第二账号头像:不挂主账号实时层/poster不换群头像", () => {
+  const row = html.slice(html.indexOf('id="groupMuseRow"'), html.indexOf('id="groupMuseRow"') + 400);
+  ok(!row.includes("museLive"), "茶话会账号行不应挂museLive");
+  ok(row.includes('data-gmuse="1"') && row.includes("GROUP_MUSE_AVA"));
+  ok(html.includes("im.dataset.gmuse"), "poster应跳过第二账号头像");
+  ok(html.includes("grp?groupAvaSrc(sessAi)"), "群气泡Muse应用第二账号头像"); });
 
 await runTests();
 console.log(`\n${pass} passed, ${fail} failed`);
