@@ -6022,6 +6022,10 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 - (void)armMusePoll320 { [self startClaudePoll323]; }
 - (void)musePoll320 {
     if (_aiIdx != 0 || !_isCurrent323) { [self stopClaudePoll323]; return; }
+    /* perf470 隐藏/后台停刮:App非活跃时evaluate只耗电抢帧,回前台
+       由生命周期/切页路补刮;生成中进后台靠后台任务+回前台对账 */
+    if ([[UIApplication sharedApplication] applicationState] !=
+        UIApplicationStateActive) return;
     [self log331:@"musepoll" sig:_bridge ? @"bridge" : @"nil"
             line:[NSString stringWithFormat:
           @"build324 Muse轮询timer活着 bridge=%@", _bridge ? @"有" : @"nil"]];
@@ -6035,7 +6039,7 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
         idleTicks435 = 0;
     } else {
         idleTicks435++;
-        int every435 = idleTicks435 <= 4 ? 2 : 5;
+        int every435 = idleTicks435 <= 4 ? 2 : 10; /* perf470 持续空闲15s一刮(原7.5s),桥observer实时路不变 */
         if (idleTicks435 % every435) return;
     }
     [_bridge scrapeMessages]; /* build323 无条件刮,空表也记心跳计数 */

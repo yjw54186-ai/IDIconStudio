@@ -2432,6 +2432,29 @@ static double dbVoicePcmSeconds(void) {
     return g_dbVoicePcmRate > 0
         ? (double)g_dbVoicePcmN / (double)g_dbVoicePcmRate : 0;
 }
+/* 录音与音乐协调:开始先通知播放器渐弱暂停,再切 PlayAndRecord;
+   teardown 切回 Playback 后通知渐强恢复。Swift 播放器与本地/
+   在线流同口径,重复 began/ended 由各自状态守卫幂等。 */
+static void wuiMusicVoiceBegan(void);
+static void wuiMusicVoiceEnded(void);
+static void dbVoiceMusicTransition(int began) {
+    @try {
+        id_t bridge = K("IDMusicBridge");
+        const char *sel = began ? "voiceRecordingBegan"
+                                : "voiceRecordingEnded";
+        if (bridge && respondsTo(bridge, sel)) v0(bridge, sel);
+    } @catch (...) {
+        crumbLog("dbVoiceMusicTransition 桥异常已隔离 began=%d", began);
+    }
+    @try {
+        if (began) wuiMusicVoiceBegan();
+        else wuiMusicVoiceEnded();
+    } @catch (...) {
+        crumbLog("dbVoiceMusicTransition 本地音乐异常已隔离 began=%d",
+                 began);
+    }
+    crumbLog("dbVoiceMusicTransition began=%d", began);
+}
 /* teardown 逐项隔离:每步独立 @try,一项抛异常不跳过后续清理;
    全局先摘空再清理,异常/重入都不二次 release 同一对象。 */
 static void dbVoiceTeardown(int cancelTask) {
@@ -2467,6 +2490,7 @@ static void dbVoiceTeardown(int cancelTask) {
            留在 PlayAndRecord/voiceChat,紧接着的豆包回复走听筒 */
         ceAudioPlaybackSpeaker("voice-teardown");
     } @catch (...) { crumbLog("dbVoiceTeardown 会话恢复异常已隔离 cancel=%d", cancelTask); }
+    dbVoiceMusicTransition(0);   /* Playback 已恢复,音乐渐强续播 */
 }
 /* 0字文件重试:缓存 PCM 写 WAV,SFSpeechURLRecognitionRequest
    重新识别,端侧设置与首轮反向(首轮端侧无果→服务器;
@@ -2794,6 +2818,7 @@ static void dbVoiceBegin(int gen) {
         dbVoiceFail("语音识别不可用", "识别服务当前不可用，稍后再试或打字发送。");
         return;
     }
+    dbVoiceMusicTransition(1);   /* 先渐弱暂停音乐,再切录音会话 */
     id_t sess = m0(K("AVAudioSession"), "sharedInstance");
     id_t err = NULL;
     signed char catOk = 0, actOk = 0;
@@ -2801,12 +2826,13 @@ static void dbVoiceBegin(int gen) {
         catOk = ((signed char(*)(id_t, SEL_T, id_t, unsigned long, id_t *))objc_msgSend)(
             sess, S("setCategory:withOptions:error:"),
             ns("AVAudioSessionCategoryPlayAndRecord"),
-            8UL | 4UL | 32UL | 2UL, &err); /* 扬声器+蓝牙耳机+A2DP+压低其他音频,旧10无蓝牙 */
-    if (!catOk && sess && respondsTo(sess, "setCategory:withOptions:error:")) {   /* 选项组合被拒退回最小组合,不带病激活 */
+            8UL | 4UL | 32UL | 1UL | 2UL, &err); /* 扬声器+蓝牙+A2DP+混音+压低其他音频:同应用音乐可渐弱不硬断 */
+    if (!catOk && sess && respondsTo(sess, "setCategory:withOptions:error:")) {   /* 组合被拒退回混音最小组合,不带病激活 */
             err = NULL;
             catOk = ((signed char(*)(id_t, SEL_T, id_t, unsigned long, id_t *))objc_msgSend)(
                 sess, S("setCategory:withOptions:error:"),
-                ns("AVAudioSessionCategoryPlayAndRecord"), 8UL, &err);
+                ns("AVAudioSessionCategoryPlayAndRecord"),
+                8UL | 1UL | 2UL, &err);
         }
     crumbLog("dbVoiceBegin setCategory ok=%d err=%lld", (int)catOk,
              err ? mLL(err, "code") : 0LL);

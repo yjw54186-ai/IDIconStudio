@@ -1882,8 +1882,8 @@ _loginVisible = YES;
     /* build335 后台停放自愈:非展开态每轮刮取定格alpha/层级,
        任一路径(切页残留/布局抢写)把网页抬回alpha1,1.5s内压回
        不透;展开态_loginVisible守卫不误压。签名面包屑同轮。 */
-    [self parkBackground335:@"scrape"];
-    [self webStateCrumb335:@"scrape"];
+    /* perf470 节流判定前移:0.4s内被合并的重复刮取不再先做停放+
+       状态面包屑(日志/布局写),合并路只登记尾随 */
     /* build347 scrape节流合并:0.4s内重复刮取合并一次尾随(封面回填/
        收起/回调密发不叠cmd),尾随必跑不丢最后一刮 */
     { double now347 = [[NSDate date] timeIntervalSince1970];
@@ -1904,6 +1904,8 @@ _loginVisible = YES;
       }
       [[self state347] setObject:[NSNumber numberWithDouble:now347]
                           forKey:@"lastScrapeAt347"]; }
+    [self parkBackground335:@"scrape"];
+    [self webStateCrumb335:@"scrape"];
     if (_isMuse318) {
         if (!_claudeIf323) { /* build325 接口nil当场补建,不向nil静默发 */
             daHostCrumb("build325 Muse接口nil当场补建");

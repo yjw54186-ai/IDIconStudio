@@ -142,6 +142,25 @@ void daCoreMountChat(void) {
         if (v && m0(v, "superview") == g_musePage && i != g_daCur)
             vBool(v, "setHidden:", 1);
     }
+    /* perf470 核心重挂载去重:同AI同尺寸同主题且视图已挂载时只激活,
+       不重跑背景卡/布局/左右卡刷新+挂载日志(日志57次);主题/尺寸/
+       AI任一变化走全量挂载,切回自愈口径不变 */
+    { static id_t lastMountView470; static int lastMountAi470 = -1;
+      static long lastMountSig470;
+      id_t curView470 = daVCView(g_daCur);
+      long sig470 = g_ceThemeGen297 * 1000000L +
+          (long)(g_dbPageW > 0 ? g_dbPageW : screenBounds().size.w) * 1000L +
+          (long)(g_dbPageH > 0 ? g_dbPageH : screenBounds().size.h);
+      if (curView470 && curView470 == lastMountView470 &&
+          g_daCur == lastMountAi470 && sig470 == lastMountSig470 &&
+          m0(curView470, "superview") == g_musePage) {
+          vBool(curView470, "setHidden:", 0);
+          daVCActivate(g_daCur);
+          aiChromeRefresh(); dbLeftCardRefresh(); /* 头部/左卡仍同步,不 stale */
+          return;
+      }
+      lastMountView470 = curView470; lastMountAi470 = g_daCur;
+      lastMountSig470 = sig470; }
     bgInstallChatCard(g_musePage, 1, g_dbPageW > 0 ? g_dbPageW : screenBounds().size.w,
                       g_dbPageH > 0 ? g_dbPageH : screenBounds().size.h); /* build280 评审:中卡挂载即补图,不等左右滑 */
     id_t view = daVCView(g_daCur);
@@ -4135,10 +4154,14 @@ static void dbAvatarStaticRefresh(void) {
         if (g_wuiAvatarOn) mD(g_dbTitleAvatar, "setAlpha:", g_wuiAvatarVisible ? 1.0 : 0.01); /* build422 */
         else if (!g_dbWebVisible) mD(g_dbTitleAvatar, "setAlpha:", 1.0);
         v1(g_dbTitleAvatar, "bringSubviewToFront:", g_daAvatarIv);
-        if (g_dbAvatarWeb && !g_dbAvatarWebReady) {
+        if (g_dbAvatarWeb && !g_dbAvatarWebReady && !g_splash) {
+            /* perf470 头像重载死循环根治:旧条件 !loaded 绕过20s节流,
+               开屏延后加载期 loaded恒0,每次状态刷新都调重载+打日志
+               (启动2秒156次)抢主线程。开屏期只显poster不试载;
+               其后无论loaded与否25s最多一试。 */
             static double lastTry240;
             double now240 = dbNow();
-            if (!g_dbAvatarWebLoaded || now240 - lastTry240 > 20.0) {
+            if (now240 - lastTry240 > 25.0) {
                 lastTry240 = now240;
                 dbAvatarWebLoad(g_dbAvatarWebLoaded ? 1 : 0); /* 空白/未定位节流重载 */
                 crumbLog("build240 Muse头像未定位 poster兜底+重载 ready=%d loaded=%d",
