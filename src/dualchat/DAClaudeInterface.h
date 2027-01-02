@@ -36,6 +36,8 @@
     BOOL _inFlight431; BOOL _pending431; /* build431 刮取合并:在途不被新轮作废 */
     NSInteger _inFlightRound431; double _inFlightSince431;
     double _dropFirstAt431; /* build431 条数骤降确认窗起点(震荡计数) */
+    NSString *_lastDropLogKind; double _lastDropLogAt;
+    NSInteger _dropLogSuppressed; /* 骤降/空表日志同类15s节流 */
 }
 - (id)initWithWebView:(WKWebView *)webView
              delegate:(id<DAClaudeInterfaceDelegate>)delegate;

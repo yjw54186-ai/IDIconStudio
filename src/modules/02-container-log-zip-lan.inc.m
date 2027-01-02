@@ -437,6 +437,13 @@ void ceLogWriteFmt(char level, const char *fmt, ...) {
     ceLogWrite(level, fmt, ap);
     __builtin_va_end(ap);
 }
+/* Swift 音乐宿主无桥接头、调不了 C 变参:非变参导出供
+   @_silgen_name 直连,歌词等宿主日志走同一 ceLog 落盘/导出
+   (app-log.txt + 内存环),不再只打 NSLog 导出里看不见。
+   msg 恒作 %s 实参,内容里的 % 不当格式串。 */
+void ceLogCStr(char level, const char *msg) {
+    if (msg && msg[0]) ceLogWriteFmt(level, "%s", msg);
+}
 static void ceLogWriteFmtDirect(char level, const char *fmt, ...) {
     va_list_t ap; __builtin_va_start(ap, fmt);
     ceLogWriteEx(level, 1, fmt, ap);   /* 面包屑直写不攒批:崩前最后一条必须已落盘 */

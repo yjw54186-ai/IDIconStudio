@@ -940,7 +940,7 @@ body.no-glass .lpMenu{background:var(--card);
   transform:translateX(calc(-110% - 16px));max-height:none}
 #sheet[data-kind="aiswitch"].show{transform:none}
 #sheet[data-kind="aiswitch"]::before{content:none} /* build421 全局圆角:去小三角防切角 DawnUI */
-body.kb-open #sheet[data-kind="aiswitch"]{bottom:calc(var(--kb,0px) + 8px);max-height:none}
+body.kb-open #sheet[data-kind="aiswitch"]{bottom:calc(var(--floatkb,0px) + 8px);max-height:none}
 #sheet h3{margin:0 0 12px;font-size:16px}
 .aiRow{display:flex;align-items:center;gap:12px;width:100%;padding:10px 8px;border-radius:14px;text-align:left;transition:background .3s var(--dawn-spring),transform .3s var(--dawn-squash)}
 .aiRow.on{background:color-mix(in srgb,var(--acc) 13%,transparent)}
@@ -970,9 +970,9 @@ body.kb-open #tabbar{transform:translateY(calc(100% + 30px));opacity:0;pointer-e
   transition:transform var(--kbdur,.25s) var(--kb-curve),opacity .12s ease,visibility 0s var(--kbdur,.25s)}
 #sheet{transition:bottom var(--kbdur,.25s) var(--kb-curve),max-height var(--kbdur,.25s) var(--kb-curve),transform .38s var(--dawn-exit),opacity .28s ease-in,visibility 0s .38s,pointer-events 0s .38s} /* build421 关闭动画:visibility 延迟到滑出结束,不瞬间消失 DawnUI */
 .drawer{transition:padding-bottom var(--kbdur,.25s) var(--kb-curve),transform .38s var(--dawn-exit),opacity .28s ease-in,visibility 0s .38s,pointer-events 0s .38s}
-body.kb-open #sheet{bottom:calc(var(--kb,0px) + 10px);
+body.kb-open #sheet{bottom:calc(var(--floatkb,0px) + 10px);
   max-height:calc(100dvh - var(--kb,0px) - 40px - var(--sat))}
-body.kb-open .drawer{padding-bottom:calc(var(--kb,0px) + 20px + var(--sab))}
+body.kb-open .drawer{padding-bottom:calc(var(--floatkb,0px) + 20px + var(--sab))}
 /* 键盘严丝合缝(几何推导,真机无法实测):#app 高=--vvh=vv.height、
    位移 --vvtop,底边=vvtop+vv.height=innerHeight-(--kb)=键盘顶边
    (壳压矮 webview 时 innerHeight 本身已扣键盘,--kb=0 同式成立)。
@@ -1015,7 +1015,7 @@ html[data-mode="dark"] .tab.on{color:var(--acc)}
 .swatch.on{transform:scale(1.14)}
 .swatch.on::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2.2px solid var(--c)}
 .footNote{text-align:center;font-size:11px;color:var(--sub);line-height:1.8;padding:22px 10px 6px}
-#toast{position:fixed;left:50%;bottom:calc(92px + var(--sab)*.32 + var(--kb,0px));transform:translate(-50%,16px);z-index:99;
+#toast{position:fixed;left:50%;bottom:calc(92px + var(--sab)*.32 + var(--floatkb,0px));transform:translate(-50%,16px);z-index:99;
   padding:10px 17px;border-radius:18px;font-size:13.5px;font-weight:600;opacity:0;pointer-events:none;visibility:hidden;
   transition:opacity .35s var(--dawn-spring),transform .35s var(--dawn-spring),bottom .3s var(--dawn-spring),visibility 0s .35s;max-width:86vw;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0);visibility:visible;
@@ -2351,7 +2351,7 @@ html[data-mode="dark"] body.liquid:not(.wall-bg) #app{background:
    时底下都是同一整块渐变,不再露白;键盘真开时被键盘盖住
    无影响。#app 改透明,各主题/模式/液态变体原样搬到 #appBg,
    选择器与层叠顺序与原 #app 规则一致,视觉不变。 */
-#appBg{position:absolute;left:0;right:0;top:0;height:100dvh;z-index:0;
+#appBg{position:fixed;inset:0;height:100dvh;z-index:-1; /* fixed全屏,不随#app压矮截断/挤压渐变 */
   pointer-events:none;
   background:radial-gradient(130% 52% at 50% -12%,color-mix(in srgb,var(--acc) 16%,transparent),transparent 68%),
   linear-gradient(180deg,color-mix(in srgb,var(--acc) 5%,var(--bg)) 0%,var(--bg) 46%,color-mix(in srgb,var(--acc) 4%,var(--bg)) 100%)}
@@ -2659,8 +2659,14 @@ body.no-glass #quickBar .qseg button.on{background:var(--chip)}
  padding:0;gap:8px;align-items:center;width:calc(100% - 24px);
  max-width:calc(100% - 24px);min-width:0;box-sizing:border-box;
  clip-path:none;-webkit-clip-path:none;overflow:visible}
-body.kb-open #inputBar.wxBar{margin:8px 12px 8px;padding:0}
-body.wx-panel #inputBar.wxBar{margin-bottom:8px}
+/* 底部统一顶起:Dock/键盘留白只由聊天屏 padding-bottom 一处承担,
+   与 #app 高度同时长同曲线过渡;输入栏下边距恒 8px 不再瞬变,
+   面板/键盘/收起全程只有一条栏在动,不与旧位置重叠成双栏 */
+#scr-chat{padding-bottom:calc(84px + var(--sab)*.32);
+ transition:padding-bottom var(--kbdur,.25s) var(--kb-curve)}
+body.kb-open #scr-chat{padding-bottom:0}
+#inputBar.wxBar{margin:8px 12px}
+body.kb-open #inputBar.wxBar{padding:0}
 .wxCirc,#wxCapsule{background:var(--mat);border:.5px solid var(--mat-brd);
  box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 8px 22px rgba(70,70,80,.10);
  -webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);
@@ -2691,26 +2697,244 @@ body.liquid #inputBar.wxBar .wxInBtn{background:none!important;border:0!importan
 #inputBar.wxLongR #wxCapsule{transform:scale(1.02,.94)}
 #inputBar.wxLongC #wxCapsule{transform:scale(1.03,.93)}
 #inputBar.wxLongC .wxCirc{transform:scale(.94)}
-#emojiBar{flex:none;display:none;margin:0 12px calc(84px + var(--sab)*.32);border-radius:26px;
+#emojiBar{flex:none;display:none;margin:0 12px 0;overflow:hidden;border-radius:26px;
  padding:14px;max-height:282px;overflow-y:auto;position:relative;z-index:4}
-#emojiBar.show{display:block;animation:wxPanelIn .35s cubic-bezier(.32,.72,0,1)}
-@keyframes wxPanelIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+#emojiBar.show{display:block} /* 固定输入栏上方,transform/opacity 展开收回 */
 #inputBar.wxBar{transition:none}
-body.wx-switching .wxCirc,body.wx-switching #wxCapsule,body.wx-switching #emojiBar,body.wx-switching #quickBar{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+body.wx-switching .wxCirc,body.wx-switching #wxCapsule{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+#scr-chat.on>#quickBar,#scr-chat.on>#trayBar,#scr-chat.on>#inputBar,#scr-chat.on>#emojiBar{animation:none}
 #emojiBar .emoGrid{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
 #emojiBar .emoGrid button{font-size:26px;line-height:1.5;background:none;border:0;cursor:pointer;padding:4px 0}
-#wxRec{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:200;display:none}
-#wxRec.open{display:block}
-#wxRec .wxWave{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);
- background:#95ec69;border-radius:24px;padding:34px 54px;font-size:24px;letter-spacing:3px;color:#2f6b1f}
-#wxRec .wxWave:after{content:"";position:absolute;left:50%;bottom:-18px;transform:translateX(-50%);
- border:10px solid transparent;border-top-color:#95ec69;border-bottom:0}
-#wxRec .wxRecHint{position:absolute;left:0;right:0;top:56%;text-align:center;color:#fff;font-weight:700;font-size:16px}
-#wxRec .wxZones{position:absolute;left:0;right:0;bottom:0;height:180px;display:flex;gap:20px;padding:0 10px}
-#wxRec .wxZone{flex:1;background:rgba(255,255,255,.25);border-radius:999px 999px 0 0;
- display:grid;place-items:center;color:#fff;font-weight:700;font-size:17px;transition:background .2s,transform .3s cubic-bezier(.34,1.8,.64,1)}
-#wxRec .wxZone.on{background:rgba(255,255,255,.45);transform:scale(1.04)}
+/* 录音全屏最终版(照微信布局学形、材质换液态玻璃跟随主题):
+   波形气泡居中+松手提示在其下,底部一整块大弧形玻璃面板,
+   左「取消」右「滑到这里 转文字」为沿弧面斜置的弧带(图标在上、
+   文字沿弧切线倾斜),不再是双胶囊。背景/气泡/弧面/波形/转文字
+   全部由 --acc 主题色派生,不写死微信绿(主题选绿才绿,默认白
+   主题为中性)。整屏霜化遮罩只做一层真模糊,气泡/提示/弧面板为
+   嵌套玻璃面不叠模糊(同嵌套玻璃口径),影只留 inset 高光防
+   backdrop 容器内矩形方框。两档跟随现有令牌:关档=系统材质
+   (--lg 气泡/--mat 弧面,blur24 saturate1.8),液态档=
+   --lq-strong/--lq-nested 且遮罩模糊随 --lq-t 同步;深色走令牌
+   深色变体+遮罩压暗。避开 Dock:弧面板底边距底 80+sab*.32,
+   在 Dock 顶边(约距底72+sab*.32)上方留缝,不盖 Dock;弧高138,
+   弧顶约距底229(中心中立脊),两侧标签中心约距底150,落在现有
+   滑动判定线 innerHeight-190 之下,手指滑到标签即进区,
+   手势/功能判定一行不变。 */
+#wxRec{position:fixed;inset:0;z-index:200;display:none;color:var(--ink);
+ background:radial-gradient(120% 46% at 50% 108%,color-mix(in srgb,var(--acc) 22%,transparent),transparent 70%),
+  linear-gradient(180deg,color-mix(in srgb,var(--acc) 8%,rgba(245,245,247,.34)),
+  rgba(245,245,247,.44) 52%,color-mix(in srgb,var(--acc) 12%,rgba(245,245,247,.54)));
+ -webkit-backdrop-filter:blur(24px) saturate(1.8) brightness(1.02);
+ backdrop-filter:blur(24px) saturate(1.8) brightness(1.02)}
+html[data-mode="dark"] #wxRec{
+ background:radial-gradient(120% 46% at 50% 108%,color-mix(in srgb,var(--acc) 26%,transparent),transparent 70%),
+  linear-gradient(180deg,color-mix(in srgb,var(--acc) 10%,rgba(14,14,17,.40)),
+  rgba(14,14,17,.50) 52%,color-mix(in srgb,var(--acc) 14%,rgba(14,14,17,.58)));
+ -webkit-backdrop-filter:blur(24px) saturate(1.8) brightness(.94);
+ backdrop-filter:blur(24px) saturate(1.8) brightness(.94)}
+body.liquid #wxRec{
+ -webkit-backdrop-filter:blur(calc(var(--lq-blur-strong) + 10px)) saturate(var(--lq-sat)) brightness(var(--lq-bri));
+ backdrop-filter:blur(calc(var(--lq-blur-strong) + 10px)) saturate(var(--lq-sat)) brightness(var(--lq-bri))}
+#wxRec.open{display:block;animation:wxRecIn .32s var(--dawn-tide)}
+@keyframes wxRecIn{from{opacity:0}to{opacity:1}}
+/* 波形气泡居中:强玻璃面叠主题色染(关档 --lg,液态 --lq-strong),
+   主题色波形条,小尾巴朝下指松手提示 */
+#wxRec .wxWave{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);
+ display:flex;align-items:center;gap:5px;height:96px;padding:0 42px;border-radius:32px;
+ background:linear-gradient(165deg,color-mix(in srgb,var(--acc) 20%,transparent),
+  color-mix(in srgb,var(--acc) 10%,transparent) 55%,color-mix(in srgb,var(--acc) 15%,transparent)),var(--lg);
+ border:.5px solid color-mix(in srgb,var(--acc) 26%,var(--lg-brd));
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(255,255,255,.38),
+  inset 1px 0 0 rgba(255,255,255,.45),inset -1px 0 0 rgba(255,255,255,.22);
+ transition:background .35s var(--dawn-tide),border-color .35s var(--dawn-tide)}
+html[data-mode="dark"] #wxRec .wxWave{
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(255,255,255,.08),
+  inset 1px 0 0 rgba(255,255,255,.14),inset -1px 0 0 rgba(255,255,255,.06)}
+body.liquid #wxRec .wxWave{
+ background:linear-gradient(165deg,color-mix(in srgb,var(--acc) 22%,transparent),
+  color-mix(in srgb,var(--acc) 10%,transparent) 55%,color-mix(in srgb,var(--acc) 16%,transparent)),var(--lq-strong);
+ border:.5px solid color-mix(in srgb,var(--acc) 26%,var(--lq-brd))}
+#wxRec .wxWave:after{content:"";position:absolute;left:50%;bottom:-9px;width:18px;height:18px;
+ transform:translateX(-50%) rotate(45deg);border-radius:0 0 6px 0;
+ background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 12%,transparent),
+  color-mix(in srgb,var(--acc) 16%,transparent)),var(--lg);
+ border-right:.5px solid color-mix(in srgb,var(--acc) 26%,var(--lg-brd));
+ border-bottom:.5px solid color-mix(in srgb,var(--acc) 26%,var(--lg-brd))}
+body.liquid #wxRec .wxWave:after{
+ background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 12%,transparent),
+  color-mix(in srgb,var(--acc) 16%,transparent)),var(--lq-strong);
+ border-right:.5px solid color-mix(in srgb,var(--acc) 26%,var(--lq-brd));
+ border-bottom:.5px solid color-mix(in srgb,var(--acc) 26%,var(--lq-brd))}
+#wxRec.open .wxWave{animation:wxWaveIn .5s var(--dawn-gooey) both}
+@keyframes wxWaveIn{from{opacity:0;transform:translate(-50%,-38%) scale(.82)}
+ to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+/* 波形条:CSS 律动示意录音中(原生未推实时电平,非真实波形) */
+#wxRec .wxWave i{flex:none;width:5px;height:46px;border-radius:999px;
+ background:linear-gradient(180deg,var(--acc-d),var(--acc));
+ transform:scaleY(var(--h,.6));transform-origin:50% 50%;
+ animation:wxBar .9s ease-in-out infinite alternate;animation-delay:calc(var(--d,0)*-.13s)}
+@keyframes wxBar{from{transform:scaleY(calc(var(--h,.6)*.42))}to{transform:scaleY(var(--h,.6))}}
+/* 松手提示:嵌套玻璃胶囊,贴气泡下方;滑入取消/转文字区时变色呼应 */
+#wxRec .wxRecHint{position:absolute;left:50%;top:calc(40% + 80px);transform:translateX(-50%);
+ padding:9px 20px;border-radius:999px;white-space:nowrap;
+ font-size:16px;font-weight:700;color:var(--ink);
+ background:var(--mat);border:.5px solid var(--mat-brd);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 1px 0 0 rgba(255,255,255,.32),
+  inset -1px 0 0 rgba(255,255,255,.18);
+ transition:background .25s,color .25s,border-color .25s}
+html[data-mode="dark"] #wxRec .wxRecHint{
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 1px 0 0 rgba(255,255,255,.08),
+  inset -1px 0 0 rgba(255,255,255,.05)}
+body.liquid #wxRec .wxRecHint{background:var(--lq-nested);border:.5px solid var(--lq-brd)}
+#wxRec.open .wxRecHint{animation:wxHintIn .45s var(--dawn-tide) .06s both}
+@keyframes wxHintIn{from{opacity:0;transform:translate(-50%,10px)}
+ to{opacity:1;transform:translate(-50%,0)}}
+#wxRec:has(#wxZoneCancel.on) .wxRecHint{color:var(--danger);
+ background:linear-gradient(color-mix(in srgb,var(--danger) 14%,transparent),
+  color-mix(in srgb,var(--danger) 14%,transparent)),var(--mat);
+ border-color:color-mix(in srgb,var(--danger) 42%,transparent)}
+#wxRec:has(#wxZoneText.on) .wxRecHint{color:var(--acc-d);
+ background:linear-gradient(color-mix(in srgb,var(--acc) 16%,transparent),
+  color-mix(in srgb,var(--acc) 16%,transparent)),var(--mat);
+ border-color:color-mix(in srgb,var(--acc) 45%,transparent)}
+body.liquid #wxRec:has(#wxZoneCancel.on) .wxRecHint{
+ background:linear-gradient(color-mix(in srgb,var(--danger) 16%,transparent),
+  color-mix(in srgb,var(--danger) 16%,transparent)),var(--lq-nested)}
+body.liquid #wxRec:has(#wxZoneText.on) .wxRecHint{
+ background:linear-gradient(color-mix(in srgb,var(--acc) 18%,transparent),
+  color-mix(in srgb,var(--acc) 18%,transparent)),var(--lq-nested)}
+#wxRec:has(#wxZoneCancel.on) .wxWave i{background:linear-gradient(180deg,var(--danger),var(--danger))}
+/* 底部大弧形:一整块超宽椭圆弧面板(左右溢出屏外,弧面平缓如
+   微信),底边止于 Dock 上方;overflow hidden 把左右弧带高亮裁进
+   弧形内。面板为嵌套玻璃面(关档 --mat 叠主题染,液态
+   --lq-strong 叠主题染),顶缘 inset 高光勾弧线。 */
+#wxRec .wxZones{position:absolute;left:-9%;right:-9%;
+ bottom:calc(80px + var(--sab)*.32);height:138px;overflow:hidden;
+ border-radius:50% 50% 34px 34px/96% 96% 34px 34px;
+ background:radial-gradient(90% 130% at 50% 0%,color-mix(in srgb,var(--acc) 16%,transparent),transparent 62%),
+  linear-gradient(180deg,color-mix(in srgb,var(--acc) 9%,transparent),transparent 58%),var(--mat);
+ border:.5px solid color-mix(in srgb,var(--acc) 22%,var(--mat-brd));
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.85),inset 0 14px 24px -14px rgba(255,255,255,.55),
+  inset 1px 0 0 rgba(255,255,255,.30),inset -1px 0 0 rgba(255,255,255,.18),
+  inset 0 -1px 0 rgba(255,255,255,.25)}
+html[data-mode="dark"] #wxRec .wxZones{
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.30),inset 0 14px 24px -14px rgba(255,255,255,.16),
+  inset 1px 0 0 rgba(255,255,255,.10),inset -1px 0 0 rgba(255,255,255,.06),
+  inset 0 -1px 0 rgba(255,255,255,.08)}
+body.liquid #wxRec .wxZones{
+ background:radial-gradient(90% 130% at 50% 0%,color-mix(in srgb,var(--acc) 20%,transparent),transparent 62%),
+  linear-gradient(180deg,color-mix(in srgb,var(--acc) 11%,transparent),transparent 58%),var(--lq-strong);
+ border:.5px solid color-mix(in srgb,var(--acc) 24%,var(--lq-brd))}
+/* 中心分隔:弧顶中立脊下一道渐隐发丝线,分左右弧带 */
+#wxRec .wxZones:after{content:"";position:absolute;left:50%;top:16px;bottom:20px;width:1px;
+ background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--ink) 16%,transparent) 30%,
+  color-mix(in srgb,var(--ink) 16%,transparent) 72%,transparent)}
+#wxRec.open .wxZones{animation:wxZonesIn .5s var(--dawn-gooey) both}
+@keyframes wxZonesIn{from{opacity:0;transform:translateY(52px)}to{opacity:1;transform:none}}
+/* 左右弧带:各占弧面板一半,高亮整半面染(取消=危险色,转文字=
+   主题色),标签斜置沿弧切线:左带向中心上扬 -14°,右带 +14° */
+#wxRec .wxZone{position:absolute;top:0;bottom:0;width:50%;
+ display:flex;align-items:center;justify-content:center;
+ font-size:16px;font-weight:700;color:var(--sub);
+ transition:background .25s,color .25s}
+#wxZoneCancel{left:0;--rot:-14deg}
+#wxZoneText{right:0;--rot:14deg}
+#wxRec .wxZoneIn{display:flex;flex-direction:column;align-items:center;gap:7px;
+ padding-top:26px;white-space:nowrap;transform:rotate(var(--rot));
+ transition:transform .38s var(--dawn-gooey)}
+#wxRec .wxZoneIn:before{content:"";flex:none;width:34px;height:34px;border-radius:50%;
+ display:grid;place-items:center;font-size:15px;font-weight:800;line-height:1;
+ background:color-mix(in srgb,var(--ink) 8%,transparent);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 0 0 .5px color-mix(in srgb,var(--ink) 10%,transparent);
+ transition:background .25s,color .25s,transform .38s var(--dawn-gooey)}
+#wxZoneCancel .wxZoneIn:before{content:"✕"}
+#wxZoneText .wxZoneIn:before{content:"文"}
+#wxRec .wxZone.on{color:var(--ink)}
+#wxRec .wxZone.on .wxZoneIn{transform:rotate(var(--rot)) scale(1.10)}
+#wxRec #wxZoneCancel.on{color:var(--danger);
+ background:radial-gradient(120% 120% at 50% 108%,color-mix(in srgb,var(--danger) 26%,transparent),transparent 68%),
+  linear-gradient(180deg,color-mix(in srgb,var(--danger) 10%,transparent),color-mix(in srgb,var(--danger) 17%,transparent))}
+#wxRec #wxZoneText.on{color:var(--acc-d);
+ background:radial-gradient(120% 120% at 50% 108%,color-mix(in srgb,var(--acc) 30%,transparent),transparent 68%),
+  linear-gradient(180deg,color-mix(in srgb,var(--acc) 12%,transparent),color-mix(in srgb,var(--acc) 19%,transparent))}
+#wxRec #wxZoneCancel.on .wxZoneIn:before{background:var(--danger);color:#fff}
+#wxRec #wxZoneText.on .wxZoneIn:before{background:var(--acc);color:var(--on-acc)}
+/* 降低透明度:遮罩与玻璃面整层实色回退(同全站口径) */
+@media (prefers-reduced-transparency:reduce){
+ #wxRec,body.liquid #wxRec,html[data-mode="dark"] #wxRec{background:var(--bg);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+ #wxRec .wxWave,#wxRec .wxWave:after,#wxRec .wxRecHint,#wxRec .wxZones,
+ body.liquid #wxRec .wxWave,body.liquid #wxRec .wxWave:after,
+ body.liquid #wxRec .wxRecHint,body.liquid #wxRec .wxZones{background:var(--card)}
+ #wxRec .wxZone.on{background:var(--chip)}}
+@media (prefers-reduced-motion:reduce){
+ #wxRec.open,#wxRec.open .wxWave,#wxRec.open .wxRecHint,#wxRec.open .wxZones,
+ #wxRec .wxWave i{animation:none}
+ #wxRec .wxZone,#wxRec .wxZoneIn,#wxRec .wxZoneIn:before,#wxRec .wxRecHint{transition:none}}
 @media (prefers-reduced-motion:reduce){.wxCirc,#wxCapsule{transition:none}}
+
+/* 悬浮覆盖式底部:背景 #appBg fixed 全屏不动,#app 不再被键盘
+   压矮;输入栏/快捷/托盘/表情组成 #chatFloat 悬浮层锚定底部
+   (Dock 上方/键盘上方),Dock 本就 fixed 悬浮。消息区只加底部
+   内边距让最后一条能滚出悬浮层,不占位压缩背景/聊天区,
+   切换无灰底、无挤压;重影修 wx-switching 保留。
+   整屏上抬根治:高度一律 100lvh(恒为 webview 全高)。dvh 在
+   部分 iOS/WKWebView 上会随键盘缩小,#app/#appBg/#appWall 跟着
+   压矮,再叠 --floatkb 悬浮位移与 #msgs 底部内边距=双重扣减,
+   顶栏/背景/消息区看似被整屏抬起。lvh 不随键盘/工具栏变,
+   键盘几何只由 --floatkb 一处承担:只有 #chatFloat 上浮到
+   键盘上方,#msgs 只靠底部内边距滚动,顶栏/背景纹丝不动。 */
+#app{height:100dvh;height:100lvh;transform:none;transition:none}
+#appBg,#appWall{height:100dvh;height:100lvh}
+#scr-chat{padding-bottom:0;transition:none}
+body.kb-open #scr-chat{padding-bottom:0}
+/* 内边距与 #chatFloat 同时长同曲线过渡:旧版瞬时 +键盘高再延时
+   钉底,消息整块跳起;现随输入栏同步渐长,JS 逐帧钉底(跟随中) */
+#msgs{padding-bottom:calc(150px + var(--sab)*.32);
+ transition:padding-bottom var(--kbdur,.25s) var(--kb-curve)}
+body.kb-open #msgs{padding-bottom:calc(var(--floatkb,0px) + 64px)}
+/* 非聊天页 sheet 限高同理用 lvh 减键盘高,防 dvh 已缩再减一次 */
+body.kb-open #sheet{max-height:calc(100lvh - var(--kb,0px) - 40px - var(--sat))}
+/* 面板打开不改消息区内边距:无布局抖动,面板悬浮覆盖消息区 */
+#chatFloat{position:absolute;left:0;right:0;z-index:30;
+ bottom:calc(84px + var(--sab)*.32);display:flex;flex-direction:column;
+ pointer-events:none;transform:translate3d(0,0,0);
+ transition:transform var(--kbdur,.25s) var(--kb-curve)}
+#chatFloat>*{pointer-events:auto}
+body.kb-open #chatFloat{transform:translate3d(0,calc(84px + var(--sab)*.32 - var(--floatkb,0px)),0)}
+#chatFloat #inputBar.wxBar{margin:8px 12px}
+body.kb-open #chatFloat #inputBar.wxBar{margin:8px 12px}
+#scr-chat.on>#chatFloat{animation:none}
+/* 打开页(快捷/附件子页/表情)固定在输入栏正上方:脱离文档流
+   绝对定位 bottom:100%(悬浮层顶边=输入栏上边距顶),展开/收回
+   只动 transform/opacity,输入栏与 Dock 全程不动、不被盖;
+   面板层级低于 Dock(50)也不需要压过它。毛玻璃降 blur 减重绘。 */
+#chatFloat #quickBar,#chatFloat #emojiBar{position:absolute;left:12px;right:12px;
+ bottom:100%;margin:0;z-index:2;transform-origin:50% 100%;
+ max-height:calc(100lvh - var(--sat) - max(calc(84px + var(--sab)*.32),var(--floatkb,0px)) - 84px);
+ -webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5)}
+body.liquid #chatFloat #quickBar,body.liquid #chatFloat #emojiBar{
+ -webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5)}
+#chatFloat #quickBar.closing,#chatFloat #emojiBar.closing{pointer-events:none}
+#chatFloat #emojiBar{max-height:min(282px,calc(100lvh - var(--sat) - max(calc(84px + var(--sab)*.32),var(--floatkb,0px)) - 84px))}
+#quickGrid.qkIn .qk{animation:none} /* 面板整体动画,不再逐磁贴起层重绘 */
+/* 聊天页 sheet/抽屉同样止于输入栏上方,不盖输入栏与 Dock;
+   sheet 改小位移淡入,不再从屏底穿过输入栏/Dock 上滑 */
+body[data-screen="chat"] #sheet:not([data-kind="aiswitch"]){
+ bottom:calc(84px + var(--sab)*.32 + 68px);
+ max-height:calc(100lvh - var(--sat) - 84px - var(--sab)*.32 - 84px);
+ transform:translate3d(0,16px,0) scale(.985);transform-origin:50% 100%;
+ transition:transform .34s var(--dawn-tide),opacity .24s ease-out,visibility 0s .34s}
+body[data-screen="chat"] #sheet:not([data-kind="aiswitch"]).show{transform:none;
+ transition:transform .34s var(--dawn-tide),opacity .24s ease-out,visibility 0s}
+body.kb-open[data-screen="chat"] #sheet:not([data-kind="aiswitch"]){
+ bottom:calc(var(--floatkb,0px) + 68px);
+ max-height:calc(100lvh - var(--sat) - var(--floatkb,0px) - 84px)}
+body[data-screen="chat"] .drawer,body[data-screen="chat"] #sheet[data-kind="aiswitch"]{
+ bottom:calc(84px + var(--sab)*.32 + 68px)}
+body.kb-open[data-screen="chat"] .drawer,
+body.kb-open[data-screen="chat"] #sheet[data-kind="aiswitch"]{
+ bottom:calc(var(--floatkb,0px) + 68px)}
 </style>
 </head>
 <body>
@@ -2830,7 +3054,7 @@ function placeToast(){
   const t=$("#toast");if(!t)return;
   if(state.screen!=="chat"||!$("#inputBar")){t.style.bottom="";return;}
   let top=Infinity;
-  ["#inputBar","#quickBar","#trayBar"].forEach(sel=>{
+  ["#inputBar","#quickBar","#trayBar","#emojiBar"].forEach(sel=>{
     const el=$(sel);
     if(el&&el.offsetParent!==null&&getComputedStyle(el).display!=="none")
       top=Math.min(top,el.getBoundingClientRect().top);});
@@ -2844,7 +3068,7 @@ function placeBackBottom(){
   const btn=$("#chatBackBottom");if(!btn||!btn.classList.contains("show"))return;
   if(state.screen!=="chat"||!$("#inputBar"))return;
   let top=Infinity;
-  ["#inputBar","#quickBar","#trayBar"].forEach(sel=>{
+  ["#inputBar","#quickBar","#trayBar","#emojiBar"].forEach(sel=>{
     const el=$(sel);
     if(el&&el.offsetParent!==null&&getComputedStyle(el).display!=="none")
       top=Math.min(top,el.getBoundingClientRect().top);});
@@ -2895,17 +3119,17 @@ document.addEventListener("click",e=>{
 const _bridgeCoalesce={accountInfo:8000,getStats:2000,
   chatToggleState:4000,getData:3000};
 const _bridgeLast={};
-/* codaOpenCancel 只在真发过 codaOpen 后才有意义(取消原生待呈现
-   重试):记最近一次 codaOpen,20s 内切屏只发一次取消,之后/从未
+/* musicPlayerOpenCancel 只在真发过 musicPlayerOpen 后才有意义(取消原生待呈现
+   重试):记最近一次 musicPlayerOpen,20s 内切屏只发一次取消,之后/从未
    打开过播放器时切屏不发,免得每次切页都刷一条无-op 桥。 */
-let _codaOpenAt=0,_codaCancelFor=0;
+let _musicPlayerOpenAt=0,_musicPlayerCancelFor=0;
 function bridge(payload,opts={}){
   const act=payload&&payload.action;
-  if(act==="codaOpen")_codaOpenAt=Date.now();
-  else if(act==="codaOpenCancel"){
-    if(!_codaOpenAt||Date.now()-_codaOpenAt>20000||
-       _codaCancelFor===_codaOpenAt)return true;
-    _codaCancelFor=_codaOpenAt;}
+  if(act==="musicPlayerOpen")_musicPlayerOpenAt=Date.now();
+  else if(act==="musicPlayerOpenCancel"){
+    if(!_musicPlayerOpenAt||Date.now()-_musicPlayerOpenAt>20000||
+       _musicPlayerCancelFor===_musicPlayerOpenAt)return true;
+    _musicPlayerCancelFor=_musicPlayerOpenAt;}
   if(act&&_bridgeCoalesce[act]){
     const key=act+":"+(payload.ai??"");
     const now=Date.now();
@@ -3880,7 +4104,7 @@ function go(id,opts={}){
      进播放器,在途胶囊轻点作废,原生待呈现重试一并取消,免得在
      新界面突然弹播放器。手动点胶囊打开不受影响(550ms 后正常)。 */
   _screenGen++;suppressPlayerOpen(380);
-  if(id!==prev)bridge({action:"codaOpenCancel"},{quiet:true});
+  if(id!==prev)bridge({action:"musicPlayerOpenCancel"},{quiet:true});
   let restoreScroll=opts.restoreScroll;
   if(!opts.back&&id!==prev){
     if(isMain(id))navStack.length=0; /* Dock 五主 tab 切换清栈 */
@@ -7721,13 +7945,12 @@ function renderTray(){
   const items=up?up.items:(Array.isArray(TRAY.items)?TRAY.items:[]);
   const n=up?items.length:TRAY.n;
   if(n<=0&&bar.classList.contains("show")&&bar.innerHTML){
-    const h=bar.offsetHeight;
-    const a=bar.animate([{height:h+"px",opacity:1,transform:"none"},
-      {height:"0px",opacity:0,transform:"translateY(10px)"}],
-      {duration:300,easing:DAWN_EXIT});
+    const a=bar.animate([{opacity:1,transform:"translate3d(0,0,0)"},
+      {opacity:0,transform:"translate3d(0,8px,0)"}],
+      {duration:220,easing:DAWN_EXIT}); /* 只动 transform/opacity,不逐帧改高度 */
     const done=()=>{if(TRAY.n<=0&&!TRAY_UP){bar.classList.remove("show");bar.innerHTML="";
       placeBackBottom();}};
-    a.onfinish=done;a.oncancel=done;setTimeout(done,380);
+    a.onfinish=done;a.oncancel=done;setTimeout(done,300);
     syncSendBtn();return;
   }
   bar.classList.toggle("show",n>0);
@@ -7803,64 +8026,112 @@ const reducedMotion=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
 let quickGen=0;
 function quickSettle(qb,gen){
   if(gen!==quickGen)return;
-  if(expandOpen){qb.classList.add("show");
-    qb.style.height="";qb.style.opacity="";qb.style.transform="";}
+  /* 终态双向强制:show 必须与 expandOpen 一致。旧版只在开时补
+     show、关时不清,关闭动画中被子页回调 bump 代次后 settle
+     会留下 ghost 面板(expandOpen=false 却可见、点聊天区关不掉);
+     超时落定时一并取消仍在跑的动画,防 WAAPI 效果残留 opacity:0 */
+  qb.getAnimations().forEach(a=>{
+    if(a.playState==="running"||a.playState==="paused")a.cancel();});
+  qb.classList.remove("closing");
+  qb.classList.toggle("show",expandOpen);
+  qb.style.height="";qb.style.opacity="";qb.style.transform="";
+  $("#plusBtn")?.classList.toggle("open",expandOpen);
+  if(!expandOpen){quickSub=null;renderQuickSub();}
   placeBackBottom();
 }
+/* 子页切换:面板底边固定在输入栏上方,只用 scaleY(原点底边)
+   模拟长高/收高,不动 height 不触发布局;内容一次落定 */
 function quickHeightAnim(qb,fromH){
+  /* 已关/关闭中:不 bump 代次、不取消关闭动画,迟到的子页回调
+     不许把面板复活;只有 ghost show(无 closing)才强制落定关 */
+  if(!expandOpen){
+    if(!qb.classList.contains("closing"))quickSettle(qb,quickGen);
+    return;}
   const gen=++quickGen;
-  if(reducedMotion()||!expandOpen){quickSettle(qb,gen);return;}
-  const cap=parseFloat(getComputedStyle(qb).maxHeight)||innerHeight*.56;
-  const toH=Math.max(1,Math.min(qb.scrollHeight,cap));
+  if(reducedMotion()){quickSettle(qb,gen);return;}
+  const toH=qb.offsetHeight;
   qb.getAnimations().forEach(a=>a.cancel());
-  qb.style.height=fromH+"px";
-  const a=qb.animate([{height:fromH+"px"},{height:toH+"px"}],
-    {duration:380,easing:SPRING});
+  if(!fromH||!toH||Math.abs(toH-fromH)<3){quickSettle(qb,gen);return;}
+  const r=Math.min(1.6,Math.max(.5,fromH/toH));
+  const a=qb.animate(
+    [{transform:`translate3d(0,0,0) scaleY(${r})`,opacity:.72},
+     {transform:"translate3d(0,0,0) scaleY(1)",opacity:1}],
+    {duration:280,easing:"cubic-bezier(.22,1,.36,1)"});
   const done=()=>quickSettle(qb,gen);
-  a.onfinish=done;a.oncancel=done;setTimeout(done,460);
-  placeBackBottom();setTimeout(placeBackBottom,420);
+  a.onfinish=done;a.oncancel=done;setTimeout(done,360);
+  placeBackBottom();setTimeout(placeBackBottom,320);
 }
 function setExpand(v){
   const qb=$("#quickBar"),plus=$("#plusBtn");if(!qb)return;
+  /* 幂等对账:同目标且视觉一致直接返回,不重启画、不 bump 代次
+     (打开动画中重复 wxSetMode("tool") 不闪、关闭动画中重复
+     wxSetMode("text") 不延长关闭);同目标但视觉脱节(开却无
+     show/在 closing、关却 ghost show)强制落定到目标终态,
+     保留当前子页,不再靠下一次点＋先关再开 */
+  if(v===expandOpen){
+    const shown=qb.classList.contains("show"),
+      closing=qb.classList.contains("closing");
+    plus?.classList.toggle("open",v);
+    if(v&&shown&&!closing){
+      qb.style.height="";qb.style.opacity="";qb.style.transform="";
+      return;}
+    if(!v&&(!shown||closing))return;
+    const g0=++quickGen;
+    qb.getAnimations().forEach(a=>a.cancel());
+    quickSettle(qb,g0);return;
+  }
   const gen=++quickGen;
   expandOpen=v;plus?.classList.toggle("open",v);
   qb.getAnimations().forEach(a=>a.cancel());
-  qb.style.opacity="";qb.style.transform="";
+  qb.style.height="";qb.style.opacity="";qb.style.transform="";
   if(v){
-    quickSub=null;renderQuickSub();renderQuick();
-    qb.classList.add("show");qb.style.height="";
-    const g=$("#quickGrid");g?.classList.remove("qkIn");void g?.offsetWidth;
-    g?.classList.add("qkIn");
+    /* 先落 show 再渲染:渲染异常也不能留下 expandOpen=true
+       却无 show 的脱节态(下次点＋变关闭、看起来打不开) */
+    qb.classList.remove("closing");qb.classList.add("show");
+    quickSub=null;
+    try{renderQuickSub();renderQuick();}
+    catch(e){try{wlog("快捷面板","渲染失败 "+(e&&e.message||e));}catch(_){}}
     if(reducedMotion()){quickSettle(qb,gen);return;}
-    const cap=parseFloat(getComputedStyle(qb).maxHeight)||innerHeight*.56;
-    const toH=Math.max(1,Math.min(qb.scrollHeight,cap));
-    qb.style.height="0px";
+    /* 从输入栏上方展开:底边锚定,只动 transform/opacity */
     const a=qb.animate(
-      [{height:"0px",opacity:0,transform:"translateY(28px)"},
-       {height:toH+"px",opacity:1,transform:"translateY(0)"}],
-      {duration:420,easing:SPRING});
+      [{transform:"translate3d(0,14px,0) scale(.985)",opacity:0},
+       {transform:"translate3d(0,0,0) scale(1)",opacity:1}],
+      {duration:300,easing:"cubic-bezier(.22,1,.36,1)"});
     const done=()=>quickSettle(qb,gen);
-    a.onfinish=done;a.oncancel=done;setTimeout(done,500);
-    placeBackBottom();setTimeout(placeBackBottom,460);
+    a.onfinish=done;a.oncancel=done;setTimeout(done,380);
+    placeBackBottom();setTimeout(placeBackBottom,340);
   }else{
-    if(reducedMotion()){qb.classList.remove("show");qb.style.height="";
+    if(reducedMotion()||!qb.classList.contains("show")){
+      qb.classList.remove("show","closing");
       quickSub=null;renderQuickSub();placeBackBottom();return;}
-    const fromH=qb.offsetHeight;
+    qb.classList.add("closing");
+    /* 收回输入栏上方:下沉淡出,全程不压输入栏/Dock */
     const a=qb.animate(
-      [{height:fromH+"px",opacity:1,transform:"translateY(0)"},
-       {height:"0px",opacity:0,transform:"translateY(28px)"}],
-      {duration:340,easing:DAWN_EXIT});
+      [{transform:"translate3d(0,0,0) scale(1)",opacity:1},
+       {transform:"translate3d(0,10px,0) scale(.99)",opacity:0}],
+      {duration:220,easing:"cubic-bezier(.5,0,.8,.4)"});
     const done=()=>{if(gen!==quickGen||expandOpen)return;
-      qb.classList.remove("show");qb.style.height="";
-      qb.style.opacity="";qb.style.transform="";
-      quickSub=null;renderQuickSub();placeBackBottom();};
-    a.onfinish=done;a.oncancel=done;setTimeout(done,420);
+      quickSettle(qb,gen);};
+    a.onfinish=done;a.oncancel=done;setTimeout(done,300);
   }
 }
-const closeQuickPanel=()=>{if(expandOpen)setExpand(false);};
+const closeQuickPanel=()=>{
+  /* ghost 面板(expandOpen=false 却 show 且不在关闭中)也要能关,
+     不能因 expandOpen 为假直接返回、点聊天区/下滑都关不掉 */
+  const qb=$("#quickBar");
+  const ghost=!!(qb&&qb.classList.contains("show")&&
+    !qb.classList.contains("closing"));
+  if(!expandOpen&&!ghost)return;
+  if(typeof wxMode!=="undefined"&&wxMode==="tool")wxSetMode("text");
+  else setExpand(false);};
 function openQuickSub(kind){
   const qb=$("#quickBar");if(!qb)return;
-  if(!expandOpen)setExpand(true);
+  /* 程序化打开也走模式机,wxMode 与 expandOpen 不脱节 */
+  if(!expandOpen){
+    if(typeof wxMode!=="undefined"&&wxMode!=="tool")wxSetMode("tool");
+    else setExpand(true);
+    if(!expandOpen)return;
+  }
   const fromH=qb.offsetHeight;
   quickSub=kind;
   if(kind==="image"){mediaTab="image";
@@ -7872,6 +8143,9 @@ function openQuickSub(kind){
 }
 function quickBack(){ /* 关子页回菜单,面板不关 */
   const qb=$("#quickBar");if(!qb)return;
+  /* 已关/关闭中迟到的加入附件等回调不复活面板;下次打开
+     setExpand(true) 本就会重渲染菜单 */
+  if(!expandOpen)return;
   const fromH=qb.offsetHeight;
   quickSub=null;renderQuickSub();renderQuick();
   const menu=$("#quickMenu");
@@ -8094,7 +8368,49 @@ function renderPhraseSub(){
     PHRASES.push(v);savePhrases();renderPhraseSub();toast("已添加快捷短语");};
 }
 
-let wxMode="text",wxRecOn=false,wxRecZone="send",wxLongTimer=0;
+let wxMode="text",wxRecOn=false,wxRecZone="send",wxLongTimer=0,wxEmojiGen=0;
+/* 表情面板固定在输入栏上方展开/收回:只动 transform/opacity,
+   输入栏与 Dock 不动、不被盖,无高度动画布局抖动/残影 */
+function wxEmojiAnim(show){
+  const eb=$("#emojiBar");if(!eb)return;
+  /* 幂等对账:已开重复开不从 opacity:0 重闪、关闭中重复关
+     不重启/延长关闭动画;关闭中改开才走反转重开 */
+  const shown=eb.classList.contains("show"),
+    closing=eb.classList.contains("closing");
+  if(show&&shown&&!closing)return;
+  if(!show&&(!shown||closing))return;
+  const gen=++wxEmojiGen;
+  eb.getAnimations().forEach(a=>a.cancel());
+  eb.style.height="";
+  if(reducedMotion()){
+    eb.classList.toggle("show",show);eb.classList.remove("closing");
+    eb.style.opacity="";eb.style.transform="";return;}
+  if(show){
+    eb.classList.remove("closing");eb.classList.add("show");
+    const a=eb.animate(
+      [{transform:"translate3d(0,14px,0) scale(.985)",opacity:0},
+       {transform:"translate3d(0,0,0) scale(1)",opacity:1}],
+      {duration:300,easing:"cubic-bezier(.22,1,.36,1)"});
+    const done=()=>{if(gen!==wxEmojiGen)return;
+      eb.getAnimations().forEach(x=>{
+        if(x.playState==="running"||x.playState==="paused")x.cancel();});
+      eb.classList.remove("closing");eb.classList.add("show");
+      eb.style.opacity="";eb.style.transform="";placeBackBottom();};
+    a.onfinish=done;a.oncancel=done;setTimeout(done,380);
+  }else if(eb.classList.contains("show")){
+    eb.classList.add("closing");
+    const a=eb.animate(
+      [{transform:"translate3d(0,0,0) scale(1)",opacity:1},
+       {transform:"translate3d(0,10px,0) scale(.99)",opacity:0}],
+      {duration:220,easing:"cubic-bezier(.5,0,.8,.4)"});
+    const done=()=>{if(gen!==wxEmojiGen)return;
+      eb.getAnimations().forEach(x=>{
+        if(x.playState==="running"||x.playState==="paused")x.cancel();});
+      eb.classList.remove("show","closing");
+      eb.style.opacity="";eb.style.transform="";placeBackBottom();};
+    a.onfinish=done;a.oncancel=done;setTimeout(done,300);
+  }
+}
 function wxSyncBar(){
   const input=$("#chatInput"),hint=$("#wxHint"),send=$("#sendBtn");if(!input||!hint)return;
   const has=!!input.value.trim();
@@ -8103,9 +8419,13 @@ function wxSyncBar(){
 }
 function wxSetMode(m){
   wxMode=m;
-  document.body.classList.add("wx-switching");clearTimeout(window.__wxSwT);window.__wxSwT=setTimeout(()=>document.body.classList.remove("wx-switching"),420);
+  document.body.classList.add("wx-switching");clearTimeout(window.__wxSwT);window.__wxSwT=setTimeout(()=>document.body.classList.remove("wx-switching"),520);
   const v=$("#voiceBtn"),e=$("#emojiBtn"),hint=$("#wxHint"),input=$("#chatInput");
-  if(!v)return;
+  /* 输入栏未建时也不能只改 wxMode 就返回,面板/表情意图一并同步,
+     否则模式与 expandOpen 脱节、下次点＋方向反了 */
+  if(!v){wxEmojiAnim(m==="emoji");
+    document.body.classList.toggle("wx-panel",m==="emoji"||m==="tool");
+    setExpand(m==="tool");return;}
   v.innerHTML=ic(m==="voice"?"wxKb":"wxVoice",26);
   e.classList.toggle("wxHide",m!=="voice");
   $("#wxInEmoBtn").classList.toggle("wxHide",m!=="text"&&m!=="tool");
@@ -8114,11 +8434,15 @@ function wxSetMode(m){
   if(hint){hint.classList.toggle("voice",m==="voice");
     hint.innerHTML=m==="voice"?ic("wxWave",20)+"按住 说话":"可按住 转文字";}
   if(input){input.readOnly=(m==="voice");
-    if(m==="voice"||m==="emoji")input.blur();}
-  $("#emojiBar")?.classList.toggle("show",m==="emoji");
+    if(m==="voice"||m==="emoji"){input.blur();
+      /* 切语音/表情必收键盘:原生收起帧若丢失,复核自愈恢复
+         全高+Dock,不留灰底空白 */setTimeout(()=>{try{kbStuckCheck()}catch(e){}},350);}}
+  wxEmojiAnim(m==="emoji");
   document.body.classList.toggle("wx-panel",m==="emoji"||m==="tool");
-  if(m==="tool"){if(!expandOpen)setExpand(true);}
-  else if(expandOpen)setExpand(false);
+  /* 无条件对账(旧版只在 expandOpen 边沿变化时动面板):同模式
+     重入、ghost show、开却无 show 都由 setExpand 幂等落定,
+     wxMode=tool 恒等于面板开、其余模式恒等于面板关 */
+  setExpand(m==="tool");
   wxSyncBar();placeBackBottom();
 }
 function wxRecStart(){
@@ -8156,7 +8480,7 @@ function wxBindBar(){
   $("#wxInEmoBtn").onclick=ev=>{ev.stopPropagation();wxSetMode("emoji");};
   $("#emojiBar").querySelectorAll("[data-emo]").forEach(b=>b.onclick=()=>{
     input.value+=b.dataset.emo;input.dispatchEvent(new Event("input"));});
-  input.addEventListener("focus",()=>{if(wxMode==="emoji"||wxMode==="tool")wxSetMode("text");});
+  input.addEventListener("focus",()=>{if(wxMode==="emoji"||wxMode==="tool"||expandOpen)wxSetMode("text");});
   /* 相邻长按粘连:左圆/胶囊/右圆任一长按,邻键挤开,松手Q弹过冲 */
   const jelly=(el,cls,rec)=>{
     el.addEventListener("pointerdown",ev=>{
@@ -8195,6 +8519,7 @@ function renderChat(){
   </div>
   <div id="msgs"></div>
   <button id="chatBackBottom" aria-label="回到底部"><span class="bbTxt">回到底部</span><svg class="bbV" viewBox="0 0 17 10" fill="none" aria-hidden="true"><path d="M1.5 1.5 L8.5 8.5 L15.5 1.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <div id="chatFloat">
   <div id="quickBar" class="glass">
     <div id="quickMenu">
       <div id="quickHead"><b>快捷工具</b><span class="qai" id="quickAI"></span>
@@ -8220,8 +8545,9 @@ function renderChat(){
     <button id="sendBtn" disabled aria-label="发送">${ic("up",18)}</button>
   </div>
   <div id="emojiBar" class="glass"><div class="emoGrid">${"😀 😂 🥰 😎 🤔 👍 ❤️ 🎉 😴 😭 😡 😜 🤫 🙁 😅 🙏 🔥 💯 👀 🤝".split(" ").map(e=>`<button data-emo="${e}">${e}</button>`).join("")}</div></div>
-  <div id="wxRec"><div class="wxWave">||||| |||||</div><div class="wxRecHint" id="wxRecHint">松手 发语音</div>
-    <div class="wxZones"><div class="wxZone" id="wxZoneCancel">取消</div><div class="wxZone" id="wxZoneText">滑到这里 转文字</div></div></div>`;
+  </div>
+  <div id="wxRec"><div class="wxWave" aria-hidden="true"><i style="--h:.38;--d:0"></i><i style="--h:.62;--d:1"></i><i style="--h:.92;--d:2"></i><i style="--h:.55;--d:3"></i><i style="--h:1;--d:4"></i><i style="--h:.70;--d:5"></i><i style="--h:.45;--d:6"></i><i style="--h:.84;--d:7"></i><i style="--h:.58;--d:8"></i><i style="--h:.96;--d:9"></i><i style="--h:.50;--d:10"></i><i style="--h:.74;--d:11"></i><i style="--h:.40;--d:12"></i></div><div class="wxRecHint" id="wxRecHint">松手 发语音</div>
+    <div class="wxZones"><div class="wxZone" id="wxZoneCancel"><span class="wxZoneIn">取消</span></div><div class="wxZone" id="wxZoneText"><span class="wxZoneIn">滑到这里 转文字</span></div></div></div>`;
   syncChatHead();renderQuick();renderTray();showChatEmpty();restoreDraft();wxBindBar();
   bindMsgDelegation($("#msgs"));
   $("#chatBackBottom").onclick=()=>followAgain();
@@ -8253,13 +8579,36 @@ function renderChat(){
     e.preventDefault();};
   ["#plusBtn","#voiceBtn","#emojiBtn","#wxInEmoBtn","#wxMicBtn","#wxInKbBtn","#quickBar","#emojiBar","#trayBar"].forEach(sel=>
     $(sel)?.addEventListener("pointerdown",keepKb));
-  /* ＋双路去重:pointerup 与 click 任一路被吞(keepKb 防夺焦点等)
-     都能展开,同一次点按只切换一次 */
-  let plusTapAt=0;
-  const plusTap=()=>{const now=Date.now();
-    if(now-plusTapAt<400)return;plusTapAt=now;wxSetMode(expandOpen?"text":"tool");};
-  $("#plusBtn").addEventListener("pointerup",plusTap);
-  $("#plusBtn").onclick=plusTap;
+  /* ＋双路去重按点按身份、不按时间窗:旧版 400ms 内只认一次,
+     动画中连点反转(开→关/关→开)被整下吞掉像打不开;反过来
+     click 若因主线程卡顿迟到 >400ms 又二次切换,面板闪一下
+     自己关掉。现 pointerdown/up 配对认一次并记其 timeStamp,
+     同一次点按的 click(时间戳相邻)只吞一次;pointerup 被吞
+     时 click 兜底;连点每下都立即反转,代次守卫收尾动画 */
+  const plusBtn=$("#plusBtn");
+  let plusDownId=null,plusSuppressClickTs=-1;
+  const plusToggle=()=>wxSetMode(expandOpen?"text":"tool");
+  plusBtn.addEventListener("pointerdown",e=>{
+    if(plusDownId===null&&(e.pointerType!=="mouse"||e.button===0))
+      plusDownId=e.pointerId;});
+  plusBtn.addEventListener("pointerup",e=>{
+    if(e.pointerId!==plusDownId)return;
+    plusDownId=null;
+    if(e.pointerType==="mouse"&&e.button!==0)return;
+    plusSuppressClickTs=e.timeStamp;plusToggle();});
+  plusBtn.addEventListener("pointercancel",e=>{
+    if(e.pointerId!==plusDownId)return;
+    plusDownId=null;plusSuppressClickTs=e.timeStamp;});
+  /* 按下后滑出松手:清配对,不留 stale id 堵死后续 pointerup */
+  addEventListener("pointerup",e=>{
+    if(e.pointerId===plusDownId)plusDownId=null;});
+  addEventListener("pointercancel",e=>{
+    if(e.pointerId===plusDownId)plusDownId=null;});
+  plusBtn.onclick=e=>{
+    const suppress=plusSuppressClickTs>=0&&
+      Math.abs(e.timeStamp-plusSuppressClickTs)<700;
+    plusSuppressClickTs=-1;
+    if(!suppress)plusToggle();};
   $("#quickClose").onclick=()=>wxSetMode("text");
   $("#msgs").addEventListener("pointerdown",()=>{closeQuickPanel();if(wxMode==="emoji"||wxMode==="tool")wxSetMode("text");});
   /* 滚动意图:程序滚动带标记直接忽略;其余 scroll 都是用户在读,
@@ -8289,7 +8638,9 @@ function renderChat(){
      意图,__onKeyboard 收键盘时若聚焦后2.5s内且非主动收起,
      自动恢复焦点一次(每分钟最多2次,不与用户手势打架)。 */
   input.addEventListener("focus",()=>{if(window.__kbRefocusing)return;
-    window.__kbFocusAt=Date.now();window.__kbExplicitHide=false;});
+    /* 用户手动聚焦=新意图:清自动恢复配额,后续自动收起可再恢复 */
+    window.__kbFocusAt=Date.now();window.__kbExplicitHide=false;
+    window.__kbRefocusLog=[];});
   const hideKb=()=>{window.__kbExplicitHide=true;input.blur();if(document.activeElement===input)
     document.activeElement.blur();};
   $("#wxInKbBtn").onclick=()=>{wxSetMode("text");input.focus({preventScroll:true});};
@@ -11390,6 +11741,24 @@ let kbOpen=false,baseIH=window.innerHeight,baseIW=window.innerWidth;
 let nativeKb=-1; /* -1=未收到原生值,走 vv 兜底;>0 键盘开;=0 已收 */
 let kbPendingTimer=0,kbNativeSeen=false,kbLastH=0,kbHideTimer=0,vvRaf=0;
 let kbWatchTimer=0,kbOpenAt=0,kbStuckTimer=0; /* kb-open 低频复核单定时器+开键盘时刻(防开启动画期误判) */
+/* 整屏上抬根治(网页侧):WKWebView 聚焦输入框会自动滚动主页面
+   把光标露出来(scrollEnabled=0 挡不住程序滚动),顶栏/背景/
+   消息区随之整屏上抬,与悬浮层位移叠加。输入栏本就悬浮到
+   键盘上方,无需系统再滚页:页面偏移一出现立刻钉回 0。
+   原生壳另有 contentOffset KVO 即时钉回,此处为双保险。 */
+function pinPageScroll(){
+  if(window.scrollY||document.documentElement.scrollTop||
+     (document.body&&document.body.scrollTop))window.scrollTo(0,0);}
+/* 键盘动画期间逐帧:钉页偏移 + 跟随中钉消息底(内边距渐长时
+   最后一条随输入栏同步上移,不跳)。单令牌防多路叠加。 */
+let kbPinToken=0;
+function kbFollowPin(dur){
+  const token=++kbPinToken,until=performance.now()+
+    Math.max(140,(Number(dur)||.25)*1000+120);
+  const step=()=>{if(token!==kbPinToken)return;
+    pinPageScroll();pinMsgsBottom();
+    if(performance.now()<until)requestAnimationFrame(step);};
+  requestAnimationFrame(step);}
 window.__onKeyboard=(h,dur,topY,screenH)=>{
   h=Number(h);if(!isFinite(h)||h<0)return;
   dur=Number(dur);if(!isFinite(dur)||dur<=0||dur>2)dur=.25;
@@ -11399,14 +11768,24 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
   if(h>40&&h<140&&!kbOpen){clearTimeout(kbPendingTimer);
     kbPendingTimer=setTimeout(()=>window.__onKeyboard(h,dur,topY,screenH),130);return;}
   clearTimeout(kbPendingTimer);
-  if(h>40)clearTimeout(kbHideTimer);
+  if(h>40){clearTimeout(kbHideTimer);window.__kbHidePending=false;}
+  /* 状态帧去重(与原生层同口径,双保险):已是收起态
+     (kbOpen=false 且原生已报0)再来 h=0 是重复帧,直接丢,
+     不重跑几何/恢复焦点判定、不烧恢复配额。日志每轮收起
+     h=0 连报2-3次、回前台连报3次,旧版逐帧全应用。 */
+  if(h<=40&&!kbOpen&&nativeKb===0)return;
   /* 闪屏根治1:第三方键盘/焦点被抢时先报 h=0 又立刻报回大帧,
      立即应用收起会让 Dock/输入栏来回跳(录屏连闪)。非主动收起
-     且在聊天页时,收起帧先等 220ms,有大帧来就取消,只动画一次。 */
+     且在聊天页时,收起帧先等 220ms,有大帧来就取消,只动画一次。
+     延迟期间重复 h=0 不重置计时(旧版每帧 clearTimeout 重排,
+     收起/恢复被重复帧一再推迟),只认第一帧。 */
   if(h<=40&&kbOpen&&!window.__kbExplicitHide&&
      document.querySelector("#scr-chat.on")&&!window.__kbHideBypass){
+    if(window.__kbHidePending)return;
+    window.__kbHidePending=true;
     clearTimeout(kbHideTimer);
-    kbHideTimer=setTimeout(()=>{window.__kbHideBypass=true;
+    kbHideTimer=setTimeout(()=>{window.__kbHidePending=false;
+      window.__kbHideBypass=true;
       window.__onKeyboard(h,dur,topY,screenH);
       window.__kbHideBypass=false;},220);return;}
   /* 重复帧(双事件同高度)直接丢,不重启动画/自愈计时 */
@@ -11414,6 +11793,11 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
   wlog("键盘",`原生 h=${h} topY=${topY} screenH=${screenH} inner=${innerWidth}x${innerHeight} vv=${window.visualViewport?Math.round(visualViewport.height)+"/"+Math.round(visualViewport.offsetTop):"-"} baseIH=${baseIH}`);
   const app=$("#app");if(!app)return;
   nativeKb=h;kbNativeSeen=true;
+  /* 键盘升降期间关毛玻璃快照,防 WKWebView 旧位置残影成双栏 */
+  document.body.classList.add("wx-switching");
+  clearTimeout(window.__wxKbSwT);
+  window.__wxKbSwT=setTimeout(()=>document.body.classList.remove("wx-switching"),
+    (dur||.25)*1000+160);
   const root=document.documentElement.style;
   /* 闪屏根治2:日志 h=341→358 两段帧,第二段若再走 .25s 过渡
      输入栏就重复跳一次。已开状态下小幅修正(<=40px)瞬时贴合,
@@ -11446,8 +11830,12 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
     root.setProperty("--vvh",vvh+"px");
     root.setProperty("--vvtop","0px");
     root.setProperty("--kb",(fullH-vvh)+"px");
-    if(!kbOpen){kbOpen=true;kbOpenAt=Date.now();document.body.classList.add("kb-open");
-      const m=$("#msgs");if(m)setTimeout(pinMsgsBottom,80);}
+    /* 悬浮层底距:视口仍全高才需抬键盘高;壳已压矮 webview 时
+       视口底边即键盘顶边,抬0防双重扣减悬空 */
+    root.setProperty("--floatkb",(window.innerHeight>vvh+40?(fullH-vvh):0)+"px");
+    pinPageScroll();
+    if(!kbOpen){kbOpen=true;kbOpenAt=Date.now();document.body.classList.add("kb-open");}
+    kbFollowPin(dur);
     kbStuckCheck(); /* 启动低频复核,焦点卡住+键盘已收也能自愈 */
     setTimeout(placeBackBottom,(dur||.25)*1000+60);
     /* build409 自愈校准:动画结束后实测输入栏底边与键盘顶边
@@ -11464,46 +11852,65 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
       if(window.scrollY||document.documentElement.scrollTop)
         window.scrollTo(0,0);
       const bottom=bar.getBoundingClientRect().bottom;
-      const diff=target-bottom;
+      const diff=(target-8)-bottom; /* 悬浮输入栏底边在键盘顶上方8px */
       wlog("键盘校准",`输入栏底=${Math.round(bottom)} 键盘顶=${Math.round(target)} 差=${Math.round(diff)} scrollY=${Math.round(window.scrollY||0)}`);
       if(Math.abs(diff)>6&&Math.abs(diff)<120&&target>0){
         const nv=Math.max(220,Math.min(fullH,target+diff));
         root.setProperty("--kbdur","0s"); /* 校准瞬时贴合,不再跳一次 */
         root.setProperty("--vvh",nv+"px");
         root.setProperty("--kb",Math.max(0,fullH-nv)+"px");
+        root.setProperty("--floatkb",(window.innerHeight>nv+40?Math.max(0,fullH-nv):0)+"px");
         requestAnimationFrame(()=>requestAnimationFrame(
           ()=>root.setProperty("--kbdur",(dur||.25)+"s")));}
     },(dur||.25)*1000+120);
   }else{
     root.setProperty("--vvh",fullH+"px");
     root.setProperty("--vvtop","0px");
-    root.setProperty("--kb","0px");
+    root.setProperty("--kb","0px");root.setProperty("--floatkb","0px");
+    pinPageScroll();
     if(kbOpen){kbOpen=false;document.body.classList.remove("kb-open");}
+    kbFollowPin(dur);
     clearInterval(kbWatchTimer);kbWatchTimer=0;
     setTimeout(placeBackBottom,(dur||.25)*1000+60);
     window.__kbHideAt=Date.now();
     { const inp=$("#chatInput"),now=Date.now();
-      /* build431 原生门控为主,此处只是兜底;同一次聚焦的
-         收键盘事件会重复到达(双事件),按 focusAt 去重:
-         一次聚焦最多恢复一次、最多占一次配额,重复事件
-         直接跳过,不再把每分钟2次配额烧在同一事件上。 */
+      /* 聚焦后自动收起恢复:按开键盘轮次(kbOpenAt)去重,
+         同一轮重复 h=0 只恢复一次/占一次配额;恢复成功刷新
+         focusAt,下一轮又被自动收起还能再恢复(旧版配额1次/
+         30s 且 focusAt 不刷新,第二轮起永不恢复,日志连收
+         四五轮全靠用户重 tap)。配额3次/30s 封顶防循环闪,
+         用户手动 tap 输入框清配额。面板(语音/表情/工具)
+         开着或焦点在别的输入框时不抢焦点。 */
       const focusAt=window.__kbFocusAt||0;
+      const episode=kbOpenAt||focusAt;
+      const ae=document.activeElement;
+      const otherEditable=ae&&ae!==inp&&
+        (ae.tagName==="INPUT"||ae.tagName==="TEXTAREA"||ae.isContentEditable);
+      const panelOpen=(typeof wxMode!=="undefined"&&wxMode!=="text")||
+        (typeof expandOpen!=="undefined"&&expandOpen);
       window.__kbRefocusLog=(window.__kbRefocusLog||[]).filter(t=>now-t<30000);
-      if(inp&&!window.__kbExplicitHide&&focusAt&&
-         window.__kbRefocusFor!==focusAt&&
-         now-focusAt<2500&&window.__kbRefocusLog.length<1&&
+      if(inp&&!window.__kbExplicitHide&&focusAt&&episode&&
+         window.__kbRefocusFor!==episode&&
+         now-focusAt<2500&&window.__kbRefocusLog.length<3&&
+         !panelOpen&&!otherEditable&&
          document.querySelector("#scr-chat.on")){
-        window.__kbRefocusFor=focusAt;
+        window.__kbRefocusFor=episode;
         window.__kbRefocusLog.push(now);
-        wlog("键盘","聚焦后自动收起,恢复输入焦点 build431");
+        wlog("键盘","聚焦后自动收起,恢复输入焦点");
         clearTimeout(window.__kbRefocusT);
         window.__kbRefocusT=setTimeout(()=>{
+          const panelNow=(typeof wxMode!=="undefined"&&wxMode!=="text")||
+            (typeof expandOpen!=="undefined"&&expandOpen);
           if(document.querySelector("#scr-chat.on")&&
-             !window.__kbExplicitHide&&
-             window.__kbRefocusFor===focusAt&&
-             document.activeElement!==inp){
-            window.__kbRefocusing=true; /* 不刷新 focusAt,防恢复→再收→再恢复循环闪 */
-            inp.focus({preventScroll:true});
+             !window.__kbExplicitHide&&!panelNow&&
+             window.__kbRefocusFor===episode&&!kbOpen){
+            window.__kbRefocusing=true;
+            window.__kbFocusAt=Date.now(); /* 本轮恢复计新聚焦,下轮可再恢复 */
+            /* DOM 焦点还残留在输入框时 focus() 是空操作,
+               键盘不会重开:先 blur 再 focus 逼 WKWebView
+               重新成为第一响应者 */
+            if(document.activeElement===inp)inp.blur();
+            setTimeout(()=>{inp.focus({preventScroll:true});},60);
             setTimeout(()=>{window.__kbRefocusing=false;},800);}},380);
       } }
     setTimeout(()=>{baseIH=Math.max(baseIH,window.innerHeight);},500);
@@ -11529,11 +11936,17 @@ function kbStuckCheck(){
   const vvShort=vv&&baseIH>200&&vv.height<baseIH-40;
   /* 真键盘开着(原生报高且 vv 矮)绝不误触发;原生报高但 vv 尚
      全高可能是开启动画未走完,开键盘 1.2s 内先不判 */
-  if(nativeKb>0){clearTimeout(kbStuckTimer);return;} /* build460 vv 在 WKWebView 恒报全高(日志 vv=956 键盘开着也全高),不能作已收证据,否则误自愈关 kb-open 露白底又重开循环;原生报高即真开 */
+  /* build465 灰底根治:键盘已收但原生收起帧丢失时 nativeKb>0 残留,
+     旧守卫无条件 return,kb-open 永远卡住(#app压矮+Dock隐藏+
+     输入栏下大片灰底,背景被挤到上半屏)。输入框已失焦且开键盘
+     超1.2s=键盘必已收(真键盘开着焦点必在可编辑元素),放行自愈;
+     焦点仍在输入框时维持 build460 守卫不误关。 */
+  if(nativeKb>0&&editable){clearTimeout(kbStuckTimer);return;}
+  if(nativeKb>0&&!editable&&Date.now()-kbOpenAt<1200){clearTimeout(kbStuckTimer);
+    kbStuckTimer=setTimeout(kbStuckCheck,700);return;}
   /* 证据:nativeKb===0 与 kbOpen 矛盾(焦点卡住也算),或 vv 回
      全高,或输入框已失焦且原生未报键盘开 */
   if(editable&&!vvFull&&nativeKb!==0){clearTimeout(kbStuckTimer);return;}
-  if(!editable&&nativeKb>0&&!vvFull){clearTimeout(kbStuckTimer);return;}
   clearTimeout(kbStuckTimer);
   kbStuckTimer=setTimeout(()=>{
     if(!kbOpen)return;
@@ -11542,9 +11955,8 @@ function kbStuckCheck(){
     const vv2=window.visualViewport;
     const vvFull2=vv2&&baseIH>200&&vv2.height>=baseIH-40;
     const vvShort2=vv2&&baseIH>200&&vv2.height<baseIH-40;
-    if(nativeKb>0)return; /* 原生报高即真开,不动 */
+    if(nativeKb>0&&ed2)return; /* 焦点在输入框+原生报高=真开,不动;已失焦则收起帧丢失,继续自愈 */
     if(ed2&&!vvFull2&&nativeKb!==0)return;
-    if(!ed2&&nativeKb>0&&!vvFull2)return;
     wlog("键盘","kb-open 卡住自愈恢复 editable="+(ed2?1:0)+
       " nativeKb="+nativeKb+
       " vv="+(vv2?Math.round(vv2.height):"-")+" baseIH="+Math.round(baseIH));
@@ -11554,12 +11966,13 @@ function kbStuckCheck(){
   },600);
 }
 function updateViewport(){
+  pinPageScroll(); /* vv scroll/resize 即系统在滚页露光标,先钉回 */
   const vv=window.visualViewport,ih=window.innerHeight;
   if(window.innerWidth!==baseIW){baseIW=window.innerWidth;
     if(!kbOpen){baseIH=ih;
       if(kbNativeSeen){const r=document.documentElement.style;
         r.setProperty("--kbdur","0s");r.setProperty("--vvh",ih+"px");
-        r.setProperty("--vvtop","0px");r.setProperty("--kb","0px");}}}
+        r.setProperty("--vvtop","0px");r.setProperty("--kb","0px");r.setProperty("--floatkb","0px");}}}
   else if(!kbOpen)baseIH=Math.max(baseIH,ih);
   /* 闪屏根治3:原生帧到过一次后 vv 永不参与几何。旧版收键盘
      1400ms 守卫过期后 vv 滞后值会重开 kb-open,Dock 闪回又闪走;
@@ -11586,12 +11999,12 @@ function updateViewportNow(){
   if(open){
     root.setProperty("--vvh",vvh+"px");
     root.setProperty("--vvtop",top+"px");
-    root.setProperty("--kb",kb+"px");
+    root.setProperty("--kb",kb+"px");root.setProperty("--floatkb",kb+"px");
   }else{
     /* 键盘已收:全高填充,不再把 --vvh 压矮露平坦色块 */
     root.setProperty("--vvh",ih+"px");
     root.setProperty("--vvtop","0px");
-    root.setProperty("--kb","0px");
+    root.setProperty("--kb","0px");root.setProperty("--floatkb","0px");
   }
   if(open!==kbOpen){
     kbOpen=open;if(open)kbOpenAt=Date.now();
@@ -11600,8 +12013,8 @@ function updateViewportNow(){
     else{clearInterval(kbWatchTimer);kbWatchTimer=0;}
     requestAnimationFrame(()=>{if($("#toast")?.classList.contains("show"))placeToast();
       placeBackBottom();});
-    if(open)setTimeout(pinMsgsBottom,80);
-  }else if(open)requestAnimationFrame(placeBackBottom);
+    if(open)kbFollowPin(.25);
+  }else if(open)requestAnimationFrame(()=>{placeBackBottom();pinMsgsBottom();});
 }
 function setupViewport(){
   if(window.visualViewport){
@@ -11611,6 +12024,11 @@ function setupViewport(){
   addEventListener("resize",updateViewport);
   addEventListener("resize",()=>requestAnimationFrame(placeBackBottom));
   document.addEventListener("focusout",()=>setTimeout(kbStuckCheck,60));
+  /* 聚焦瞬间系统就开始滚页,键盘通知到达前先逐帧钉住 */
+  document.addEventListener("focusin",e=>{
+    const t=e.target;
+    if(t&&(t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.isContentEditable))
+      kbFollowPin(.45);});
   updateViewport();
 }
 
@@ -11965,7 +12383,7 @@ function openPlayer(src){
   const entryEl=src==="chatDisc"?$("#chatMusicBtn")
     :src==="bell"?$("#msgBtn"):$("#searchPill");
   const r=entryEl?entryEl.getBoundingClientRect():null;
-  bridge({action:"codaOpen",x:r?r.x:0,y:r?r.y:0,w:r?r.width:0,h:r?r.height:0},
+  bridge({action:"musicPlayerOpen",x:r?r.x:0,y:r?r.y:0,w:r?r.width:0,h:r?r.height:0},
     {preview:"需在 App 内打开 Coda 播放器"});
   return;
 }

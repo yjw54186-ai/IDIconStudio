@@ -309,8 +309,9 @@ enum IDMLyricDecrypt {
               data.count > 4,
               String(bytes: data.prefix(4), encoding: .ascii) == "krc1"
         else {
-            NSLog("[IDMusicHost] lyric decrypt unsupported scheme=%@",
-                  scheme)
+            IDMHostLog.warn(
+                "music.lyric 解密不支持 scheme=\(scheme) "
+                + "payloadBytes=\(payload.utf8.count) webui.music")
             return ""
         }
         let key: [UInt8] = [0x40, 0x47, 0x61, 0x77, 0x5e, 0x32, 0x74,
@@ -322,8 +323,21 @@ enum IDMLyricDecrypt {
         // XOR 后是 zlib 流(78 xx 头+adler 尾),裸 deflate 剥头。
         let stream = body.first == 0x78 ? Array(body.dropFirst(2)) : body
         guard let plain = IDMZipReader.inflate(Data(stream)) else {
+            IDMHostLog.warn(
+                "music.lyric 解密失败 scheme=krc stage=inflate "
+                + "payloadBytes=\(payload.utf8.count) webui.music")
             return ""
         }
-        return String(bytes: plain, encoding: .utf8) ?? ""
+        let text = String(bytes: plain, encoding: .utf8) ?? ""
+        if text.isEmpty {
+            IDMHostLog.warn(
+                "music.lyric 解密失败 scheme=krc stage=utf8 "
+                + "plainBytes=\(plain.count) webui.music")
+        } else {
+            IDMHostLog.info(
+                "music.lyric 解密成功 scheme=krc "
+                + "chars=\(text.count) webui.music")
+        }
+        return text
     }
 }

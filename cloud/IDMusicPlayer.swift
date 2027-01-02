@@ -338,6 +338,11 @@ final class IDMusicPlayer: NSObject, ObservableObject {
                     self.lyricLines = lines
                     self.lyricsLoaded = true
                     self.lyricsInFlightKey = ""
+                    IDMHostLog.info(
+                        "music.lyric 解析成功 "
+                        + "source=\(song["source"] as? String ?? "?") "
+                        + "lines=\(lines.count) attempt=\(attempt + 1) "
+                        + "webui.music")
                     self.publishNowPlaying()
                     return
                 }
@@ -347,6 +352,10 @@ final class IDMusicPlayer: NSObject, ObservableObject {
                     else { return }
                 }
             }
+            IDMHostLog.warn(
+                "music.lyric 解析无行 "
+                + "source=\(song["source"] as? String ?? "?") "
+                + "attempts=2 webui.music")
             self?.lyricsLoaded = true
             self?.lyricsInFlightKey = ""
             self?.publishNowPlaying()

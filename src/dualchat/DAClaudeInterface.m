@@ -33,6 +33,7 @@ static BOOL daSafeBool(id v) {
     [NSObject cancelPreviousPerformRequestsWithTarget:self
         selector:@selector(scrapeTimeout324:) object:nil];
     [_lastSig323 release]; [_lastCid326 release];
+    [_lastDropLogKind release];
     [_outstanding331 release]; [super dealloc]; } /* build331 */
 
 /* 心跳节流:同签名10s内只记一次并累计suppressed,变化/到期必记,
@@ -42,12 +43,39 @@ static BOOL daSafeBool(id v) {
     if ([sig isEqualToString:_lastSig323] && now - _lastLogAt323 < 30.0) { /* build331 心跳节流10s->30s */
         _suppressed323++; return;
     }
+    /* 主心跳签名含n/cand/keep计数,流式每1.5s变签名绕过30s
+       节流刷屏;类别字段(gen/login/vis/path/cid)不变时10s内
+       只记一条,类别翻转立即记。签名以|分隔(path/cid在尾)。 */
+    NSArray *curP = [sig componentsSeparatedByString:@"|"];
+    NSArray *lastP = [_lastSig323 componentsSeparatedByString:@"|"];
+    if ([curP count] >= 12 && [lastP count] >= 12 &&
+        now - _lastLogAt323 < 10.0 &&
+        [[curP objectAtIndex:3] isEqualToString:[lastP objectAtIndex:3]] &&
+        [[curP objectAtIndex:8] isEqualToString:[lastP objectAtIndex:8]] &&
+        [[curP objectAtIndex:9] isEqualToString:[lastP objectAtIndex:9]] &&
+        [[curP objectAtIndex:10] isEqualToString:[lastP objectAtIndex:10]] &&
+        [[curP objectAtIndex:11] isEqualToString:[lastP objectAtIndex:11]]) {
+        _suppressed323++; return;
+    }
     daHostCrumb([[NSString stringWithFormat:@"%@ suppressed=%ld",
         line, (long)_suppressed323] UTF8String]); /* build324 首条必记,同签名10s合并 */
     [_lastSig323 release]; _lastSig323 = [sig copy];
     _lastLogAt323 = now; _suppressed323 = 0;
 }
 
+/* 骤降/空表守卫日志同类15s节流:震荡轮每1.5s一条曾刷屏,
+   suppressed累计随下一条带出;接受/落定日志不走此路照常记。 */
+- (void)dropLogKind:(NSString *)kind line:(NSString *)line {
+    double now = [[NSDate date] timeIntervalSince1970];
+    if ([kind isEqualToString:_lastDropLogKind] &&
+        now - _lastDropLogAt < 15.0) {
+        _dropLogSuppressed++; return;
+    }
+    daHostCrumb([[NSString stringWithFormat:@"%@ suppressed=%ld",
+        line, (long)_dropLogSuppressed] UTF8String]);
+    [_lastDropLogKind release]; _lastDropLogKind = [kind copy];
+    _lastDropLogAt = now; _dropLogSuppressed = 0;
+}
 /* build431 刮取活锁修复:旧版每轮 scrapeNow 都作废上一轮(取消
    超时+claim retain+旧轮回调丢弃),刮取间隔短于 evaluate 延迟时
    没有一轮能提交,流式回复恒不进原生。现:在途轮次不被顶替,
@@ -235,13 +263,13 @@ static BOOL daSafeBool(id v) {
             BOOL gen = daSafeBool([obj objectForKey:@"generating"]);
             /* build335 签名含落点(path/视口/UA类/登录态/vis):
                落错页/尺寸错版/登录翻转当轮记,不被30s节流吞 */
-            NSString *sig = [NSString stringWithFormat:@"%lu/%@/%@/%d/%@/%ld/%@/%@x%@/%@/%@/%@",
+            NSString *sig = [NSString stringWithFormat:@"%lu|%@|%@|%d|%ld|%@|%@|%@|%@|%@|%@|%@",
                 (unsigned long)[list count], [obj objectForKey:@"cand"],
-                [obj objectForKey:@"keep"], gen,
-                [obj objectForKey:@"path"], (long)dropped, cid,
+                [obj objectForKey:@"keep"], gen, (long)dropped,
                 [obj objectForKey:@"vw"], [obj objectForKey:@"vh"],
                 [obj objectForKey:@"ua"], [obj objectForKey:@"login"],
-                [obj objectForKey:@"vis"]];
+                [obj objectForKey:@"vis"], [obj objectForKey:@"path"],
+                cid];
             [me heartbeat323:sig line:[NSString stringWithFormat:
                 @"build324 Muse接口心跳 轮次%ld evaluate收 n=%lu cand=%@ keep=%@ gen=%d path=%@ cid=%@ dropped=%ld vw=%@ vh=%@ UA=%@ login=%@ vis=%@",
                 (long)round324, (unsigned long)[list count], [obj objectForKey:@"cand"],
@@ -264,9 +292,9 @@ static BOOL daSafeBool(id v) {
                     me->_dropFirstAt431 = now431; me->_dropConfirm326 = 0;
                 }
                 me->_dropConfirm326++;
-                daHostCrumb([[NSString stringWithFormat:
+                [me dropLogKind:@"empty" line:[NSString stringWithFormat:
                     @"build333 Muse空表不覆盖 n=0 cand=0 基线=%ld cid=%@",
-                    (long)me->_lastN326, cid] UTF8String]);
+                    (long)me->_lastN326, cid]];
                 if (rel331) [me release]; return;
             }
             /* build326 条数震荡守卫(325日志n=40->24->20->23->40,
@@ -298,15 +326,30 @@ static BOOL daSafeBool(id v) {
                   } }
                 me->_dropConfirm326++;
                 if (!gen && me->_dropConfirm326 < 2) {
-                    daHostCrumb([[NSString stringWithFormat:
+                    [me dropLogKind:@"drop" line:[NSString stringWithFormat:
                         @"build326 Muse条数骤降守卫 n=%lu 基线=%ld 确认=%ld 不提交",
                         (unsigned long)[list count], (long)me->_lastN326,
-                        (long)me->_dropConfirm326] UTF8String]);
+                        (long)me->_dropConfirm326]];
                     if (rel331) [me release]; return;
                 }
-                daHostCrumb([[NSString stringWithFormat:
-                    @"build326 Muse条数骤降连续确认接受 n=%lu 基线=%ld",
-                    (unsigned long)[list count], (long)me->_lastN326] UTF8String]);
+                [me dropLogKind:gen ? @"drop-gen" : @"drop-accept"
+                    line:[NSString stringWithFormat:
+                    @"build326 Muse条数骤降%@接受 n=%lu 基线=%ld",
+                    gen ? @"生成中提交保基线" : @"连续确认",
+                    (unsigned long)[list count], (long)me->_lastN326]];
+                /* 生成中缩表提交尾巴但不降基线:旧版基线随缩表
+                   下降,守卫被逐轮蚕食;生成结束仍低条数须再连
+                   续确认两轮才降基线。 */
+                if (gen) {
+                    me->_dropN326 = -1; me->_dropConfirm326 = 0;
+                    me->_dropFirstAt431 = 0;
+                    if ([me->_delegate respondsToSelector:
+                            @selector(claudeInterface:didScrapeMessages:conversationId:generating:)])
+                        [me->_delegate claudeInterface:me
+                            didScrapeMessages:list
+                            conversationId:cid generating:gen];
+                    if (rel331) [me release]; return;
+                }
             }
             me->_lastN326 = (NSInteger)[list count];
             me->_dropN326 = -1; me->_dropConfirm326 = 0;

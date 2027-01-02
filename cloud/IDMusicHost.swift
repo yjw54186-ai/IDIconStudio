@@ -8,6 +8,20 @@ import Security
 
 typealias IDMJSON = [String: Any]
 
+/// 音乐宿主日志落盘:直连 ObjC 侧 ceLog(02 模块 ceLogCStr),
+/// 进 app-log.txt + 内存环,日志导出可见;旧版只 NSLog,用户导出
+/// 日志里歌词成败无从定位。只记平台/计数/阶段,不记歌词正文。
+@_silgen_name("ceLogCStr")
+private func ceLogCStr(_ level: CChar, _ msg: UnsafePointer<CChar>?)
+enum IDMHostLog {
+    static func log(_ level: CChar, _ message: String) {
+        message.withCString { ceLogCStr(level, $0) }
+    }
+    static func info(_ message: String) { log(73, message) }   // 'I'
+    static func warn(_ message: String) { log(87, message) }   // 'W'
+    static func error(_ message: String) { log(69, message) }  // 'E'
+}
+
 struct IDMIndexEntry: Codable, Identifiable {
     var id: String; var name: String; var version: String
     var description: String?; var author: String?
@@ -495,20 +509,36 @@ final class IDMusicHost {
     }
 
     func lyrics(song: IDMJSON) async -> IDMJSON? {
-        guard let sourceID = song["source"] as? String else { return nil }
+        guard let sourceID = song["source"] as? String else {
+            IDMHostLog.error(
+                "music.lyric 失败 stage=no-source 平台缺失 webui.music")
+            return nil
+        }
         do {
             let raw = try await call(
                 sourceID: sourceID, capability: "lyrics@1",
                 method: "getLyrics", args: [song], timeout: 30)
             let norm = Self.normalizeLyrics(raw)
-            if norm == nil {
-                NSLog("[IDMusicHost] lyrics empty source=%@ shape=%@",
-                      sourceID, String(describing: type(of: raw as Any)))
+            if let norm {
+                let lrc = norm["lrc"] as? String ?? ""
+                let trans = norm["tlyric"] as? String ?? ""
+                IDMHostLog.info(
+                    "music.lyric 成功 source=\(sourceID) "
+                    + "lrcBytes=\(lrc.utf8.count) "
+                    + "tlyricBytes=\(trans.utf8.count) "
+                    + "instrumental=\((norm["instrumental"] as? Bool) == true ? 1 : 0) "
+                    + "webui.music")
+            } else {
+                IDMHostLog.warn(
+                    "music.lyric 空结果 source=\(sourceID) "
+                    + "shape=\(String(describing: type(of: raw as Any))) "
+                    + "webui.music")
             }
             return norm
         } catch {
-            NSLog("[IDMusicHost] lyrics failed source=%@ %@",
-                  sourceID, error.localizedDescription)
+            IDMHostLog.error(
+                "music.lyric 失败 source=\(sourceID) "
+                + "err=\(error.localizedDescription) webui.music")
             return nil
         }
     }
