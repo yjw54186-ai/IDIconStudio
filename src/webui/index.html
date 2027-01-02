@@ -947,6 +947,9 @@ body.kb-open #sheet[data-kind="aiswitch"]{bottom:calc(var(--floatkb,0px) + 8px);
 #sheet h3{margin:0 0 12px;font-size:16px}
 .aiRow{display:flex;align-items:center;gap:12px;width:100%;padding:10px 8px;border-radius:14px;text-align:left;transition:background .3s var(--dawn-spring),transform .3s var(--dawn-squash)}
 .aiRow.on{background:color-mix(in srgb,var(--acc) 13%,transparent)}
+.aiRow .grpAvas{display:flex;flex:none}.aiRow .grpAvas img{width:30px;height:30px;border-radius:50%;margin-left:-9px;border:2px solid var(--card)}
+.aiRow .grpAvas img:first-child{margin-left:0}
+.msg .grpName{font-size:11.5px;font-weight:700;color:var(--sub);margin:0 0 3px 2px}
 .aiRow img{width:40px;height:40px}
 .aiRow .am{flex:1}.aiRow b{font-size:15px;display:block}.aiRow span{font-size:12px;color:var(--sub)}
 .aiRow .tick{color:var(--acc);opacity:0;transform:scale(.5);transition:opacity .3s,transform .34s var(--dawn-squash)}.aiRow.on .tick{opacity:1;transform:scale(1)}
@@ -8911,7 +8914,9 @@ function syncHeadRSize(){
 }
 function syncChatHead(){
   const b=$("#aiSwitch");if(!b)return;const ai=curAI();
-  b.innerHTML=`<span class="${ai.key==="muse"?"museLive":""}" style="position:relative;display:block">
+  b.innerHTML=GROUP.on
+    ?`<span class="grpAvas" style="display:flex">${AIS.slice(0,3).map((a,gi)=>`<img decoding="async" class="ai-ava" src="${a.img}" alt="" style="width:26px;height:26px;border-radius:50%;margin-left:${gi?-8:0}px;border:2px solid var(--card)">`).join("")}</span><b>七AI群聊</b>${ic("chevD",15)}`
+    :`<span class="${ai.key==="muse"?"museLive":""}" style="position:relative;display:block">
     <img decoding="async" class="ai-ava" src="${ai.img}" alt=""></span><b>${esc(ai.name)}</b>${ic("chevD",15)}`;
   syncHeadRSize();
   const inp=$("#chatInput");if(inp)inp.placeholder="";
@@ -10486,6 +10491,97 @@ function burst(x,y,n=16,spread=64){
   }
 }
 let chatTurnSeq=0;
+
+/* ===== 七AI群聊:当前聊天界面发消息,轮流接话 =====
+   @谁谁必回;没@按话题随机抽1-3家接话,其余沉默像真人群聊。
+   逐个顺序发言(单会话引擎),每家带上文(用户原话+前面已回),
+   随机间隔像打字先后;停止清队列。 */
+const GROUP={on:false,queue:[],userText:"",log:[],timer:0};
+/* 群聊记忆文件:本地永久保留不限天数(localStorage,不设过期),
+   每条用户/成员发言都记;每家发言时单独把记忆发给它记住上下文,
+   跨天重开群聊仍记得。条数封顶防配额爆,旧条目只在超限时挤出。 */
+const GROUP_MEM_KEY="ids-group-memory-v1";
+let GROUP_MEM=[];try{const _m=JSON.parse(localStorage.getItem(GROUP_MEM_KEY)||"[]");
+  if(Array.isArray(_m))GROUP_MEM=_m;}catch(e){}
+function groupMemAdd(who,text){
+  if(!text)return;
+  GROUP_MEM.push({t:Date.now(),who,text:String(text).slice(0,600)});
+  if(GROUP_MEM.length>800)GROUP_MEM=GROUP_MEM.slice(-800);
+  try{localStorage.setItem(GROUP_MEM_KEY,JSON.stringify(GROUP_MEM));}
+  catch(e){try{localStorage.setItem(GROUP_MEM_KEY,
+    JSON.stringify(GROUP_MEM.slice(-300)));}catch(e2){}}}
+function groupMemText(){
+  if(!GROUP_MEM.length)return "";
+  return GROUP_MEM.slice(-30).map(x=>{
+    const d=new Date(x.t);
+    return "["+(d.getMonth()+1)+"/"+d.getDate()+" "+x.who+"] "+x.text;}).join("\n");}
+function groupMemExport(){
+  const md="# 七AI群聊记忆\n\n"+GROUP_MEM.map(x=>{
+    const d=new Date(x.t);
+    return "- "+d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate()
+      +" "+x.who+"："+x.text;}).join("\n")+"\n";
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([md],{type:"text/markdown"}));
+  a.download="七AI群聊记忆.md";a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
+function groupMentions(text){
+  const out=[];
+  AIS.forEach((a,i)=>{if(text.includes("@"+a.name))out.push(i);});
+  if(/@所有人|@全体|@大家/.test(text))return AIS.map((_,i)=>i);
+  return out;}
+function groupPickSpeakers(text){
+  const mentioned=groupMentions(text);
+  if(mentioned.length)return mentioned;
+  const pool=AIS.map((_,i)=>i).sort(()=>Math.random()-.5);
+  const r=Math.random();
+  const n=r<.28?1:r<.78?2:3; /* 多数2家接话,偶尔1家或3家,其余沉默 */
+  return pool.slice(0,n);}
+function groupPrompt(ai,text){
+  const me=AIS[ai].name;
+  const prev=GROUP.log.map(x=>x.name+"："+x.text.slice(0,400)).join("\n");
+  const mem=groupMemText();
+  return "【群聊】你正在一个群聊里,群里有七个AI成员："
+    +AIS.map(a=>a.name).join("、")+"。你是其中的「"+me+"」。\n"
+    +(mem?"以下是群聊记忆(以前聊过的内容,一直保留,请记住并自然延续,不要复述记忆本身)：\n"+mem+"\n":"")
+    +"用户在群里说：「"+text+"」\n"
+    +(prev?"前面已经有人回了：\n"+prev+"\n":"")
+    +"请你像真人群聊一样自然接话：可以回应用户、附和或反驳前面的人、补充新观点。"
+    +"简短口语化,几句话以内,不要长篇大论,不要重复别人说过的,"
+    +"不要自报家门,不要提你是AI模型,不要用标题和列表,直接说话。"
+    +"想让某个成员接话时可以在话里@他的名字(如@豆包),被@的人会回你;不想点名就别@。";}
+function groupNext(){
+  if(!GROUP.on||chatSession)return;
+  const ai=GROUP.queue.shift();
+  if(ai==null)return;
+  startReply(groupPrompt(ai,GROUP.userText),false,null,ai);}
+function groupSend(text){
+  GROUP.userText=text;GROUP.log=[];GROUP._chimed=false;groupMemAdd("用户",text);
+  GROUP.queue=groupPickSpeakers(text);
+  groupNext();}
+function groupAfterReply(sess){
+  if(!GROUP.on||!sess)return;
+  if(sess.text){GROUP.log.push({name:AIS[sess.ai].name,text:sess.text});groupMemAdd(AIS[sess.ai].name,sess.text);}
+  const spoken=new Set(GROUP.log.map(x=>x.name));
+  /* AI互@:回复里@了谁,谁入队接话(本轮没说过、上限5人防无限聊) */
+  if(sess.text&&GROUP.log.length<5){
+    groupMentions(sess.text).forEach(i=>{
+      if(i!==sess.ai&&!spoken.has(AIS[i].name)&&!GROUP.queue.includes(i))
+        GROUP.queue.push(i);});}
+  /* 没被@也可顺话:队列空时小概率一位沉默成员顺一句,只顺一次 */
+  if(!GROUP.queue.length&&!GROUP._chimed&&GROUP.log.length>=1
+     &&GROUP.log.length<4&&Math.random()<.3){
+    const silent=AIS.map((a,i)=>i).filter(i=>!spoken.has(AIS[i].name));
+    if(silent.length){GROUP._chimed=true;
+      GROUP.queue.push(silent[Math.floor(Math.random()*silent.length)]);}}
+  if(GROUP.queue.length){
+    clearTimeout(GROUP.timer);
+    GROUP.timer=setTimeout(groupNext,700+Math.random()*1400);}}
+function setGroupMode(on){
+  GROUP.on=!!on;GROUP.queue=[];clearTimeout(GROUP.timer);
+  document.body.classList.toggle("group-on",GROUP.on);
+  syncChatHead();
+  if(GROUP.on)addNotice("已拉起七AI群聊：发消息后大家轮流接话，@谁谁回，没@的可能沉默");
+  else addNotice("已退出群聊，回到与 "+curAI().name+" 单聊");}
 function sendChat(){
   if(pendingChatOp&&(pendingChatOp.kind==="new"||pendingChatOp.kind==="clear")){
     toast("正在处理对话，请稍候再发");return;}
@@ -10520,6 +10616,7 @@ function sendChat(){
   syncSendBtn();
   if(document.body.classList.contains("kb-open")&&document.activeElement!==input)
     input.focus({preventScroll:true}); /* 发送保持键盘 */
+  if(GROUP.on){groupSend(text||"（附件）");return;}
   startReply(text,useTray,()=>{
     /* 桥没收下:撤掉假发送气泡,输入/草稿/附件托盘全恢复 */
     row?.remove();
@@ -10533,7 +10630,7 @@ function sendChat(){
     toast("发送失败，内容和附件已恢复");
   });
 }
-function startReply(text,useTray=false,rollback=null){
+function startReply(text,useTray=false,rollback=null,aiOverride=null){
   if(chatSession){toast("正在回复，点停止按钮可中断");return false;}
   if(!hasBridge()){
     if(rollback)rollback();
@@ -10544,19 +10641,20 @@ function startReply(text,useTray=false,rollback=null){
   box.querySelector("#chatEmpty")?.remove();
   const prevMds=box.querySelectorAll(".msg.ai .bubble .md");
   const prevDom=prevMds.length?prevMds[prevMds.length-1].textContent.trim():"";
-  const prevFinal=(lastAiFinalByAi[aiIdx()]||"").length>=prevDom.length
-    ?(lastAiFinalByAi[aiIdx()]||""):prevDom;
+  const sessAi=(aiOverride!=null&&AIS[aiOverride])?aiOverride:aiIdx();
+  const prevFinal=(lastAiFinalByAi[sessAi]||"").length>=prevDom.length
+    ?(lastAiFinalByAi[sessAi]||""):prevDom;
   const d=document.createElement("div");d.className="msg ai";
-  d.innerHTML=`<img decoding="async" class="mava ai-ava" src="${curAI().img}" alt="">
-    <div class="bubble"><div class="md"></div><div class="typing"><i></i><i></i><i></i></div></div>`;
+  d.innerHTML=`<img decoding="async" class="mava ai-ava" src="${AIS[sessAi].img}" alt="">
+    <div>${GROUP.on?`<div class="grpName">${esc(AIS[sessAi].name)}</div>`:""}<div class="bubble"><div class="md"></div><div class="typing"><i></i><i></i><i></i></div></div></div>`;
   box.appendChild(d);animateMsgIn(d,"ai");followAgain();
-  chatSession={ai:aiIdx(),userText:text,text:"",think:"",shown:0,row:d,prevFinal,startedAt:Date.now(),
+  chatSession={ai:sessAi,userText:text,text:"",think:"",shown:0,row:d,prevFinal,startedAt:Date.now(),
     lastIncAt:Date.now(),hadTray:!!useTray,bubble:d.querySelector(".bubble"),
     mdEl:d.querySelector(".md"),
     turnId:"t"+Date.now().toString(36)+"-"+(++chatTurnSeq)};
   ignoreChatAi.delete(chatSession.ai);
   setThinking(true);
-  const pr=curPrompt();
+  const pr=GROUP.on?{on:false,text:""}:curPrompt();
   const sendText=(pr.on&&pr.text.trim())
     ?pr.text.trim()+"\n\n"+text:text;
   chatSession.sendText=sendText;
@@ -10667,8 +10765,10 @@ function addStalled(sess,reason,level){
   glideFollow();
 }
 function finishSession(){
-  if(chatSession)clearInterval(chatSession.watchdog);
-  chatSession=null;setThinking(false);}
+  const sess=chatSession;
+  if(sess)clearInterval(sess.watchdog);
+  chatSession=null;setThinking(false);
+  if(sess&&GROUP.on&&!sess._groupDone){sess._groupDone=true;groupAfterReply(sess);}}
 /* 停止生成:先报「正在停止…」,等原生终态回调(done/error/
    定案 stalled,见 handleNativeChat)确认才报已停止;3 秒无
    终态报未确认,不假成功。原生无 generating 状态回调,终态
@@ -10705,6 +10805,7 @@ function settleStopChat(sess,confirmed,p){
   pinMsgsBottom();
 }
 function stopChat(){
+  GROUP.queue=[];clearTimeout(GROUP.timer);
   if(!chatSession)return;
   const sess=chatSession;
   if(sess.stopPending){toast("正在停止…");return;}
@@ -11417,14 +11518,30 @@ function openAISheet(refresh=true){
   if(refresh!==false)bridge({action:"accountInfo"},{quiet:true});
   closeOverlays();
   const s=showSheet(`<h3>切换 AI</h3>
+    <button class="aiRow ${GROUP.on?"on":""}" id="groupRow">
+      <span class="grpAvas">${AIS.slice(0,4).map(a=>`<img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt="">`).join("")}</span>
+      <span class="am"><b>七AI群聊</b><span>${GROUP.on?"群聊中 · 点此退出":"拉群聊 · 一问多答，轮流接话"}</span></span>
+      <span class="tick">${ic("check",19)}</span></button>
     ${AIS.map((a,i)=>`<button class="aiRow ${a.key===state.ai?"on":""}" data-ai="${a.key}">
       <span class="${a.key==="muse"?"museLive":""}" style="position:relative;display:block">
       <img loading="lazy" decoding="async" class="ai-ava" src="${a.img}" alt=""></span>
       <span class="am"><b>${esc(a.name)}</b><span>${esc(a.desc)} · ${esc(loginStatusText(i))}</span></span>
-      <span class="tick">${ic("check",19)}</span></button>`).join("")}
+      <span class="tick">${ic("check",19)}</span></button>
+    <button class="aiRow" id="groupMemRow">
+      <span class="am"><b>群聊记忆文件</b><span>已记 ${GROUP_MEM.length} 条 · 永久保留，点此导出</span></span>
+      <span class="tick" style="opacity:1;transform:none">${ic("doc",19)}</span></button>`).join("")}
 `,"aiswitch");
+  s.querySelector("#groupMemRow").onclick=()=>{
+    if(!GROUP_MEM.length){toast("还没有群聊记忆，先拉群聊几句");return;}
+    groupMemExport();toast("群聊记忆文件已导出");};
+  s.querySelector("#groupRow").onclick=()=>{
+    if(chatSession){toast("正在回复，先停止再切换");return;}
+    closeOverlays();setGroupMode(!GROUP.on);};
   s.querySelectorAll("[data-ai]").forEach(b=>b.onclick=()=>{
-    if(b.dataset.ai===state.ai){closeOverlays();return;}
+    if(GROUP.on){if(chatSession){toast("正在回复，先停止再切换 AI");return;}
+      GROUP.on=false;GROUP.queue=[];clearTimeout(GROUP.timer);
+      document.body.classList.remove("group-on");}
+    if(b.dataset.ai===state.ai){closeOverlays();syncChatHead();return;}
     if(chatSession){toast("正在回复，先停止再切换 AI");return;}
     switchChatAI(b.dataset.ai);closeOverlays();
     bridge({action:"chatToggleState",ai:aiIdx()},{quiet:true});
