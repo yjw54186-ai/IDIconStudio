@@ -1804,6 +1804,32 @@ body.kb-open #kbDownBtn{width:44px;height:44px}
 .histRow button,.trayChip,.msgActs button,.myAtts span{border-radius:999px}
 .toolRow button{min-height:44px;border-radius:999px}
 #idFoot .ops button{border-radius:999px;min-height:38px}
+/* 已选悬浮栏:固定定位+固定高度贴 Dock 上方 8px,不随内容/滚动/键盘跳变 */
+#idFoot{position:fixed;left:12px;right:12px;bottom:calc(var(--dockb) + 74px);
+  height:52px;box-sizing:border-box;flex-wrap:nowrap;overflow:hidden;
+  padding:6px 6px 6px 14px;gap:8px;border-radius:999px;
+  transition:transform .34s var(--dawn-exit),opacity .3s ease-in,visibility 0s .34s}
+#idFoot.show{transition:transform .42s var(--dawn-spring),opacity .3s ease-out}
+body.kb-open #idFoot{bottom:calc(var(--dockb) + 74px)}
+#idFoot .n{height:40px;display:flex;align-items:center}
+#idFoot .ops{flex:1;min-width:0;height:40px;align-items:center;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+#idFoot .ops::-webkit-scrollbar{display:none}
+#idFoot .ops button{flex:none;height:36px;min-height:36px;padding:0 11px;white-space:nowrap}
+#idFoot .btn{flex:none;height:40px;min-height:40px;padding:0 14px;white-space:nowrap}
+/* 未确认已选栏:原 sticky 随滚动到文末被顶动,且每次重渲染重播 scrRise 位移,
+   故一会儿高一会儿低。改 fixed 固定高度贴 Dock 上方,排除入场动画 */
+.pendFoot{position:fixed;left:12px;right:12px;bottom:calc(var(--dockb) + 74px);z-index:20;
+  height:104px;box-sizing:border-box;padding:8px 10px;border-radius:24px;
+  background:color-mix(in srgb,var(--card) 82%,transparent);
+  -webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);
+  box-shadow:0 10px 30px rgba(0,0,0,.12)}
+.screen.on>.pendFoot{animation:none}
+.pendFoot .pfRow1{display:flex;align-items:center;gap:8px;height:36px;margin-bottom:8px}
+.pendFoot .pfRow1 b{font-size:14px;color:var(--ink);margin-right:auto;white-space:nowrap}
+.pendFoot .pfRow1 .miniBtn{height:36px;min-height:36px;padding:0 14px;white-space:nowrap;flex:none}
+.pendFoot .pfRow2{display:flex;gap:10px;height:44px}
+.pendFoot .pfRow2 .btn{height:44px;min-height:44px;padding:0 8px;white-space:nowrap;overflow:hidden}
+.pendFootSpacer{height:122px;flex:none}
 .pack .pfoot button{min-height:40px;border-radius:999px}
 .qseg button{border-radius:999px;min-height:40px}
 .retryBtn,.chatNotice{border-radius:999px}
@@ -2670,27 +2696,50 @@ body.kb-open #inputBar.wxBar{padding:0}
 .wxCirc,#wxCapsule{background:var(--mat);border:.5px solid var(--mat-brd);
  box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 8px 22px rgba(70,70,80,.10);
  -webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);
- color:var(--ink);transition:transform .45s cubic-bezier(.34,1.8,.64,1),margin .45s cubic-bezier(.34,1.8,.64,1)}
+ color:var(--ink);transition:transform .45s cubic-bezier(.34,1.8,.64,1),margin .45s cubic-bezier(.34,1.8,.64,1),
+ width .34s cubic-bezier(.34,1.35,.64,1),opacity .22s ease}
 body.liquid .wxCirc,body.liquid #wxCapsule{background:var(--lq);border:.5px solid var(--lq-brd);
  box-shadow:var(--lq-sh-sm);-webkit-backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri));
  backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri))}
 body.no-glass .wxCirc,body.no-glass #wxCapsule{background:var(--card);
  -webkit-backdrop-filter:none;backdrop-filter:none}
-.wxCirc{width:44px;height:44px;min-width:44px;border-radius:50%;display:grid;place-items:center;flex:0 0 44px;cursor:pointer}
-#inputBar.wxBar #sendBtn{width:44px;height:44px;min-width:44px;flex:0 0 44px}
+.wxCirc{width:44px;height:44px;min-width:0;border-radius:50%;display:grid;place-items:center;flex:0 0 auto;cursor:pointer;overflow:hidden}
+#inputBar.wxBar #sendBtn{height:44px;flex:0 0 auto}
 .wxCirc svg,#wxCapsule svg{width:26px;height:26px;display:block}
 #wxCapsule{flex:1 1 0;min-width:0;min-height:44px;border-radius:22px;display:flex;align-items:center;
  padding:0 6px 0 14px;position:relative;cursor:pointer}
 #wxCapsule #chatInput{flex:1;min-width:0;padding:10px 0;font-size:16px;line-height:1.35}
 #wxHint{position:absolute;left:0;right:44px;top:50%;transform:translateY(-50%);text-align:center;
- font-size:16px;color:var(--sub);pointer-events:none;white-space:nowrap}
+ font-size:16px;color:var(--sub);pointer-events:none;white-space:nowrap;
+ transition:opacity .18s ease,visibility .18s,right .34s cubic-bezier(.34,1.35,.64,1)}
+#wxHint.wxHintOff{opacity:0;visibility:hidden}
 #wxHint.voice{color:var(--ink);font-weight:600;right:0}
 #wxHint svg{display:inline-block;width:20px;height:20px;vertical-align:-4px;margin-right:4px}
-.wxInBtn{width:36px;height:44px;flex:none;display:grid;place-items:center;background:none!important;border:0!important;box-shadow:none!important;color:var(--ink);cursor:pointer;padding:0}
+.wxInBtn{width:36px;height:44px;flex:none;display:grid;place-items:center;background:none!important;border:0!important;box-shadow:none!important;color:var(--ink);cursor:pointer;padding:0;overflow:hidden;
+ transition:width .34s cubic-bezier(.34,1.35,.64,1),opacity .22s ease,transform .34s cubic-bezier(.34,1.35,.64,1)}
 body.liquid #inputBar.wxBar .wxInBtn{background:none!important;border:0!important;box-shadow:none!important}
 .wxHide{display:none!important}
-#inputBar.wxBar #sendBtn{display:none}
-#inputBar.wxBar #sendBtn.wxShow{display:grid}
+/* 表情圆/胶囊内钮出现消失:恒在布局内宽度伸缩+缩放淡入,
+   胶囊 flex:1 与输入区随帧同步让位,无 display 瞬切跳变;
+   模式切换期 wx-switching 已关毛玻璃防重影 */
+#inputBar.wxBar .wxCirc.wxCircOff{width:0;margin-left:-8px;opacity:0;
+ transform:scale(.55);pointer-events:none}
+#inputBar.wxBar .wxInBtn.wxInOff{width:0;opacity:0;transform:scale(.55);pointer-events:none}
+#voiceBtn svg,#plusBtn svg{transition:transform .34s cubic-bezier(.34,1.35,.64,1),opacity .22s ease}
+/* 发送钮出现/消失过渡:恒在布局内,宽度0↔44+负边距抵 gap 同步
+   伸缩胶囊(flex:1 随帧让位,无跳变);缩放淡入/收起。动画期
+   body.wx-send-anim 临时关发送钮/胶囊 backdrop-filter,防
+   WKWebView 毛玻璃旧位置快照重影,落定后恢复 */
+#inputBar.wxBar #sendBtn{display:grid;width:0;min-width:0;margin-left:-8px;
+ opacity:0;transform:scale(.55);overflow:hidden;pointer-events:none;
+ transition:width .34s cubic-bezier(.34,1.35,.64,1),
+  margin-left .34s cubic-bezier(.34,1.35,.64,1),
+  opacity .22s ease,transform .34s cubic-bezier(.34,1.35,.64,1)}
+#inputBar.wxBar #sendBtn.wxShow{width:44px;margin-left:0;opacity:1;
+ transform:none;pointer-events:auto}
+#inputBar.wxBar #sendBtn.wxNoAnim{transition:none}
+body.wx-send-anim #inputBar.wxBar #sendBtn,
+body.wx-send-anim #wxCapsule{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 /* 发送键:主题色液态玻璃,不用黑色实心(默认白主题 --acc 近黑,故低比例染色+透底) */
 #inputBar.wxBar #sendBtn:not(.stop){background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.55),transparent 55%),color-mix(in srgb,var(--acc) 16%,rgba(255,255,255,.38));color:var(--ink);border:.5px solid color-mix(in srgb,var(--acc) 32%,rgba(255,255,255,.7));box-shadow:inset 0 1px 0 rgba(255,255,255,.85),inset 0 -1px 0 rgba(255,255,255,.3),0 8px 22px color-mix(in srgb,var(--acc) 18%,transparent);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8)}
 body.liquid #inputBar.wxBar #sendBtn:not(.stop){background:radial-gradient(120% 100% at 20% 0%,rgba(255,255,255,.5),transparent 55%),color-mix(in srgb,var(--acc) calc(14% + var(--lq-t)*14%),var(--lq));border:.5px solid color-mix(in srgb,var(--acc) 36%,var(--lq-brd));box-shadow:var(--lq-sh-sm),inset 0 1px 0 rgba(255,255,255,.8);-webkit-backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri));backdrop-filter:blur(var(--lq-blur)) saturate(var(--lq-sat)) brightness(var(--lq-bri))}
@@ -2953,7 +3002,7 @@ body.kb-open #msgs{padding-bottom:calc(var(--floatkb,0px) + 64px)}
 /* build467本地:面板固定输入栏上方,但消息区同步让出面板高,
    末条消息滚到面板上方不被盖;键盘开时面板已收,不叠加 */
 body.wx-panel:not(.kb-open) #msgs{padding-bottom:calc(158px + var(--sab)*.32 + var(--panelh,0px))}
-#plusBtn.open{transform:none} /* 加号恒为加号,不旋转成叉/星形残影 */
+#plusBtn.open{transform:scale(.9)} /* 加号恒为加号不旋转,开态轻缩表状态,过渡由 wxCirc 承担 */
 #quickSub.show,#quickMenu.qkBackIn{animation:none} /* 子页横移+毛玻璃快照=重影,一次落定 */
 /* 非聊天页 sheet 限高同理用 lvh 减键盘高,防 dvh 已缩再减一次 */
 body.kb-open #sheet{max-height:calc(100lvh - var(--kb,0px) - 40px - var(--sat))}
@@ -4818,11 +4867,11 @@ function syncIdFoot(){
   /* 只有一个全选:跨页全部。我的库=已入库全部(搜索过滤时
      过滤结果),其他页=当前列表全部,不再有两个全选打架 */
   const allIds=()=>currentIdApps().map(a=>a.bundleId).filter(Boolean);
-  /* 底部栏多行换行时按实际高度给列表留底距,末行不被遮挡 */
+  /* 紧凑单行栏贴 Dock 上方:按实际高度给列表留底距,末行不被遮挡 */
   const lst=$("#idList");
-  if(lst)lst.style.paddingBottom=(f.offsetHeight+104)+"px";
+  if(lst)lst.style.paddingBottom=(f.offsetHeight+92)+"px";
   const rail=$("#idRail");
-  if(rail)rail.style.paddingBottom=(f.offsetHeight+110)+"px";
+  if(rail)rail.style.paddingBottom=(f.offsetHeight+98)+"px";
   $("#idFootAll").onclick=()=>{
     if(state.tab.idlib==="我的库"){storedSelectFetch("all");return;}
     const ids=allIds();ids.forEach(id=>state.selected.add(id));
@@ -5202,14 +5251,15 @@ function renderPending(){
           ${PENDING_HAS_MORE===false
             ?`原生只回了前 ${list.length} 个（共 ${PENDING_TOTAL} 个），先处理完前面的再刷新即可看到后面的。`
             :`第 ${list.length+1} 个起还没拉到本地，点「加载更多」继续拉；拉不到时先处理前面的，处理完刷新即可看到后面的。`}</p>`:""}
-      <div style="position:sticky;bottom:calc(76px + var(--sab)*.32);z-index:5;margin-top:14px;padding:10px;border-radius:22px;background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 10px 30px rgba(0,0,0,.12)">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
-          <b style="font-size:14px;color:var(--ink);margin-right:auto">已选 ${n} 个</b>
+      <div class="pendFootSpacer"></div>
+      <div class="pendFoot">
+        <div class="pfRow1">
+          <b>已选 ${n} 个</b>
           <button class="miniBtn" id="pendAll">${n>0&&n>=Math.min(PENDING_TOTAL!=null?PENDING_TOTAL:list.length,5000)?"取消全选":"全选"}</button>
           <button class="miniBtn" id="pendInvert">反选</button>
           <button class="miniBtn" id="pendNone" ${n?"":"disabled"}>清空选择</button>
         </div>
-        <div style="display:flex;gap:10px">
+        <div class="pfRow2">
           <button class="btn" id="pendCommit" style="flex:1.2" ${n?"":"disabled"}>确认入库${n?`（${n}）`:""}</button>
           <button class="btn ghost" id="pendDelete" style="flex:1;color:var(--danger)" ${n?"":"disabled"}>删除所选</button>
           <button class="btn ghost" id="pendClear" style="flex:1;color:var(--danger)">清空全部</button>
@@ -6100,10 +6150,16 @@ function updSnoozed(build){
     return !!(v&&v.build===build&&Date.now()<v.until);}catch(e){return false;}}
 function showUpdatePrompt(tries){
   const cur=curBuild();
-  if(!cur||!_updInfo||_updInfo.build<=cur||!_updInfo.url)return;
+  if(!_updInfo||!_updInfo.url)return;
+  if(!cur){ /* 原生版本注入还没落地:补要一次并等,不直接放弃本次启动检测 */
+    if((tries||0)<10){bridge({action:"getStats"},{quiet:true,force:true});
+      setTimeout(()=>showUpdatePrompt((tries||0)+1),3000);}
+    else wlog("自动更新","当前版本未读到,放弃提示 latest="+_updInfo.build);
+    return;}
+  if(_updInfo.build<=cur)return;
   if(updSnoozed(_updInfo.build))return;
   if(overlayOpen()){ /* 用户正操作别的弹层,稍等再弹,不打断 */
-    if((tries||0)<5)setTimeout(()=>showUpdatePrompt((tries||0)+1),4000);
+    if((tries||0)<15)setTimeout(()=>showUpdatePrompt((tries||0)+1),4000);
     return;}
   const sheet=showSheet(`<h3>发现新版本</h3>
     <p style="font-size:14px;line-height:1.7;color:var(--sub);margin:0 0 12px">
@@ -6124,15 +6180,27 @@ function showUpdatePrompt(tries){
     catch(e){lsSaveFail("更新提醒");}
     closeOverlays();};
 }
-function autoCheckUpdateOnLaunch(){
-  if(_updAutoDone||_updChecking)return;_updAutoDone=true;
+function autoCheckUpdateOnLaunch(attempt){
+  if(_updAutoDone)return;
+  const n=attempt||0;
   setTimeout(async()=>{ /* 开屏后后台查,不挡启动 */
-    if(_updChecking)return;_updChecking=true;
+    if(_updAutoDone)return;
+    if(_updChecking){ /* 手动检查在途:等它完再补自动查,不吞本次启动检测 */
+      if(n<3)autoCheckUpdateOnLaunch(n+1);return;}
+    _updChecking=true;
     bridge({action:"getStats"},{quiet:true,force:true});
-    try{await updFetchLatest();showUpdatePrompt(0);}
-    catch(e){/* 启动检测失败静默,我的页可手动查 */}
+    try{
+      const info=await updFetchLatest();
+      _updAutoDone=true; /* 真查到最新版才算完成,失败不占名额 */
+      wlog("自动更新",`启动检查 cur=${curBuild()||"未知"} latest=${info.build} has=${info.build>curBuild()&&!!info.url?1:0}`);
+      showUpdatePrompt(0);
+    }catch(e){
+      /* 旧版失败静默且永不重试,启动检测等于没查;现记日志并退避重试 */
+      wlog("自动更新",`启动检查失败 attempt=${n+1} ${String(e&&e.message||e).slice(0,120)}`);
+      if(n<2)autoCheckUpdateOnLaunch(n+1);
+    }
     _updChecking=false;
-  },3500);
+  },n===0?3500:n===1?8000:20000);
 }
 /* ================= 通知页 ================= */
 function unreadTotal(){
@@ -8476,8 +8544,16 @@ function wxEmojiAnim(show){
 function wxSyncBar(){
   const input=$("#chatInput"),hint=$("#wxHint"),send=$("#sendBtn");if(!input||!hint)return;
   const has=!!input.value.trim();
-  hint.style.display=(!has&&wxMode!=="emoji")?"":"none";
-  if(send)send.classList.toggle("wxShow",has||!!chatSession);
+  /* 占位符:有任何字符(含空格/拼音组字)即淡出隐藏,不与文字重叠 */
+  hint.classList.toggle("wxHintOff",input.value.length>0||wxMode==="emoji");
+  if(send){const on=has||!!chatSession,was=send.classList.contains("wxShow");
+    if(send.dataset.wxInit===undefined){send.dataset.wxInit="1";
+      send.classList.add("wxNoAnim");send.classList.toggle("wxShow",on);
+      requestAnimationFrame(()=>requestAnimationFrame(()=>send.classList.remove("wxNoAnim")));}
+    else if(on!==was){document.body.classList.add("wx-send-anim");
+      clearTimeout(window.__wxSendT);
+      window.__wxSendT=setTimeout(()=>document.body.classList.remove("wx-send-anim"),380);
+      send.classList.toggle("wxShow",on);}}
 }
 function wxSetMode(m){
   wxMode=m;
@@ -8488,13 +8564,21 @@ function wxSetMode(m){
   if(!v){wxEmojiAnim(m==="emoji");
     document.body.classList.toggle("wx-panel",m==="emoji"||m==="tool");
     setExpand(m==="tool");return;}
-  v.innerHTML=ic(m==="voice"?"wxKb":"wxVoice",26);
-  e.classList.toggle("wxHide",m!=="voice");
-  $("#wxInEmoBtn").classList.toggle("wxHide",m!=="text"&&m!=="tool");
-  $("#wxMicBtn").classList.toggle("wxHide",m!=="emoji");
-  $("#wxInKbBtn").classList.toggle("wxHide",m!=="emoji");
+  const vIcon=m==="voice"?"wxKb":"wxVoice";
+  if(v.dataset.icon!==vIcon){v.dataset.icon=vIcon;
+    v.innerHTML=ic(vIcon,26);
+    v.querySelector("svg")?.animate(
+      [{transform:"scale(.55) rotate(-35deg)",opacity:0},
+       {transform:"scale(1) rotate(0deg)",opacity:1}],
+      {duration:320,easing:"cubic-bezier(.34,1.35,.64,1)"});}
+  e.classList.toggle("wxCircOff",m!=="voice");
+  $("#wxInEmoBtn").classList.toggle("wxInOff",m!=="text"&&m!=="tool");
+  $("#wxMicBtn").classList.toggle("wxInOff",m!=="emoji");
+  $("#wxInKbBtn").classList.toggle("wxInOff",m!=="emoji");
   if(hint){hint.classList.toggle("voice",m==="voice");
-    hint.innerHTML=m==="voice"?ic("wxWave",20)+"按住 说话":"可按住 转文字";}
+    const hHtml=m==="voice"?ic("wxWave",20)+"按住 说话":"可按住 转文字";
+    if(hint.dataset.html!==hHtml){hint.dataset.html=hHtml;hint.innerHTML=hHtml;
+      hint.animate([{opacity:0},{opacity:1}],{duration:240,easing:"ease-out"});}}
   if(input){input.readOnly=(m==="voice");
     if(m==="voice"||m==="emoji"){input.blur();
       /* 切语音/表情必收键盘:原生收起帧若丢失,复核自愈恢复
@@ -8598,11 +8682,11 @@ function renderChat(){
     <div id="wxCapsule">
       <span id="wxHint">可按住 转文字</span>
       <textarea id="chatInput" rows="1" maxlength="8000" placeholder=""></textarea>
-      <button id="wxMicBtn" class="wxInBtn wxHide" aria-label="语音转文字">${ic("mic",26)}</button>
-      <button id="wxInKbBtn" class="wxInBtn wxHide" aria-label="键盘">${ic("wxKb",26)}</button>
+      <button id="wxMicBtn" class="wxInBtn wxInOff" aria-label="语音转文字">${ic("mic",26)}</button>
+      <button id="wxInKbBtn" class="wxInBtn wxInOff" aria-label="键盘">${ic("wxKb",26)}</button>
       <button id="wxInEmoBtn" class="wxInBtn" aria-label="表情">${ic("wxSmile",26)}</button>
     </div>
-    <button id="emojiBtn" class="wxCirc wxHide" aria-label="表情">${ic("wxSmile",26)}</button>
+    <button id="emojiBtn" class="wxCirc wxCircOff" aria-label="表情">${ic("wxSmile",26)}</button>
     <button id="plusBtn" class="wxCirc" aria-label="展开">${ic("plus",26)}</button>
     <button id="sendBtn" disabled aria-label="发送">${ic("up",18)}</button>
   </div>

@@ -6313,6 +6313,88 @@ static void wuiMusicSession(void){
         ((id_t(*)(id_t,SEL_T,int,id_t*))objc_msgSend)(sess,S("setActive:error:"),1,NULL);
 }
 
+/* 录音协调(本地/在线流与 Swift 播放器同口径):开始渐弱后暂停,
+   结束渐强恢复;录音中 toggle 只改恢复意图,不切会话不发声。 */
+static int g_musVoiceActive,g_musVoiceWantPlay,g_musVoiceFadeGen;
+static double g_musVoiceSavedVolume=1.0;
+static id_t wuiMusicCurrentPlayer(void){
+    return g_musIsStream?g_musStream:g_musPlayer;
+}
+static int wuiMusicIsPlayingNow(void){
+    id_t p=wuiMusicCurrentPlayer(); if(!p)return 0;
+    if(g_musIsStream)return mDouble(p,"rate")>0;
+    return respondsTo(p,"isPlaying")&&mBool0(p,"isPlaying");
+}
+static double wuiMusicVolume(id_t p){
+    return p&&respondsTo(p,"volume")?mDouble(p,"volume"):1.0;
+}
+static void wuiMusicSetVolume(id_t p,double v){
+    if(v<0)v=0; if(v>1)v=1;
+    if(p&&respondsTo(p,"setVolume:"))
+        ((void(*)(id_t,SEL_T,float))objc_msgSend)(
+            p,S("setVolume:"),(float)v);
+}
+static void wuiMusicPublishNowPlaying446(void);
+static void wuiMusicFadeStep(id_t player,double from,double to,
+                             int step,int steps,int gen,int pauseAtEnd){
+    if(gen!=g_musVoiceFadeGen){v0(player,"release");return;}
+    double v=from+(to-from)*(double)step/(double)steps;
+    wuiMusicSetVolume(player,v);
+    if(step>=steps){
+        if(pauseAtEnd){
+            v0(player,"pause");
+            wuiMusicSetVolume(player,g_musVoiceSavedVolume);
+        }
+        wuiMusicPublishNowPlaying446(); wuiMusicEmit(0);
+        v0(player,"release"); return;
+    }
+    dispatch_after(dispatch_time(0,30LL*1000000LL),
+                   (void *)&_dispatch_main_q,^{
+        wuiMusicFadeStep(player,from,to,step+1,steps,gen,pauseAtEnd);
+    });
+}
+static void wuiMusicFadeTo(id_t player,double from,double to,
+                           int steps,int pauseAtEnd){
+    if(!player)return;
+    int gen=++g_musVoiceFadeGen;
+    v0(player,"retain");
+    wuiMusicFadeStep(player,from,to,1,steps,gen,pauseAtEnd);
+}
+static void wuiMusicVoiceBegan(void){
+    if(g_musVoiceActive)return;
+    g_musVoiceActive=1;
+    id_t player=wuiMusicCurrentPlayer();
+    g_musVoiceWantPlay=wuiMusicIsPlayingNow();
+    g_musVoiceSavedVolume=player?wuiMusicVolume(player):1.0;
+    if(g_musVoiceWantPlay&&player)
+        wuiMusicFadeTo(player,g_musVoiceSavedVolume,0,12,1);
+    crumbLog("webui music voice began want=%d webui.music",
+             g_musVoiceWantPlay);
+}
+static void wuiMusicPlayIdx(int idx,int autoplay);
+static void wuiMusicVoiceEnded(void){
+    if(!g_musVoiceActive)return;
+    g_musVoiceActive=0;
+    g_musVoiceFadeGen++;   /* 作废未完的渐弱 */
+    id_t player=wuiMusicCurrentPlayer();
+    if(!g_musVoiceWantPlay){
+        if(player)wuiMusicSetVolume(player,g_musVoiceSavedVolume);
+        crumbLog("webui music voice ended resume=0 webui.music");
+        return;
+    }
+    if(!player){
+        wuiMusicPlayIdx(g_musIdx>=0?g_musIdx:0,0);
+        player=wuiMusicCurrentPlayer();
+        if(!player)return;
+    }
+    wuiMusicSession();
+    wuiMusicSetVolume(player,0);
+    v0(player,"play");
+    wuiMusicFadeTo(player,0,g_musVoiceSavedVolume,15,0);
+    wuiMusicPublishNowPlaying446(); wuiMusicEmit(0);
+    crumbLog("webui music voice ended resume=1 webui.music");
+}
+
 /* artworkStable446:本地/在线流此前从不发布 Now Playing,锁屏只能
    显示上一来源或空白。播放/暂停/切歌/进度发布标题+内嵌封面,
    无内嵌封面发占位图,不留空白。 */
@@ -6403,11 +6485,12 @@ static void wuiMusicPlayIdx(int idx,int autoplay){
     wuiMusicScan();
     if(idx<0||idx>=g_musN){wuiToast("还没有音乐，点导入添加本地音乐");wuiMusicEmit(1);return;}
     g_musIdx=idx; g_musIsStream=0;
+    if(g_musVoiceActive){g_musVoiceFadeGen++;g_musVoiceWantPlay=1;}
     if(g_musStream){v0(g_musStream,"pause");v0(g_musStream,"release");g_musStream=NULL;}
     char dir[MAX_PATH],path[MAX_PATH];
     wuiMusicDir(dir,sizeof(dir));
     snprintf(path,sizeof(path),"%s/%s",dir,g_musFiles[idx]);
-    wuiMusicSession();
+    if(!g_musVoiceActive)wuiMusicSession();
     id_t url=m1(K("NSURL"),"fileURLWithPath:",ns(path));
     id_t cls=K("AVAudioPlayer");
     id_t player=(cls&&url)?((id_t(*)(id_t,SEL_T,id_t,id_t*))objc_msgSend)(
@@ -6416,7 +6499,8 @@ static void wuiMusicPlayIdx(int idx,int autoplay){
     if(g_musPlayer){v0(g_musPlayer,"stop");v0(g_musPlayer,"release");}
     g_musPlayer=player; /* alloc 持有 */
     if(respondsTo(player,"prepareToPlay"))v0(player,"prepareToPlay");
-    if(autoplay&&respondsTo(player,"play"))v0(player,"play");
+    if(autoplay&&!g_musVoiceActive&&respondsTo(player,"play"))
+        v0(player,"play");
     crumbLog("webui music play idx=%d file=%s webui.music",idx,g_musFiles[idx]);
     wuiMusicPublishNowPlaying446();
     wuiMusicEmit(1);
@@ -6543,6 +6627,21 @@ static void wuiCodaPlaySearch(id_t body){
     crumbLog("webui codaPlaySearch idx=%d webui.music",idx);
 }
 static void wuiMusicTick(void){
+    if(g_musVoiceActive){
+        /* 录音中不自动下一首/不重发 Now Playing;在线流失败仍清理。 */
+        if(g_musIsStream&&g_musStream){
+            id_t item=respondsTo(g_musStream,"currentItem")
+                ?m0(g_musStream,"currentItem"):NULL;
+            long st=item?(long)((long(*)(id_t,SEL_T))objc_msgSend)(
+                item,S("status")):0;
+            if(st==2){
+                g_musVoiceWantPlay=0; g_musVoiceFadeGen++;
+                v0(g_musStream,"pause");v0(g_musStream,"release");
+                g_musStream=NULL;g_musIsStream=0;wuiMusicEmit(1);
+            }
+        }
+        return;
+    }
     if(g_musIsStream&&g_musStream){
         id_t item=respondsTo(g_musStream,"currentItem")?m0(g_musStream,"currentItem"):NULL;
         long st=item?(long)((long(*)(id_t,SEL_T))objc_msgSend)(item,S("status")):0;
@@ -6569,7 +6668,8 @@ static void wuiMusicTick(void){
 static void wuiMusicPlayStream(const char *url,const char *title,const char *artist){
     if(!url||(strncmp(url,"http://",7)&&strncmp(url,"https://",8))){
         wuiToast("链接不对，要 http/https 的音频或电台地址");return;}
-    wuiMusicSession();
+    if(g_musVoiceActive){g_musVoiceFadeGen++;g_musVoiceWantPlay=1;}
+    else wuiMusicSession();
     dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation",2);
     id_t u=m1(K("NSURL"),"URLWithString:",ns(url));
     id_t cls=K("AVPlayer");
@@ -6584,7 +6684,7 @@ static void wuiMusicPlayStream(const char *url,const char *title,const char *art
              title&&title[0]?title:"在线音频");
     snprintf(g_musStreamArtist,sizeof(g_musStreamArtist),"%s",
              artist&&artist[0]?artist:"在线流");
-    v0(player,"play");
+    if(!g_musVoiceActive)v0(player,"play");
     crumbLog("webui music stream host-len=%lu webui.music",(unsigned long)strlen(url));
     wuiToast("正在连接在线流…");
     wuiMusicPublishNowPlaying446();
@@ -6692,6 +6792,16 @@ static void wuiMusic(id_t body){
         wuiMusicPlayStream(wuiGetStr(body,uk,1),wuiGetStr(body,tk,1),wuiGetStr(body,ak,1));
     }
     else if(!strcmp(op,"toggle")){
+        if(g_musVoiceActive){
+            g_musVoiceWantPlay=!g_musVoiceWantPlay;
+            if(!g_musVoiceWantPlay){
+                g_musVoiceFadeGen++;
+                id_t p=wuiMusicCurrentPlayer();
+                if(p){v0(p,"pause");
+                    wuiMusicSetVolume(p,g_musVoiceSavedVolume);}
+            }
+            wuiMusicPublishNowPlaying446();wuiMusicEmit(0);return;
+        }
         if(g_musIsStream&&g_musStream){wuiMusicSession();
             if(mDouble(g_musStream,"rate")>0)v0(g_musStream,"pause");
             else v0(g_musStream,"play");
@@ -6733,7 +6843,7 @@ static void wuiMusic(id_t body){
             char dir[MAX_PATH],path[MAX_PATH];
             wuiMusicDir(dir,sizeof(dir));
             snprintf(path,sizeof(path),"%s/%s",dir,g_musFiles[idx]);
-            if(idx==g_musIdx&&g_musPlayer){v0(g_musPlayer,"stop");v0(g_musPlayer,"release");g_musPlayer=NULL;g_musIdx=-1;}
+            if(idx==g_musIdx&&g_musPlayer){if(g_musVoiceActive){g_musVoiceWantPlay=0;g_musVoiceFadeGen++;}v0(g_musPlayer,"stop");v0(g_musPlayer,"release");g_musPlayer=NULL;g_musIdx=-1;}
             if(unlink(path)!=0)wuiToast("这首歌没删掉,文件还在");
             wuiMusicScan(); if(g_musIdx<0&&g_musN)g_musIdx=0;
         }
