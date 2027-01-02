@@ -2893,6 +2893,11 @@ body.kb-open #scr-chat{padding-bottom:0}
 #msgs{padding-bottom:calc(150px + var(--sab)*.32);
  transition:padding-bottom var(--kbdur,.25s) var(--kb-curve)}
 body.kb-open #msgs{padding-bottom:calc(var(--floatkb,0px) + 64px)}
+/* build467本地:面板固定输入栏上方,但消息区同步让出面板高,
+   末条消息滚到面板上方不被盖;键盘开时面板已收,不叠加 */
+body.wx-panel:not(.kb-open) #msgs{padding-bottom:calc(158px + var(--sab)*.32 + var(--panelh,0px))}
+#plusBtn.open{transform:none} /* 加号恒为加号,不旋转成叉/星形残影 */
+#quickSub.show,#quickMenu.qkBackIn{animation:none} /* 子页横移+毛玻璃快照=重影,一次落定 */
 /* 非聊天页 sheet 限高同理用 lvh 减键盘高,防 dvh 已缩再减一次 */
 body.kb-open #sheet{max-height:calc(100lvh - var(--kb,0px) - 40px - var(--sat))}
 /* 面板打开不改消息区内边距:无布局抖动,面板悬浮覆盖消息区 */
@@ -8024,6 +8029,15 @@ const reducedMotion=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
    (show+height auto+opacity/transform 清除),防面板停在 height:0/
    opacity:0 而 expandOpen=true,下次点＋变关闭、看起来打不开 */
 let quickGen=0;
+function syncPanelSpace(){
+  const qb=$("#quickBar"),eb=$("#emojiBar");
+  const h=Math.max(
+    qb&&qb.classList.contains("show")&&!qb.classList.contains("closing")?qb.offsetHeight:0,
+    eb&&eb.classList.contains("show")&&!eb.classList.contains("closing")?eb.offsetHeight:0);
+  document.documentElement.style.setProperty("--panelh",h+"px");
+  if(h&&typeof followMsgs!=="undefined"&&followMsgs)
+    requestAnimationFrame(()=>{try{pinMsgsBottom()}catch(e){}});
+}
 function quickSettle(qb,gen){
   if(gen!==quickGen)return;
   /* 终态双向强制:show 必须与 expandOpen 一致。旧版只在开时补
@@ -8037,7 +8051,7 @@ function quickSettle(qb,gen){
   qb.style.height="";qb.style.opacity="";qb.style.transform="";
   $("#plusBtn")?.classList.toggle("open",expandOpen);
   if(!expandOpen){quickSub=null;renderQuickSub();}
-  placeBackBottom();
+  syncPanelSpace();placeBackBottom();
 }
 /* 子页切换:面板底边固定在输入栏上方,只用 scaleY(原点底边)
    模拟长高/收高,不动 height 不触发布局;内容一次落定 */
@@ -8048,18 +8062,9 @@ function quickHeightAnim(qb,fromH){
     if(!qb.classList.contains("closing"))quickSettle(qb,quickGen);
     return;}
   const gen=++quickGen;
-  if(reducedMotion()){quickSettle(qb,gen);return;}
-  const toH=qb.offsetHeight;
+  /* 子页切换一次落定:旧 scaleY+opacity 与毛玻璃快照叠成重影 */
   qb.getAnimations().forEach(a=>a.cancel());
-  if(!fromH||!toH||Math.abs(toH-fromH)<3){quickSettle(qb,gen);return;}
-  const r=Math.min(1.6,Math.max(.5,fromH/toH));
-  const a=qb.animate(
-    [{transform:`translate3d(0,0,0) scaleY(${r})`,opacity:.72},
-     {transform:"translate3d(0,0,0) scaleY(1)",opacity:1}],
-    {duration:280,easing:"cubic-bezier(.22,1,.36,1)"});
-  const done=()=>quickSettle(qb,gen);
-  a.onfinish=done;a.oncancel=done;setTimeout(done,360);
-  placeBackBottom();setTimeout(placeBackBottom,320);
+  quickSettle(qb,gen);
 }
 function setExpand(v){
   const qb=$("#quickBar"),plus=$("#plusBtn");if(!qb)return;
@@ -8089,7 +8094,7 @@ function setExpand(v){
        却无 show 的脱节态(下次点＋变关闭、看起来打不开) */
     qb.classList.remove("closing");qb.classList.add("show");
     quickSub=null;
-    try{renderQuickSub();renderQuick();}
+    try{renderQuickSub();renderQuick();syncPanelSpace();}
     catch(e){try{wlog("快捷面板","渲染失败 "+(e&&e.message||e));}catch(_){}}
     if(reducedMotion()){quickSettle(qb,gen);return;}
     /* 从输入栏上方展开:底边锚定,只动 transform/opacity */
@@ -8103,8 +8108,8 @@ function setExpand(v){
   }else{
     if(reducedMotion()||!qb.classList.contains("show")){
       qb.classList.remove("show","closing");
-      quickSub=null;renderQuickSub();placeBackBottom();return;}
-    qb.classList.add("closing");
+      quickSub=null;renderQuickSub();syncPanelSpace();placeBackBottom();return;}
+    qb.classList.add("closing");syncPanelSpace();
     /* 收回输入栏上方:下沉淡出,全程不压输入栏/Dock */
     const a=qb.animate(
       [{transform:"translate3d(0,0,0) scale(1)",opacity:1},
@@ -8384,9 +8389,9 @@ function wxEmojiAnim(show){
   eb.style.height="";
   if(reducedMotion()){
     eb.classList.toggle("show",show);eb.classList.remove("closing");
-    eb.style.opacity="";eb.style.transform="";return;}
+    eb.style.opacity="";eb.style.transform="";syncPanelSpace();return;}
   if(show){
-    eb.classList.remove("closing");eb.classList.add("show");
+    eb.classList.remove("closing");eb.classList.add("show");syncPanelSpace();
     const a=eb.animate(
       [{transform:"translate3d(0,14px,0) scale(.985)",opacity:0},
        {transform:"translate3d(0,0,0) scale(1)",opacity:1}],
@@ -8398,7 +8403,7 @@ function wxEmojiAnim(show){
       eb.style.opacity="";eb.style.transform="";placeBackBottom();};
     a.onfinish=done;a.oncancel=done;setTimeout(done,380);
   }else if(eb.classList.contains("show")){
-    eb.classList.add("closing");
+    eb.classList.add("closing");syncPanelSpace();
     const a=eb.animate(
       [{transform:"translate3d(0,0,0) scale(1)",opacity:1},
        {transform:"translate3d(0,10px,0) scale(.99)",opacity:0}],
@@ -11834,7 +11839,10 @@ window.__onKeyboard=(h,dur,topY,screenH)=>{
        视口底边即键盘顶边,抬0防双重扣减悬空 */
     root.setProperty("--floatkb",(window.innerHeight>vvh+40?(fullH-vvh):0)+"px");
     pinPageScroll();
-    if(!kbOpen){kbOpen=true;kbOpenAt=Date.now();document.body.classList.add("kb-open");}
+    if(!kbOpen){kbOpen=true;kbOpenAt=Date.now();document.body.classList.add("kb-open");
+      /* 键盘升起自动收面板:不等 focus 事件,防面板与键盘重叠同屏 */
+      if(typeof wxMode!=="undefined"&&(wxMode==="tool"||wxMode==="emoji"))wxSetMode("text");
+      else if(typeof expandOpen!=="undefined"&&expandOpen)setExpand(false);}
     kbFollowPin(dur);
     kbStuckCheck(); /* 启动低频复核,焦点卡住+键盘已收也能自愈 */
     setTimeout(placeBackBottom,(dur||.25)*1000+60);
@@ -12009,6 +12017,7 @@ function updateViewportNow(){
   if(open!==kbOpen){
     kbOpen=open;if(open)kbOpenAt=Date.now();
     document.body.classList.toggle("kb-open",open);
+    if(open&&typeof wxMode!=="undefined"&&(wxMode==="tool"||wxMode==="emoji"))wxSetMode("text");
     if(open)kbStuckCheck();
     else{clearInterval(kbWatchTimer);kbWatchTimer=0;}
     requestAnimationFrame(()=>{if($("#toast")?.classList.contains("show"))placeToast();
