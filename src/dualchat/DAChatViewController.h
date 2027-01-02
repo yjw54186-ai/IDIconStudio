@@ -106,6 +106,7 @@
 - (void)hostRefreshLogin474; /* 后台预热:探登录态,不切当前AI */
 - (NSInteger)hostOnlineState474; /* -1未知 0离线 1在线 */
 - (double)hostOnlineAt474; /* 在线态实证时刻 epoch 秒,0=无实证 */
+- (NSString *)hostCurrentURL474; /* 当前网页完整地址,无页回空串 */
 /* 定案发送失败队列(队列丢弃/附件超限/看门狗定案),宿主轮询取走
    后按 turnId 回网页气泡明示失败可重试;每项 {turnId,method,detail} */
 - (NSArray *)hostTakeSendFailures443;

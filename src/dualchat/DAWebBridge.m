@@ -301,7 +301,8 @@ static WKWebsiteDataStore *daDataStoreForProvider(DAProvider *provider) {
 - (NSDictionary *)allowlistEntry {
     NSString *pid = [[_provider providerId] lowercaseString];
     /* 茶话会第二账号 muse-group 与主账号同域同桥,共用 muse 白名单 */
-    if ([pid isEqualToString:@"muse-group"]) pid = @"muse";
+    if ([pid isEqualToString:@"muse-group"]
+        || [pid hasPrefix:@"muse-role-"]) pid = @"muse";
     NSDictionary *entry = pid ? [daAllowlistTable() objectForKey:pid] : nil;
     if (entry) return entry;
     NSString *home = daNormHost([[NSURL URLWithString:
@@ -2282,6 +2283,14 @@ _loginVisible = YES;
     NSArray *order = [NSArray arrayWithObjects:@"muse", @"doubao",
         @"deepseek", @"kimi", @"gemini", @"chatgpt", @"qianwen", nil];
     if ([_provider.providerId isEqualToString:@"muse-group"]) return 7;
+    if ([_provider.providerId hasPrefix:@"muse-role-"]) {
+        /* 角色窗口槽位:deepseek8/kimi9/gemini10/chatgpt11/qianwen12/muse13 */
+        NSString *rk = [_provider.providerId substringFromIndex:10];
+        NSArray *roles = [NSArray arrayWithObjects:@"deepseek", @"kimi",
+            @"gemini", @"chatgpt", @"qianwen", @"muse", nil];
+        NSUInteger ri = [roles indexOfObject:rk];
+        return ri == NSNotFound ? 13 : (int)(8 + ri);
+    }
     NSUInteger i = [order indexOfObject:_provider.providerId ?: @""];
     return i == NSNotFound ? 0 : (int)i;
 }

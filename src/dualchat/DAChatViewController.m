@@ -435,6 +435,10 @@ static BOOL daTextMarked431(NSArray *reg, NSString *t) {
 - (double)hostOnlineAt474 {
     return _bridge ? _bridge.onlineAt474 : 0;
 }
+- (NSString *)hostCurrentURL474 {
+    NSURL *u = _bridge ? [[_bridge webView] URL] : nil;
+    return u ? [u absoluteString] : @"";
+}
 - (NSArray *)hostTakeSendFailures443 {
     NSString *qk = [NSString stringWithFormat:@"%p", (void *)self];
     NSMutableArray *q = [daSendFail443 objectForKey:qk];

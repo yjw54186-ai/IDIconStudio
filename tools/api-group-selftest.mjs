@@ -47,7 +47,7 @@ function load(seed={}) {
       setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)},
     setTimeout,clearTimeout,setInterval,clearInterval,
     requestAnimationFrame:fn=>setTimeout(fn,0),
-    __store:store,__reg:registry,__toasts:[],__bridges:[],__fetch:null,
+    __store:store,__reg:registry,__toasts:[],__bridges:[],__fetch:null,__roleAuto:null,
     navigator:{},innerWidth:390,innerHeight:844};
   ctx.window=ctx;ctx.globalThis=ctx;
   ctx.fetch=(...a)=>ctx.__fetch(...a);
@@ -60,7 +60,12 @@ function load(seed={}) {
     let state={ai:"muse",thinking:false,screen:"chat"},ACCOUNT=null,chatSession=null;
     let __hasBridge=true;
     function toast(m){__toasts.push(String(m));}
-    function bridge(p){__bridges.push(p);return true;}
+    function bridge(p){__bridges.push(p);
+      if(p.action==="chatSend"&&p.group&&__roleAuto){
+        const t=typeof __roleAuto==="function"?__roleAuto(p):__roleAuto;
+        if(t!==null&&t!==undefined)setTimeout(()=>
+          apiGroupHandleWebTurn({ai:p.ai,turnId:p.turnId,state:"done",text:t}),0);}
+      return true;}
     function hasBridge(){return __hasBridge;}
     function esc(s){return String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
     function ic(){return "<i></i>";}
@@ -76,9 +81,9 @@ function load(seed={}) {
   `;
   ctx.__El=El;
   const code=prelude+"\n"
-    +slice("const AIS=[","/* ===== 聚合 API")+"\n"
-    +slice("/* ===== 聚合 API","function normApp(")+"\n"
-    +slice("/* ===== API 群聊（全新重写）=====","function sendChat(){");
+    +slice("const AIS=[","/* ===== 小豆 API")+"\n"
+    +slice("/* ===== 小豆 API","function normApp(")+"\n"
+    +slice("/* ===== AI茶话会 =====","function sendChat(){");
   vm.runInContext(code,ctx,{filename:"api-group-extracted.js"});
   return ctx;
 }
@@ -88,7 +93,11 @@ const test=(name,fn)=>tests.push([name,fn]);
 function eq(a,b,msg=""){const x=JSON.stringify(a),y=JSON.stringify(b);
   if(x!==y)throw new Error(msg+" 期望 "+y+" 实际 "+x);}
 function ok(v,msg="期望为真"){if(!v)throw new Error(msg);}
-function allApi(c){run(c,`API_CFG={base:"https://agg.example/v1",key:"sk-one",ais:{}};apiCfgSave();`);}
+function allApi(c){run(c,`API_CFG={base:"https://agg.example/v1",key:"sk-one",ais:{}};
+  ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}],
+    groupMuse:{known:true,loggedIn:true,onlineState:1}};apiCfgSave();`);
+  c.__roleAuto=p=>["老大·Muse","运营·小豆","技术·阿深","产品·小月",
+    "设计·小彩","测试·小严","客服·小千"][p.ai]+"到";}
 function jsonFetch(handler,seen=[]){
   return async(url,opts)=>{
     const body=JSON.parse(opts.body);seen.push({url,opts,body});
@@ -116,50 +125,136 @@ async function until(fn){
   for(let i=0;i<200;i++){if(fn())return;await tick();}
   throw new Error("等待条件超时");}
 
-test("成员只认已接入API",()=>{const c=load();eq(run(c,`apiGroupMembers()`),[]);
-  run(c,`API_CFG.ais.doubao={key:"k",model:"m"};`);
-  eq(run(c,`apiGroupMembers()`),[1]);});
-test("单密钥七家接入且默认主持DeepSeek",()=>{const c=load();allApi(c);
-  eq(run(c,`[apiGroupMembers().length,apiGroupHostIdx()]`),[7,2]);});
-test("可指定主持人",()=>{const c=load();allApi(c);
-  run(c,`API_GROUP.hostKey="kimi";`);eq(run(c,`apiGroupHostIdx()`),3);});
+test("成员判定豆包API其余Claude扮演",()=>{const c=load();eq(run(c,`apiGroupMembers()`),[]);
+  run(c,`API_CFG.ais.doubao={key:"k",model:"m"};API_CFG.ais.kimi={key:"k",model:"m"};`);
+  eq(run(c,`apiGroupMembers()`),[1],"只有豆包API算接入,Kimi的API不再算");
+  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};`);
+  eq(run(c,`apiGroupMembers()`),[0,1,2,3,4,5,6],"Muse在线六角色全接入");});
+test("职位命名老大带队",()=>{const c=load();
+  eq(run(c,`AIS.map((_,i)=>apiGroupName(i))`),
+    ["老大·Muse","运营·小豆","技术·阿深","产品·小月",
+     "设计·小彩","测试·小严","客服·小千"]);
+  eq(run(c,`apiGroupMentions("@老大 @产品经理 @技术·阿深 @客服")`),[0,3,2,6],
+    "@职位/职位·名字都能认");
+  eq(run(c,`apiGroupMentions("@小豆 @豆包 @运营")`),[1],
+    "小豆改名后@小豆/@豆包/@运营都认且去重");
+  eq(run(c,`apiGroupMentions("@DeepSeek @Kimi @OpenAI @深度求索")`),[],
+    "旧品牌/公司名不再触发职位成员");
+  eq(run(c,`parseHostDecision('{"speakers":["老大","产品","运营"]}',apiGroupMembers().length?[0,1,2,3,4,5,6]:[0,1,2,3,4,5,6])`),[0,3,1],
+    "主持人JSON认职位名");});
+test("每角色装skill技能包",()=>{const c=load();allApi(c);
+  const skills=run(c,`AIS.map(a=>API_GROUP_SKILL[a.key])`);
+  eq(skills.length,7);ok(skills.every(x=>x&&x.includes("·")),"七人各有技能包");
+  const msgs=run(c,`AIS.map((_,i)=>apiGroupMemberMessages(i,"聊聊",[],{direct:true,context:""})[0].content)`);
+  ok(msgs.every((m,i)=>m.includes("你的职位技能包："+skills[i])),"技能注入每人提示词");
+  ok(msgs.every(m=>m.includes("工作流：")),"技能含工作流");
+  ok(msgs[1].includes("中间传话"),"小豆技能含中间传话");});
+test("群回复不占私聊终止状态",()=>{const c=load();allApi(c);
+  run(c,`API_GROUP.active=true;API_GROUP.speaking=[0,2,3];`);
+  eq(run(c,`foregroundSess()`),null,"群回复中私聊无会话");
+  eq(run(c,`chatSessions.size`),0,"群回复不注册私聊会话");
+  ok(html.includes('String(_gt).startsWith("agweb-"))return;'),
+    "迟到群回调吞掉不落私聊");
+  ok(html.includes("群聊回复中"),"终止钮只认私聊会话注释在");});
+test("七成员职位头像",()=>{const c=load();
+  const htmls=run(c,`AIS.map((_,i)=>apiGroupAvaHTML(i))`);
+  eq(new Set(htmls).size,7,"七成员头像互不相同");
+  ok(htmls[0].includes('data-role-ava="muse"')&&htmls[0].includes("muse-avatar.png"),
+    "老大·Muse用静态图不串主账号poster");
+  ok(htmls.slice(1).every(h=>h.includes("agAvaFace")&&h.includes("<svg")
+    &&!h.includes("aiicons")&&!h.includes("<img")),
+    "其余六人真换脸:职位渐变脸+线图标,不用各家品牌图标");
+  ok(htmls[2].includes("--role-c:#4d6bfe")&&htmls[2].includes("<em>技</em>"),
+    "技术专属色+职位角标");
+  ok(htmls[0].includes("<em>老</em>")&&htmls[1].includes("<em>运</em>"),"老大/运营角标");
+  ok(html.includes('im.hasAttribute("data-role-ava")'),"poster换图跳过角色头像");});
+test("后台窗口是Muse旁聊不对接各家网页",()=>{
+  const shell=fs.readFileSync(path.join(root,
+    "src/modules/38-webui-shell.inc.m"),"utf8");
+  const provider=fs.readFileSync(path.join(root,
+    "src/dualchat/DAProvider.m"),"utf8");
+  ok(shell.includes("static const int roleSlot[7] = { 13, 1, 8, 9, 10, 11, 12 }"),
+    "group派活落Muse角色槽8..13,豆包槽1走API");
+  ok(provider.includes('@"muse-role-%@"')&&provider.includes('@"https://muse.ai/"')
+    &&provider.includes('@"bridge-claude"'),
+    "角色窗provider恒muse.ai+bridge-claude,不对接各家网页后台");
+  ok(shell.includes("wuiRoleSideChatArm474")&&shell.includes("角色旁聊开新对话")
+    &&shell.includes("needSide474"),
+    "角色窗首次使用先开各自旁聊,不落主聊天");});
+test("旁聊地址存下复用不重建",()=>{
+  const shell=fs.readFileSync(path.join(root,
+    "src/modules/38-webui-shell.inc.m"),"utf8");
+  const vcH=fs.readFileSync(path.join(root,
+    "src/dualchat/DAChatViewController.h"),"utf8");
+  const vcM=fs.readFileSync(path.join(root,
+    "src/dualchat/DAChatViewController.m"),"utf8");
+  ok(vcH.includes("hostCurrentURL474")&&vcM.includes("hostCurrentURL474")
+    &&vcM.includes("[[_bridge webView] URL]"),
+    "VC暴露当前网页地址供捕获旁聊URL");
+  ok(shell.includes("ceRoleSideChatURL474_%s_%s")
+    &&shell.includes('store474 && store474[0] ? "group" : "main"'),
+    "旁聊地址按角色+账号store分开落盘");
+  ok(shell.includes('"/thread/"')&&shell.includes("https://muse.ai")
+    &&shell.includes("wuiRoleSidePath474"),
+    "只认muse.ai真会话地址,首页主聊天不存");
+  ok(shell.includes("wuiRoleSideCaptureAll474(); /* 旁聊地址捕获/复用验证 */")
+    &&shell.includes("角色旁聊地址已存"),
+    "轮询捕获新旁聊地址并落盘");
+  ok(shell.includes("角色旁聊切回已存地址复用")
+    &&shell.includes("hostSwitchConversation:")
+    &&shell.includes("needSide474 == 2 ? 2800LL : 1800LL"),
+    "下次切回已存旁聊复用并等导航,不重建");
+  ok(shell.includes("角色旁聊已存地址失效清存开新")
+    &&shell.includes("角色旁聊复用未落位重试"),
+    "已存地址失效重试后清存开新条");});
+test("豆包当主持人",()=>{const c=load();allApi(c);
+  eq(run(c,`[apiGroupMembers().length,apiGroupHostIdx()]`),[7,1]);
+  eq(run(c,`apiGroupHostIdx()`),1,"主持人恒运营·小豆");});
 test("@解析全角/顺序/去重/邮箱不误认",()=>{const c=load();
-  eq(run(c,`apiGroupMentions("＠千问 @豆包 @千问 a@Kimi.com")`),[6,1]);});
+  eq(run(c,`apiGroupMentions("＠客服 @豆包 @客服 a@Kimi.com")`),[6,1]);
+  eq(run(c,`apiGroupMentions("不要@所有人，也别@技术；代码 \`@产品\` 是举例")`),[],
+    "否定/代码里的@不触发");
+  eq(run(c,`apiGroupAllMention("不要@所有人")`),false);});
 test("@所有人识别",()=>{const c=load();
   eq(run(c,`[apiGroupAllMention("@所有人 开会"),apiGroupAllMention("@豆包")]`),[true,false]);});
 test("主持人JSON解析容忍代码块/名字/下标/未知/截断",()=>{const c=load();allApi(c);
-  eq(run(c,`parseHostDecision('\`\`\`json {"speakers":["kimi","豆包","不存在","deepseek","qianwen"]}\`\`\`',apiGroupMembers())`),[3,1,2]);
+  eq(run(c,`parseHostDecision('\`\`\`json {"relay":"转述","speakers":["产品","小豆","不存在","技术","客服"]}\`\`\`',apiGroupMembers())`),[3,1,2]);
   eq(run(c,`parseHostDecision('{"speakers":[0,1]}',[2,3,6])`),[2,3]);});
 test("主持人提示词只选人不答题",()=>{const c=load();allApi(c);
   const m=run(c,`apiGroupHostMessages("聊代码",apiGroupMembers())`);
-  ok(m[0].content.includes("只负责选人")&&m[1].content.includes("deepseek=DeepSeek"));});
+  ok(m[0].content.includes("中间传话人")&&m[0].content.includes("relay")
+    &&m[1].content.includes("技术·阿深"));});
 test("没@由主持人模型选人并同时回复",async()=>{const c=load();allApi(c);const seen=[];
+  c.__roleAuto=()=>"Kimi先说";
   c.__fetch=jsonFetch(body=>{
-    if(body.messages[0].content.includes("只负责选人"))return'{"speakers":["kimi","doubao"],"reason":"相关"}';
-    return body.model==="kimi-latest"?"Kimi先说":"豆包接上";},seen);
+    if(body.messages[0].content.includes("只输出 JSON"))return'{"relay":"用户想聊长文","speakers":["产品","运营"]}';
+    return "豆包接上";},seen);
   await run(c,`apiGroupSend("聊聊长文")`);
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>[m.ai,m.text])`),
     [[3,"Kimi先说"],[1,"豆包接上"]]);
-  eq(seen.length,3);});
+  eq(seen.length,2,"主持+豆包两次API,Kimi走角色窗口");});
 test("同波并行互不见对方回复",async()=>{const c=load();allApi(c);const seen=[];
+  c.__roleAuto=()=>"第一句观点";
   c.__fetch=jsonFetch(body=>{
-    if(body.messages[0].content.includes("只负责选人"))return'{"speakers":["kimi","doubao"]}';
-    return body.model==="kimi-latest"?"第一句观点":"第二句";},seen);
+    if(body.messages[0].content.includes("只输出 JSON"))return'{"relay":"用户想讨论","speakers":["产品","运营"]}';
+    return "第二句";},seen);
   await run(c,`apiGroupSend("讨论")`);
-  const kimi=seen.find(s=>s.body.model==="kimi-latest");
+  const kimi=c.__bridges.find(b=>b.action==="chatSend"&&b.ai===3);
   const doubao=seen.find(s=>s.body.model==="doubao-seed-1-6");
+  ok(kimi&&kimi.group===1,"Kimi应走Claude角色窗口");
+  ok(kimi.text.includes("产品·小月")&&kimi.text.includes("运营·小豆中间传话：用户想讨论"),"职位人设+小豆真传话");
+  ok(!kimi.text.includes("用户刚说：讨论"),"传话后不重复原话");
   ok(!doubao.body.messages[1].content.includes("第一句观点"),
     "同波豆包不应看到 Kimi 的回复");
-  ok(!kimi.body.messages[1].content.includes("第二句"),
-    "同波 Kimi 不应看到豆包的回复");});
+  ok(!kimi.text.includes("第二句"),"同波 Kimi 不应看到豆包的回复");});
 test("@谁只发被@且不调用主持人",async()=>{const c=load();allApi(c);const seen=[];
   c.__fetch=jsonFetch(()=> "豆包答",seen);
   await run(c,`apiGroupSend("@豆包 在吗")`);
   eq([seen.length,seen[0].body.model], [1,"doubao-seed-1-6"]);});
 test("@未接入成员明示且不顶替",async()=>{const c=load();
-  run(c,`API_CFG.ais.kimi={key:"k",model:"m"};`);
+  run(c,`API_CFG.ais.doubao={key:"k",model:"m"};`);
   let fetched=0;c.__fetch=async()=>{fetched++;throw new Error("x");};
-  await run(c,`apiGroupSend("@豆包 在吗")`);
+  await run(c,`apiGroupSend("@产品 在吗")`);
   eq(fetched,0);ok(run(c,`API_GROUP.messages.some(m=>m.text.includes("还没接入群聊"))`));});
 test("@所有人全部同时回复",async()=>{const c=load();allApi(c);let n=0;
   c.__fetch=jsonFetch(()=> "答"+(++n));
@@ -167,120 +262,101 @@ test("@所有人全部同时回复",async()=>{const c=load();allApi(c);let n=0;
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),[0,1,2,3,4,5,6]);});
 test("AI互@入下一波且整轮上限5",async()=>{const c=load();allApi(c);const seen=[];
   c.__fetch=jsonFetch(body=>{
-    if(body.messages[0].content.includes("只负责选人"))return'{"speakers":["doubao"]}';
-    if(body.model==="doubao-seed-1-6")return"@Kimi @DeepSeek @Gemini @ChatGPT @千问 @Muse 都来";
+    if(body.messages[0].content.includes("只输出 JSON"))return'{"relay":"用户想开聊","speakers":["运营"]}';
+    if(body.model==="doubao-seed-1-6")return"@产品 @技术 @设计 @测试 @客服 @老大 都来";
     return body.model+"到";},seen);
   await run(c,`apiGroupSend("开聊")`);
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").length`),5);});
 test("主持人选出的成员同时发起不等先回者",async()=>{const c=load();allApi(c);
-  const started=[],pending=new Map();
+  c.__roleAuto=null;let releaseDoubao=null;
   c.__fetch=(url,opts)=>{
     const body=JSON.parse(opts.body);
-    if(body.messages[0].content.includes("只负责选人"))
-      return Promise.resolve(jsonResp('{"speakers":["kimi","doubao"]}'));
-    started.push(body.model);
-    return new Promise(res=>pending.set(body.model,res));};
+    if(body.messages[0].content.includes("只输出 JSON"))
+      return Promise.resolve(jsonResp('{"relay":"用户想聊长文","speakers":["产品","运营"]}'));
+    return new Promise(res=>releaseDoubao=res);};
   const p=run(c,`apiGroupSend("聊聊长文")`);
-  await until(()=>started.length===2);
-  eq(started,["kimi-latest","doubao-seed-1-6"],"两人应在谁都没回时都已发起");
-  eq(run(c,`API_GROUP.speaking`),[3,1]);
-  pending.get("doubao-seed-1-6")(sse("豆包先回完"));
-  await until(()=>run(c,
-    `API_GROUP.messages.some(m=>m.ai===1&&m.text==="豆包先回完")`));
-  eq(run(c,`API_GROUP.messages.find(m=>m.ai===3).text`),"…",
-    "Kimi 还没回时豆包正文应已上屏");
+  await until(()=>releaseDoubao&&c.__bridges.some(b=>b.action==="chatSend"&&b.ai===3));
+  eq(run(c,`API_GROUP.speaking`),[3,1],"角色窗口与豆包API应同时发起");
+  releaseDoubao(sse("豆包先回完"));
+  await until(()=>run(c,`API_GROUP.messages.some(m=>m.ai===1&&m.text==="豆包先回完")`));
+  eq(run(c,`API_GROUP.messages.find(m=>m.ai===3).text`),"…");
   eq(run(c,`API_GROUP.speaking`),[3]);
-  pending.get("kimi-latest")(sse("Kimi后回完"));
+  const send=c.__bridges.find(b=>b.action==="chatSend"&&b.ai===3);
+  run(c,`apiGroupHandleWebTurn({ai:3,turnId:${JSON.stringify(send.turnId)},state:"done",text:"Kimi后回完"})`);
   await p;
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>[m.ai,m.text])`),
-    [[3,"Kimi后回完"],[1,"豆包先回完"]],"逆序回完显示顺序仍按选人顺序");
-  eq(run(c,`[API_GROUP.active,API_GROUP.speaking.length]`),[false,0]);});
-test("@所有人七人同时发起",async()=>{const c=load();allApi(c);
-  const started=[],pending=new Map();
-  c.__fetch=(url,opts)=>{
-    const body=JSON.parse(opts.body);started.push(body.model);
-    return new Promise(res=>pending.set(body.model,res));};
+    [[3,"Kimi后回完"],[1,"豆包先回完"]]);
+  eq(run(c,`[API_GROUP.active,API_GROUP.speaking.length]`),[false,0]);});test("@所有人有限并行最多3条旁聊",async()=>{const c=load();allApi(c);
+  c.__roleAuto=null;let releaseDoubao=null;
+  c.__fetch=()=>new Promise(res=>releaseDoubao=res);
   const p=run(c,`apiGroupSend("@所有人 报到")`);
-  await until(()=>started.length===7);
-  eq(run(c,`API_GROUP.speaking`),[0,1,2,3,4,5,6],
-    "七人应在谁都没回时都已发起");
-  for(const model of [...started].reverse())
-    pending.get(model)(jsonResp(model+"到"));
+  await until(()=>releaseDoubao&&c.__bridges.filter(b=>b.action==="chatSend").length===3);
+  eq(c.__bridges.filter(b=>b.action==="chatSend").map(b=>b.ai),[0,2,3],
+    "同账号最多3条旁聊同时生成,其余排队");
+  for(const ai of [0,2,3]){
+    const b=c.__bridges.find(x=>x.action==="chatSend"&&x.ai===ai);
+    run(c,`apiGroupHandleWebTurn({ai:${ai},turnId:${JSON.stringify(b.turnId)},state:"done",text:"到"})`);}
+  await until(()=>c.__bridges.filter(b=>b.action==="chatSend").length===6);
+  for(const b of c.__bridges.filter(b=>b.action==="chatSend"&&![0,2,3].includes(b.ai)))
+    run(c,`apiGroupHandleWebTurn({ai:${b.ai},turnId:${JSON.stringify(b.turnId)},state:"done",text:"到"})`);
+  releaseDoubao(jsonResp("豆包到"));
   await p;
-  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),
-    [0,1,2,3,4,5,6]);});
+  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),[0,1,2,3,4,5,6]);});
 test("AI互@下一波并行且看到上一波原话",async()=>{const c=load();allApi(c);
-  const started=[],pending=new Map(),seen=[];
-  c.__fetch=(url,opts)=>{
-    const body=JSON.parse(opts.body);seen.push(body);
-    if(body.messages[0].content.includes("只负责选人"))
-      return Promise.resolve(jsonResp('{"speakers":["doubao"]}'));
-    if(body.model==="doubao-seed-1-6")
-      return Promise.resolve(jsonResp("@Kimi @DeepSeek 你们看"));
-    started.push(body.model);
-    return new Promise(res=>pending.set(body.model,res));};
+  c.__roleAuto=null;
+  c.__fetch=jsonFetch(body=>body.messages[0].content.includes("只输出 JSON")
+    ?'{"relay":"用户想开聊","speakers":["运营"]}':"@产品 @技术 你们看");
   const p=run(c,`apiGroupSend("开聊")`);
-  await until(()=>started.length===2);
-  eq(started,["kimi-latest","deepseek-chat"],
-    "被互@的两人应在谁都没回时都已发起");
-  for(const model of started){
-    const req=seen.find(b=>b.model===model
-      &&b.messages[0].content.includes("你正在一个 AI 群聊"));
-    ok(req.messages[1].content.includes("豆包：@Kimi @DeepSeek 你们看"),
-      model+" 应看到上一波豆包原话");}
-  pending.get("deepseek-chat")(jsonResp("DeepSeek到"));
-  pending.get("kimi-latest")(jsonResp("Kimi到"));
+  await until(()=>c.__bridges.filter(b=>b.action==="chatSend").length===2);
+  const sends=c.__bridges.filter(b=>b.action==="chatSend");
+  eq(sends.map(b=>b.ai),[3,2],"被互@两人角色窗口同时发起");
+  for(const b of sends)
+    ok(b.text.includes("运营·小豆：@产品 @技术 你们看"),
+      "应看到上一波小豆原话(职位命名)");
+  for(const b of [...sends].reverse())
+    run(c,`apiGroupHandleWebTurn({ai:${b.ai},turnId:${JSON.stringify(b.turnId)},state:"done",text:"到"})`);
   await p;
-  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),
-    [1,3,2]);});
-test("并行一人失败不影响其他人",async()=>{const c=load();allApi(c);
-  const started=[];let releaseDoubao=null;
-  c.__fetch=(url,opts)=>{
-    const body=JSON.parse(opts.body);started.push(body.model);
-    if(body.model==="kimi-latest")
-      return Promise.resolve({ok:false,status:401,
-        headers:{get:()=> "application/json"},
-        json:async()=>({error:{message:"bad key"}})});
-    return new Promise(res=>releaseDoubao=res);};
-  const p=run(c,`apiGroupSend("@Kimi @豆包 一起说")`);
-  await until(()=>run(c,`API_GROUP.messages.some(m=>m.ai===3&&m.error)`));
-  eq(started,["kimi-latest","doubao-seed-1-6"]);
-  eq(run(c,`API_GROUP.speaking`),[1],"Kimi 失败后豆包应仍在回复");
+  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),[1,3,2]);});test("并行一人失败不影响其他人",async()=>{const c=load();allApi(c);
+  c.__roleAuto=null;let releaseDoubao=null;
+  c.__fetch=()=>new Promise(res=>releaseDoubao=res);
+  const p=run(c,`apiGroupSend("@产品 @小豆 一起说")`);
+  await until(()=>releaseDoubao&&c.__bridges.some(b=>b.action==="chatSend"));
+  const send=c.__bridges.find(b=>b.action==="chatSend");
+  run(c,`apiGroupHandleWebTurn({ai:3,turnId:${JSON.stringify(send.turnId)},state:"error",reason:"x"})`);
+  await until(()=>run(c,`API_GROUP.speaking.length===1`));
+  eq(run(c,`API_GROUP.speaking`),[1],"Kimi角色失败后豆包应仍在回复");
   releaseDoubao(sse("豆包照常"));
   await p;
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>[m.ai,m.error])`),
-    [[3,true],[1,false]]);
-  eq(run(c,`API_GROUP.messages.find(m=>m.ai===1).text`),"豆包照常");});
-test("停止取消全部并行回复",async()=>{const c=load();allApi(c);
-  const started=[];let aborted=0;
+    [[3,true],[1,false]]);});test("停止取消全部并行回复",async()=>{const c=load();allApi(c);
+  c.__roleAuto=null;let aborted=0;
   c.__fetch=(url,opts)=>new Promise((resolve,reject)=>{
-    started.push(JSON.parse(opts.body).model);
     opts.signal.addEventListener("abort",()=>{aborted++;
       const e=new Error("aborted");e.name="AbortError";reject(e);});});
-  const p=run(c,`apiGroupSend("@Kimi @豆包 一起说")`);
-  await until(()=>started.length===2);
+  const p=run(c,`apiGroupSend("@产品 @小豆 一起说")`);
+  await until(()=>c.__bridges.some(b=>b.action==="chatSend"));
   run(c,`apiGroupInterrupt(true)`);await p;
-  eq(aborted,2,"停止应取消全部在途请求");
+  eq(aborted,1,"豆包API应被取消");
+  eq(c.__bridges.filter(b=>b.action==="chatStop"&&b.ai===3&&b.group===1).length,1,
+    "Kimi角色窗口应收到停止");
   eq(run(c,`[API_GROUP.active,API_GROUP.speaking.length,
     API_GROUP.messages.filter(m=>m.role==="ai").length,
     API_GROUP.messages.some(m=>m.text.includes("已停止"))]`),
-    [false,0,0,true]);});
-test("插话取消全部并行回复且新消息优先",async()=>{const c=load();allApi(c);
-  const started=[];let aborted=0;
+    [false,0,0,true]);});test("插话取消全部并行回复且新消息优先",async()=>{const c=load();allApi(c);
+  c.__roleAuto=null;let aborted=0,calls=0;
   c.__fetch=(url,opts)=>new Promise((resolve,reject)=>{
-    started.push(JSON.parse(opts.body).model);
-    if(started.length>2){resolve(sse("新回复"));return;}
+    calls++;
+    if(calls>1){resolve(sse("新回复"));return;}
     opts.signal.addEventListener("abort",()=>{aborted++;
       const e=new Error("aborted");e.name="AbortError";reject(e);});});
-  const p1=run(c,`apiGroupSend("@Kimi @豆包 第一条")`);
-  await until(()=>started.length===2);
+  const p1=run(c,`apiGroupSend("@产品 @小豆 第一条")`);
+  await until(()=>c.__bridges.some(b=>b.action==="chatSend"));
   const p2=run(c,`apiGroupSend("@豆包 第二条")`);
   await Promise.all([p1,p2]);
-  eq(aborted,2,"插话应取消旧轮全部在途请求");
+  eq(aborted,1);
+  eq(c.__bridges.filter(b=>b.action==="chatStop"&&b.ai===3).length,1);
   ok(run(c,`API_GROUP.messages.some(m=>m.text==="新回复")`));
-  eq(run(c,`[API_GROUP.active,
-    API_GROUP.messages.some(m=>m.text==="…")]`),[false,false]);});
-test("切到群聊自动滚到底部",async()=>{const c=load();allApi(c);
+  eq(run(c,`[API_GROUP.active,API_GROUP.messages.some(m=>m.text==="…")]`),[false,false]);});test("切到群聊自动滚到底部",async()=>{const c=load();allApi(c);
   const room=new El("section"),box=new El("main");
   box.scrollHeight=5000;box.scrollTop=0;
   c.__reg["#apiGroupRoom"]=room;c.__reg["#agMsgs"]=box;
@@ -294,25 +370,22 @@ test("切到群聊自动滚到底部",async()=>{const c=load();allApi(c);
   eq(box.scrollTop,9000,"入场过渡后内容变高应补滚到底");});
 test("主持人失败按话题兜底并明示",async()=>{const c=load();allApi(c);
   c.__fetch=jsonFetch(body=>{
-    if(body.messages[0].content.includes("只负责选人"))return{__status:500,__msg:"host down"};
+    if(body.messages[0].content.includes("只输出 JSON"))return{__status:500,__msg:"host down"};
     return"兜底答";});
   await run(c,`apiGroupSend("代码编程算法")`);
   ok(run(c,`API_GROUP.messages.some(m=>m.text.includes("选人失败"))`));
   ok(run(c,`API_GROUP.messages.some(m=>m.role==="ai")`));});
-test("成员API失败明示且下一位继续不回退网页",async()=>{const c=load();allApi(c);
-  c.__fetch=jsonFetch(body=>{
-    if(body.messages[0].content.includes("只负责选人"))return'{"speakers":["kimi","doubao"]}';
-    if(body.model==="kimi-latest")return{__status:401,__msg:"bad key"};
-    return"豆包继续";});
+test("豆包API失败明示且角色继续",async()=>{const c=load();allApi(c);
+  c.__fetch=jsonFetch(body=>body.messages[0].content.includes("只输出 JSON")
+    ?'{"relay":"用户想讨论","speakers":["产品","运营"]}':{__status:401,__msg:"bad key"});
   await run(c,`apiGroupSend("讨论")`);
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>[m.ai,m.error])`),
-    [[3,true],[1,false]]);
-  eq(run(c,`__bridges.filter(p=>p.action==="chatSend").length`),0);});
-test("流式正文上屏且思考字段不显示",async()=>{const c=load();allApi(c);
+    [[3,false],[1,true],[0,false]],"讨论类老大收口");
+  eq(run(c,`__bridges.filter(p=>p.action==="chatSend").length`),2);});test("流式正文上屏且思考字段不显示",async()=>{const c=load();allApi(c);
   c.__fetch=async(url,opts)=>{
     const body=JSON.parse(opts.body);
-    if(body.messages[0].content.includes("只负责选人"))
-      return jsonFetch(()=> '{"speakers":["doubao"]}')(url,opts);
+    if(body.messages[0].content.includes("只输出 JSON"))
+      return jsonFetch(()=> '{"relay":"用户问好","speakers":["运营"]}')(url,opts);
     const enc=new TextEncoder();let i=0;
     const chunks=[
       'data: {"choices":[{"delta":{"reasoning_content":"秘密思考","content":""}}]}\n',
@@ -326,9 +399,9 @@ test("插话打断旧轮且新消息优先",async()=>{const c=load();allApi(c);l
   c.__fetch=(url,opts)=>new Promise((resolve,reject)=>{
     calls++;
     const body=JSON.parse(opts.body);
-    if(body.messages[0].content.includes("只负责选人")){
+    if(body.messages[0].content.includes("只输出 JSON")){
       resolve({ok:true,status:200,headers:{get:()=> "application/json"},
-        json:async()=>({choices:[{message:{content:'{"speakers":["doubao"]}'}}]})});
+        json:async()=>({choices:[{message:{content:'{"relay":"转述","speakers":["运营"]}'}}]})});
       return;}
     if(calls<=2){opts.signal.addEventListener("abort",()=>{
       const e=new Error("aborted");e.name="AbortError";reject(e);});return;}
@@ -342,9 +415,9 @@ test("插话打断旧轮且新消息优先",async()=>{const c=load();allApi(c);l
 test("停止本轮",async()=>{const c=load();allApi(c);
   c.__fetch=(url,opts)=>new Promise((resolve,reject)=>{
     const body=JSON.parse(opts.body);
-    if(body.messages[0].content.includes("只负责选人")){
+    if(body.messages[0].content.includes("只输出 JSON")){
       resolve({ok:true,status:200,headers:{get:()=> "application/json"},
-        json:async()=>({choices:[{message:{content:'{"speakers":["doubao"]}'}}]})});return;}
+        json:async()=>({choices:[{message:{content:'{"relay":"转述","speakers":["运营"]}'}}]})});return;}
     opts.signal.addEventListener("abort",()=>{
       const e=new Error("aborted");e.name="AbortError";reject(e);});});
   const p=run(c,`apiGroupSend("停一下")`);
@@ -384,15 +457,18 @@ test("渲染时兜底过滤本轮小结",()=>{const c=load();
     apiGroupRenderAll();`);
   ok(!box.innerHTML.includes("不该出现")&&box.innerHTML.includes("正常一条"),
     "渲染不应出现本轮小结，正常消息照常显示");});
-test("/总结命令保留且不再新增本轮小结",async()=>{const c=load();allApi(c);
+test("/总结由老大真总结且不新增本轮小结",async()=>{const c=load();allApi(c);
   run(c,`apiGroupAddMsg("user","周六爬山");`);
   eq(run(c,`apiGroupAddMsg("sys","本轮小结：新生成")`),null);
   await run(c,`apiGroupSend("/总结")`);
-  ok(run(c,`API_GROUP.messages.some(m=>m.role==="sys"
-    &&m.text.startsWith("群聊总结："))`),"/总结应照常给出群聊总结");
-  ok(run(c,`!API_GROUP.messages.some(m=>m.text.includes("本轮小结"))`));});
-test("清空记录",()=>{const c=load();run(c,`apiGroupAddMsg("user","x");apiGroupClear();`);
-  eq(run(c,`API_GROUP.messages.length`),0);});
+  ok(run(c,`API_GROUP.messages.some(m=>m.role==="ai"&&m.ai===0
+    &&m.text.includes("老大·Muse"))`),"/总结应由老大旁聊回复");
+  ok(run(c,`!API_GROUP.messages.some(m=>m.text.includes("本轮小结"))`));
+  ok(!html.includes("apiGroupUpdateSummary")&&!html.includes("群记忆摘要"),
+    "伪摘要已删除");});
+test("清空记录并重置旁聊",()=>{const c=load();run(c,`apiGroupAddMsg("user","x");apiGroupClear();`);
+  eq(run(c,`API_GROUP.messages.length`),0);
+  eq(c.__bridges.filter(b=>b.action==="groupResetRoles").length,1);});
 test("导出txt纯文本走saveMedia且不带密钥",()=>{const c=load();allApi(c);
   run(c,`apiGroupAddMsg("user","周六爬山");apiGroupExport();`);
   const p=run(c,`__bridges.filter(x=>x.action==="saveMedia").pop()`);
@@ -407,11 +483,11 @@ test("工具命令本地执行不调用API",async()=>{const c=load();allApi(c);l
   c.__fetch=async()=>{n++;throw new Error("x");};
   await run(c,`apiGroupSend("/骰子 6")`);
   eq(n,0);ok(run(c,`API_GROUP.messages.some(m=>m.text.includes("骰子"))`));});
-test("AI自动表情反应",async()=>{const c=load();allApi(c);
-  c.__fetch=jsonFetch(body=>body.messages[0].content.includes("只负责选人")
-    ?'{"speakers":["doubao"]}':"哈哈太好笑了");
+test("不伪造AI表情反应",async()=>{const c=load();allApi(c);
+  c.__fetch=jsonFetch(body=>body.messages[0].content.includes("只输出 JSON")
+    ?'{"relay":"讲笑话","speakers":["运营"]}':"哈哈太好笑了");
   await run(c,`apiGroupSend("讲笑话")`);
-  ok(run(c,`Object.values(API_GROUP.messages.find(m=>m.role==="ai").reactions).reduce((a,b)=>a+b,0)>0`));});
+  eq(run(c,`Object.keys(API_GROUP.messages.find(m=>m.role==="ai").reactions).length`),0);});
 test("独立群聊房UI沿用现有风格变量",()=>{
   ok(html.includes('id="apiGroupRoom"')||html.includes('room.id="apiGroupRoom"'));
   ok(html.includes("#apiGroupRoom{")&&html.includes("var(--bg)")
@@ -427,54 +503,72 @@ test("群聊房返回按钮可见且保留Dock",()=>{
   ok(html.includes(".agComposer{flex:none;margin:4px 12px calc(84px"),"群输入栏须在 Dock 上方");
   ok(html.includes("body.kb-open .agComposer{margin-bottom:calc(8px"),"键盘打开时群输入栏贴键盘");
   ok(html.includes("API_GROUP.open)closeApiGroup();go(t.id)"),"点 Dock 先关群聊房再切屏");});
-test("Muse无API走网页版加入群聊",async()=>{const c=load();
+test("Muse角色窗口加入群聊",async()=>{const c=load();
   run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};`);
-  eq(run(c,`apiGroupMembers()`),[0]);
-  eq(run(c,`apiGroupHostIdx()`),-1,"无API成员时无主持人");
-  const p=run(c,`apiGroupSend("@Muse 在吗")`);
+  eq(run(c,`apiGroupMembers()`),[0,2,3,4,5,6],"无豆包API时六角色在");
+  eq(run(c,`apiGroupHostIdx()`),-1,"无豆包API时无主持人");
+  const p=run(c,`apiGroupSend("@老大 在吗")`);
   await until(()=>c.__bridges.some(b=>b.action==="chatSend"));
   const send=c.__bridges.find(b=>b.action==="chatSend");
-  eq([send.ai,send.group],[0,0]);
-  ok(send.text.includes("用户刚说：@Muse 在吗"));
-  run(c,`apiGroupHandleWebTurn({ai:0,turnId:${JSON.stringify("x")},state:"streaming",text:"在呢"})`.replace('"x"',JSON.stringify(send.turnId)));
+  eq([send.ai,send.group],[0,1],"Muse走角色窗口不占私聊");
+  ok(send.text.includes("老大·Muse")&&send.text.includes("你是这个群的老大"));
   run(c,`apiGroupHandleWebTurn({ai:0,turnId:${JSON.stringify(send.turnId)},state:"done",text:"在呢，大家好"})`);
   await p;
   eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>[m.ai,m.text])`),
-    [[0,"在呢，大家好"]]);});
-test("Muse第二账号已登录优先用第二账号",async()=>{const c=load();
-  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}],
-    groupMuse:{known:true,loggedIn:true,onlineState:1}};`);
-  const p=run(c,`apiGroupSend("@Muse 在吗")`);
-  await until(()=>c.__bridges.some(b=>b.action==="chatSend"));
-  const send=c.__bridges.find(b=>b.action==="chatSend");
-  eq(send.group,1);
-  run(c,`apiGroupHandleWebTurn({ai:0,turnId:${JSON.stringify(send.turnId)},state:"done",text:"第二账号在"})`);
-  await p;});
-test("Muse有API配置优先走API不走网页",async()=>{const c=load();
-  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};
-    API_CFG.ais.muse={key:"k",model:"m"};`);
-  c.__fetch=jsonFetch(()=>"API答");
-  await run(c,`apiGroupSend("@Muse 在吗")`);
-  eq(c.__bridges.filter(b=>b.action==="chatSend").length,0);
-  eq(run(c,`API_GROUP.messages.find(m=>m.role==="ai").text`),"API答");});
-test("Muse网页版与API成员同波并行",async()=>{const c=load();
-  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};
-    API_CFG.ais.doubao={key:"k",model:"m"};`);
-  c.__fetch=jsonFetch(()=>"豆包答");
+    [[0,"在呢，大家好"]]);});test("六角色各走独立窗口派活",async()=>{const c=load();allApi(c);
+  c.__roleAuto=null;c.__fetch=jsonFetch(()=>"豆包到");
   const p=run(c,`apiGroupSend("@所有人 报到")`);
-  await until(()=>c.__bridges.some(b=>b.action==="chatSend"));
-  const send=c.__bridges.find(b=>b.action==="chatSend");
-  run(c,`apiGroupHandleWebTurn({ai:0,turnId:${JSON.stringify(send.turnId)},state:"done",text:"Muse到"})`);
-  await p;
-  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),[0,1]);});
-test("旧群引擎代码已删除",()=>{
+  await until(()=>c.__bridges.filter(b=>b.action==="chatSend").length===3);
+  for(const b of [...c.__bridges.filter(b=>b.action==="chatSend")])
+    run(c,`apiGroupHandleWebTurn({ai:${b.ai},turnId:${JSON.stringify(b.turnId)},state:"done",text:"到"})`);
+  await until(()=>c.__bridges.filter(b=>b.action==="chatSend").length===6);
+  const sends=c.__bridges.filter(b=>b.action==="chatSend");
+  eq(sends.map(b=>[b.ai,b.group]),[[0,1],[2,1],[3,1],[4,1],[5,1],[6,1]]);
+  eq(new Set(sends.map(b=>b.turnId)).size,6,"每角色独立turn");
+  for(const b of sends.slice(3))
+    run(c,`apiGroupHandleWebTurn({ai:${b.ai},turnId:${JSON.stringify(b.turnId)},state:"done",text:"到"})`);
+  await p;});
+test("其他家API配置不影响角色扮演",async()=>{const c=load();
+  run(c,`ACCOUNT={ais:[{idx:0,known:true,loggedIn:true,onlineState:1}]};
+    API_CFG.ais.muse={key:"k",model:"m"};API_CFG.ais.deepseek={key:"k",model:"m"};`);
+  let fetched=0;c.__fetch=async()=>{fetched++;throw new Error("x");};
+  c.__roleAuto=()=>"角色答";
+  await run(c,`apiGroupSend("@技术 在吗")`);
+  eq(fetched,0,"DeepSeek不走自己API");
+  eq(c.__bridges.filter(b=>b.action==="chatSend").map(b=>b.ai),[2]);
+  eq(run(c,`API_GROUP.messages.find(m=>m.role==="ai").text`),"角色答");});test("角色与豆包同波并行",async()=>{const c=load();allApi(c);
+  c.__fetch=jsonFetch(()=>"豆包答");
+  await run(c,`apiGroupSend("@所有人 报到")`);
+  eq(run(c,`API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.ai)`),
+    [0,1,2,3,4,5,6]);});test("旧群引擎代码已删除",()=>{
   for(const bad of ["lorecraft","decideSpeakers","groupPickSpeakers","setGroupMode",
     "groupSend(","GROUP_MEM","groupAiOnline","ids-group-plugins"])
     ok(!html.includes(bad),bad+" 应已删除");});
 test("入口打开独立群聊房",()=>{
   ok(html.includes('id="apiGroupRow"')&&html.includes("openApiGroup()"));
-  ok(html.includes("群聊 · 主持人选人 · Muse网页版"));});
+  ok(html.includes("群聊 · 小豆传话主持 · 老大旁聊拍板"));});
 
+test("上下文去重不含当前句占位错误系统",()=>{const c=load();
+  run(c,`API_GROUP.messages=[
+    {id:"1",role:"user",ai:-1,text:"旧问题",t:1,reactions:{},mine:[]},
+    {id:"2",role:"ai",ai:2,text:"…",t:2,reactions:{},mine:[],pending:true},
+    {id:"3",role:"ai",ai:3,text:"失败",t:3,reactions:{},mine:[],error:true},
+    {id:"4",role:"sys",ai:-1,text:"系统",t:4,reactions:{},mine:[]}];`);
+  eq(run(c,`apiGroupRecentText(12)`),"用户：旧问题");});
+test("占位气泡重启不永久…",()=>{const c=load({"ids-api-group-v2":
+  JSON.stringify({messages:[{id:"p",role:"ai",ai:2,text:"…",t:1,pending:true}]})});
+  eq(run(c,`API_GROUP.messages[0].text`),"（上次回复被中断）");});
+test("群回复不给旧品牌记在线证据",()=>{
+  ok(!html.includes("CHAT_EVIDENCE[idx]=Date.now()")
+    &&!html.includes("CHAT_EVIDENCE[entry.idx]"));});
+test("原生主账号固定懒建重置落位校验",()=>{
+  const shell=fs.readFileSync(path.join(root,"src/modules/38-webui-shell.inc.m"),"utf8");
+  const core=fs.readFileSync(path.join(root,"src/modules/36b-chat-core.inc.m"),"utf8");
+  ok(core.includes("int useGroup = 0;"),"角色窗固定主账号store");
+  ok(shell.includes("懒建:进群不预建"),"进群不预建六窗");
+  ok(shell.includes("wuiGroupResetRoles474")&&shell.includes("groupResetRoles"));
+  ok(shell.includes("角色旁聊落位失败不派活"),"落位失败不派活");
+  ok(shell.includes("只认已存地址本身"),"不收养普通对话");});
 for(const [name,fn] of tests){
   try{await fn();pass++;}catch(e){fail++;console.log("FAIL "+name+" :: "+(e.stack||e));}
 }

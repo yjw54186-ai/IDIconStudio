@@ -20,8 +20,8 @@ function slice(start, end) {
   return html.slice(a, b);
 }
 const SEGMENTS = [
-  slice("const AIS=[", "/* ===== 聚合 API"),
-  slice("/* ===== 聚合 API", "function normApp("),
+  slice("const AIS=[", "/* ===== 小豆 API"),
+  slice("/* ===== 小豆 API", "function normApp("),
   slice("function accountOf(", "function toggleRowHTML"),
   slice("function applyUserAvatar(", "window.__onNativeAvatar"),
   slice("function overlayOpen(", "function syncBackBar"),
@@ -34,7 +34,7 @@ const SEGMENTS = [
   slice("function addMsg(", "function curConvInfo"),
   slice("function confirmClearChat(", "function addNotice"),
   slice("function addNotice(", "const vvOff"),
-  slice("/* ===== API 群聊（全新重写）=====", "function sendChat(){"),
+  slice("/* ===== AI茶话会 =====", "function sendChat(){"),
   slice("function sendChat(){", "let lastBgDone"),
   slice("let lastBgDone", "function quickAction"),
   slice("function closeOverlays(", "function showSheet"),
@@ -401,16 +401,16 @@ test("面板:openDrawer先关旧overlay(源码口径)", () => {
   ok(/function openDrawer\(side\)\{\s*closeOverlays\(\);/.test(html)); });
 
 /* ================= 原生槽位7/排队(源码口径) ================= */
-test("群聊:入口打开独立全API群聊房", () => {
+test("群聊:入口打开独立群聊房", () => {
   ok(html.includes('id="apiGroupRow"') && html.includes("openApiGroup()"));
   ok(!html.includes("setGroupMode") && !html.includes("lorecraft")); });
 test("原生:排队90s过期有失败回传不静默", () => {
   const m = fs.readFileSync(path.join(root, "src/dualchat/DAWebBridge.m"), "utf8");
   ok(m.includes("排队超90秒") && m.includes("expireQueued443")); });
-test("版本:479", () => {
+test("版本:480", () => {
   const y = fs.readFileSync(path.join(root, "cloud/project.yml"), "utf8");
-  ok((y.match(/CURRENT_PROJECT_VERSION: "479"/g) || []).length >= 1 &&
-     !/CURRENT_PROJECT_VERSION: "(?!479")/.test(y)); });
+  ok((y.match(/CURRENT_PROJECT_VERSION: "480"/g) || []).length >= 1 &&
+     !/CURRENT_PROJECT_VERSION: "(?!480")/.test(y)); });
 
 /* ================= ChatGPT 连通实证 ================= */
 test("ChatGPT:已登录但无连通实证(onlineState未知)标离线不派活", () => { const c = load(); onlineAll(c);
@@ -441,16 +441,16 @@ function sseFetch(chunks, seen) {
         i < chunks.length ? { done: false, value: enc.encode(chunks[i++]) }
                           : { done: true } }) } }; };
 }
-test("API:只填一个聚合密钥七家全接入+默认模型,本家覆盖", () => { const c = load();
+test("API:只有小豆走API,旧聚合密钥只迁移给小豆", () => { const c = load();
   eq(run(c, `AIS.map((_,i)=>apiCfgFor(i))`), [null,null,null,null,null,null,null]);
   run(c, `API_CFG={base:"https://agg.example/v1",key:"sk-one",ais:{}};apiCfgSave();`);
-  eq(run(c, `AIS.map((_,i)=>apiCfgFor(i)&&[apiCfgFor(i).key,apiCfgFor(i).base])`),
-    Array(7).fill(0).map(() => ["sk-one", "https://agg.example/v1"]), "一个密钥七家同址接入");
-  ok(run(c, `AIS.every((_,i)=>!!apiCfgFor(i).model)`), "七家都有默认模型名");
+  eq(run(c, `AIS.map((_,i)=>!!apiCfgFor(i))`),
+    [false,true,false,false,false,false,false], "只有小豆接入");
+  eq(run(c, `[apiCfgFor(1).key,apiCfgFor(1).base,apiCfgFor(1).model]`),
+    ["sk-one","https://agg.example/v1","doubao-seed-1-6"]);
   run(c, `API_CFG.ais.doubao={key:"sk-own",model:"m-own",base:"https://own.example/v1"};`);
   eq(run(c, `[apiCfgFor(1).key,apiCfgFor(1).model,apiCfgFor(1).base]`),
-    ["sk-own", "m-own", "https://own.example/v1"], "本家覆盖聚合");
-  eq(run(c, `apiCfgFor(2).key`), "sk-one", "其余家仍用聚合密钥"); });
+    ["sk-own", "m-own", "https://own.example/v1"], "小豆本家覆盖"); });
 test("API:本家只填密钥用默认模型启用,地址优先级本家>聚合>官方", () => { const c = load();
   eq(run(c, `apiCfgFor(1)`), null);
   setApi(c, "doubao", { key: "k", model: "" });
@@ -466,8 +466,8 @@ test("API:本家只填密钥用默认模型启用,地址优先级本家>聚合>�
   setApi(c, "doubao", { key: "k", model: "m1", base: "ftp://x" });
   eq(run(c, `apiCfgFor(1)`), null, "非http地址不启用"); });
 test("API:请求体OpenAI兼容+增量解析(思考字段丢弃不显示)", () => { const c = load();
-  setApi(c, "kimi", { key: "k", model: "moon-x" });
-  eq(run(c, `apiReqBody(apiCfgFor(3),"你好")`),
+  setApi(c, "doubao", { key: "k", model: "moon-x" });
+  eq(run(c, `apiReqBody(apiCfgFor(1),"你好")`),
     { model: "moon-x", stream: true, messages: [{ role: "user", content: "你好" }] });
   eq(run(c, `apiDeltaText({choices:[{delta:{content:"答",reasoning_content:"想"}}]})`),
     { content: "答", think: "" }, "reasoning_content不进气泡");
@@ -499,21 +499,21 @@ test("API:私聊带附件同样走网页", async () => { const c = load(); let f
   await flush();
   eq([fetched, run(c, `__bridges.filter(x=>x.p.action==="chatSend")[0].p.useTray`)],
     [0, 1]); });
-test("API:群聊只走API主持人选人", async () => { const c = load();
+test("API:豆包主持选人", async () => { const c = load();
   run(c, `API_CFG={base:"https://agg.example/v1",key:"sk-one",ais:{}};apiCfgSave();`);
   c.__fetch = async (url, opts) => {
     const body = JSON.parse(opts.body);
-    const text = body.messages[0].content.includes("只负责选人")
-      ? '{"speakers":["doubao"]}' : "群API答";
+    const text = body.messages[0].content.includes("只输出 JSON")
+      ? '{"relay":"有人问好","speakers":["运营"]}' : "群API答";
     return { ok:true,status:200,headers:{get:()=>"application/json"},
       json:async()=>({choices:[{message:{content:text}}]})}; };
   await run(c, `apiGroupSend("有人吗")`);
   eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").length`), 0);
   eq(run(c, `API_GROUP.messages.filter(m=>m.role==="ai").map(m=>m.text)`), ["群API答"]); });
-test("API:群聊API失败明示不回退网页", async () => { const c = load();
-  setApi(c, "kimi", { key: "k", model: "m1" });
+test("API:豆包群聊API失败明示不回退网页", async () => { const c = load();
+  setApi(c, "doubao", { key: "k", model: "m1" });
   c.__fetch = async () => { throw new Error("cors"); };
-  await run(c, `apiGroupSend("@Kimi 说")`);
+  await run(c, `apiGroupSend("@豆包 说")`);
   eq(run(c, `__bridges.filter(x=>x.p.action==="chatSend").length`), 0);
   ok(run(c, `API_GROUP.messages.some(m=>m.error)`)); });
 test("API:私聊停止走网页chatStop,不请求API", async () => { const c = load();
@@ -522,25 +522,25 @@ test("API:私聊停止走网页chatStop,不请求API", async () => { const c = l
   run(c, `state.ai="doubao";startReply("你好");stopChat();`);
   await flush();
   eq([fetched, run(c, `__bridges.filter(x=>x.p.action==="chatStop").length`)], [0,1]); });
-test("API:设置页保存/清除落localStorage且启用判定跟随", () => { const c = load();
+test("API:小豆设置页保存/清除落localStorage", () => { const c = load();
   run(c, `state.ai="qianwen";__sheetEl=new __El("div");openApiSheet();
     const s=__reg["#sheet"];
-    s.querySelector("#apiBaseAll").value="https://agg.example/v1";
-    s.querySelector("#apiKey").value="sk-qw";
-    s.querySelector("#apiModel").value="qwen-x";
+    s.querySelector("#apiBase").value="https://agg.example/v1";
+    s.querySelector("#apiKey").value="sk-xd";
+    s.querySelector("#apiModel").value="xd-x";
     s.querySelector("#apiSave").onclick();`);
-  eq(run(c, `[apiCfgFor(6).model,apiCfgFor(6).base,
-    JSON.parse(localStorage.getItem("ids27apicfg")).ais.qianwen.key]`),
-    ["qwen-x", "https://agg.example/v1", "sk-qw"]);
+  eq(run(c, `[apiCfgFor(1).model,apiCfgFor(1).base,apiCfgFor(6),
+    JSON.parse(localStorage.getItem("ids27apicfg")).ais.doubao.key]`),
+    ["xd-x", "https://agg.example/v1", null, "sk-xd"]);
   run(c, `__sheetEl=new __El("div");openApiSheet();
     __reg["#sheet"].querySelector("#apiClear").onclick();`);
-  eq(run(c, `apiCfgFor(6)`), null); });
+  eq(run(c, `apiCfgFor(1)`), null); });
 test("API:密钥不进日志/导出(源码口径)", () => {
   ok(html.includes('el.type==="password"?"":'), "点击日志须脱敏password");
   ok(!/wlog\("API"[^;]*cfg\.key/.test(html), "API日志不许带密钥");
   ok(!/exportLog[^}]*API_CFG/.test(html), "导出日志不许带API配置");
   ok(html.includes('data-s="api"') && html.includes('id="apiKey" type="password"'),
-    "设置页应有聚合API入口与密码框"); });
+    "设置页应有小豆API入口与密码框"); });
 
 /* ================= 群聊记忆导出 ================= */
 test("导出:群记忆走原生saveMedia下载管理不走a.download", () => { const c = load();

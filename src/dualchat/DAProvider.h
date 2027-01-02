@@ -26,4 +26,10 @@
    隔离 cookie,不与单聊主账号共用登录态;providerId 独立使登录态
    落盘/桥状态表分开,handlerName 仍 daBridge_muse 与桥 JS 对齐。 */
 + (DAProvider *)groupMuseProvider;
+/* AI茶话会多角色窗口:同一 Muse 账号开多个独立窗口,分别扮演
+   除豆包外的成员(deepseek/kimi/gemini/chatgpt/qianwen/muse)。
+   useGroupStore=YES 与第二账号共用独立 store,NO 用主账号 store;
+   每角色 providerId 独立,登录落盘/桥状态分开,handler 同 muse。 */
++ (DAProvider *)roleMuseProviderForKey:(NSString *)key
+                        useGroupStore:(BOOL)useGroupStore;
 @end

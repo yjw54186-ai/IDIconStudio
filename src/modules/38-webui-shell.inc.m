@@ -155,55 +155,55 @@ static int  g_wuiPacksDirtyBg;   /* 后台期收到刷新:不注入,回前台 ti
    合并,首字不等 done);8s 无增量自动重刮,20s 发 stalled 给网页层
    出停止/重试/登录层入口,60s 无增量定稿保留已生成(附件期待 120s,桥心跳在不杀,
    绝对上限 30 分钟防卡死);error 后 park 基线供 chatRetry 幂等续等。) */
-static int    g_wuiChatOn[8];        /* 1=正在等该 AI 回复 */
-static int    g_wuiChatSawGen[8];    /* 见过 generating=YES */
-static int    g_wuiChatStopped[8];   /* chatStop 已发,等桥确认生成态真停 */
-static double g_wuiChatStopAt[8];    /* chatStop 下发时刻(确认超时判定) */
-static double g_wuiChatStart[8];     /* 发送时刻 caNow,绝对上限30分钟 */
-static double g_wuiChatGenOffAt[8];  /* generating 转 NO 时刻(同文宽限) */
-static char  *g_wuiChatBase[8];      /* 发送前最新助手文本(防旧回复冒充) */
-static char  *g_wuiChatBaseAtts[8];  /* 发送前最新助手附件JSON(防旧图串话) */
-static char  *g_wuiChatSent[8];      /* 本轮发出文本(防刮取把用户原话当回复) */
-static char  *g_wuiChatLast[8];      /* 上次已推送的 streaming 文本 */
-static char  *g_wuiChatLastAtts[8];  /* 上次已推送的 streaming 附件JSON */
-static double g_wuiChatStableAt[8]; /* 新文本首次出现时刻(done 稳定门) */
-static char  *g_wuiChatBaseThink[8]; /* 发送前最新思考(防旧思考冒充本轮) */
-static char  *g_wuiChatBaseSearch[8];
-static char  *g_wuiChatLastThink[8]; /* 上次已推送思考 */
-static char  *g_wuiChatLastSearch[8];
-static double g_wuiChatLastInc[8];   /* 最近增量时刻(看门狗) */
-static double g_wuiChatRescrapeAt[8];
-static double g_wuiChatGenOnAt[8];
-static double g_wuiChatProbeUntil[8]; /* chatRetry 证据探针截止 */
-static int    g_wuiChatStalled[8];   /* 已发 stalled,增量恢复清零 */
-static int    g_wuiChatAutoRetry431[8]; /* build431 本轮卡住自动恢复已试 */
-static int    g_wuiChatGraceRetry431[8]; /* build431 宽限首次到期已强制重刮续等 */
-static int    g_wuiChatAttExpect[8]; /* 疑似生图/视频:附件宽限才等满 */
-static int    g_wuiChatParked[8];    /* error 后保留基线待重试 */
-static long   g_wuiChatBaseTurn[8] = {-1,-1,-1,-1,-1,-1,-1,-1}; /* 槽位7=茶话会Muse第二账号 */ /* build425 发送前助手条数基线,-1未知 */
-static char  *g_wuiChatBaseSrc[8];   /* build425 发送前搜索来源JSON基线 */
-static char  *g_wuiChatLastSrc[8];   /* build425 上次已推送来源JSON */
+static int    g_wuiChatOn[14];        /* 1=正在等该 AI 回复 */
+static int    g_wuiChatSawGen[14];    /* 见过 generating=YES */
+static int    g_wuiChatStopped[14];   /* chatStop 已发,等桥确认生成态真停 */
+static double g_wuiChatStopAt[14];    /* chatStop 下发时刻(确认超时判定) */
+static double g_wuiChatStart[14];     /* 发送时刻 caNow,绝对上限30分钟 */
+static double g_wuiChatGenOffAt[14];  /* generating 转 NO 时刻(同文宽限) */
+static char  *g_wuiChatBase[14];      /* 发送前最新助手文本(防旧回复冒充) */
+static char  *g_wuiChatBaseAtts[14];  /* 发送前最新助手附件JSON(防旧图串话) */
+static char  *g_wuiChatSent[14];      /* 本轮发出文本(防刮取把用户原话当回复) */
+static char  *g_wuiChatLast[14];      /* 上次已推送的 streaming 文本 */
+static char  *g_wuiChatLastAtts[14];  /* 上次已推送的 streaming 附件JSON */
+static double g_wuiChatStableAt[14]; /* 新文本首次出现时刻(done 稳定门) */
+static char  *g_wuiChatBaseThink[14]; /* 发送前最新思考(防旧思考冒充本轮) */
+static char  *g_wuiChatBaseSearch[14];
+static char  *g_wuiChatLastThink[14]; /* 上次已推送思考 */
+static char  *g_wuiChatLastSearch[14];
+static double g_wuiChatLastInc[14];   /* 最近增量时刻(看门狗) */
+static double g_wuiChatRescrapeAt[14];
+static double g_wuiChatGenOnAt[14];
+static double g_wuiChatProbeUntil[14]; /* chatRetry 证据探针截止 */
+static int    g_wuiChatStalled[14];   /* 已发 stalled,增量恢复清零 */
+static int    g_wuiChatAutoRetry431[14]; /* build431 本轮卡住自动恢复已试 */
+static int    g_wuiChatGraceRetry431[14]; /* build431 宽限首次到期已强制重刮续等 */
+static int    g_wuiChatAttExpect[14]; /* 疑似生图/视频:附件宽限才等满 */
+static int    g_wuiChatParked[14];    /* error 后保留基线待重试 */
+static long   g_wuiChatBaseTurn[14] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}; /* 槽位7=茶话会Muse第二账号 */ /* build425 发送前助手条数基线,-1未知 */
+static char  *g_wuiChatBaseSrc[14];   /* build425 发送前搜索来源JSON基线 */
+static char  *g_wuiChatLastSrc[14];   /* build425 上次已推送来源JSON */
 /* build433 DeepSeek条数抖动/看门狗误报:TurnSeen锁存本轮新条
    证据(条数1<->2交替时turnNew不翻转);LastProg记真增量时刻
    (重刮判据与看门狗idle分离,DS生成证据重置idle不饿死重刮);
    ThinkAt记思考末次变化(同文判定防思考期旧正文冒充);
    Atts/SrcsCache附件/来源JSON 300ms节流缓存(旧版每150ms
    tick在DA侧重序列化JSON,正文/思考仍每tick查不拖流式) */
-static int    g_wuiChatTurnSeen433[8];
-static double g_wuiChatLastProg433[8];
-static double g_wuiChatThinkAt433[8];
-static char  *g_wuiChatAttsCache433[8];
-static double g_wuiChatAttsAt433[8];
-static char  *g_wuiChatSrcsCache433[8];
-static double g_wuiChatSrcsAt433[8];
+static int    g_wuiChatTurnSeen433[14];
+static double g_wuiChatLastProg433[14];
+static double g_wuiChatThinkAt433[14];
+static char  *g_wuiChatAttsCache433[14];
+static double g_wuiChatAttsAt433[14];
+static char  *g_wuiChatSrcsCache433[14];
+static double g_wuiChatSrcsAt433[14];
 /* build431 网页轮次/附件保留:turnId 随每条回调回带,网页只认
    当前轮;发送清托盘前按 AI+turnId 留一份托盘副本,重试
    retryResend/useTray 时原样恢复重挂,不降级纯文字。 */
-static char  *g_wuiChatTurnId[8];
+static char  *g_wuiChatTurnId[14];
 static const char *g_wuiEmitTurn443; /* 非空时 emit 回带此 turnId(失败队列排放) */
-static DbTrayItem g_wuiTrayRetain[8][DB_TRAY_MAX];
-static int    g_wuiTrayRetainN[8];
-static char  *g_wuiTrayRetainTurn[8];
+static DbTrayItem g_wuiTrayRetain[14][DB_TRAY_MAX];
+static int    g_wuiTrayRetainN[14];
+static char  *g_wuiTrayRetainTurn[14];
 static char g_wuiBundlePath[MAX_PATH];
 static char *g_wuiSeedJS;       /* 缓存的 window.__SEED__=...; 注入串 */
 static char *g_wuiCompanyJS;    /* build407 window.__COMPANY__ 公司分组注入串 */
@@ -838,9 +838,271 @@ static int wuiAiValue(id_t body, int *valid) {
    两路永不互串。未登录第二账号由网页在线判定标离线不派活,
    原生不回退主账号。 */
 static int wuiGroupSlot474(id_t body, int idx) {
-    if (idx != 0) return idx;
+    /* 群聊多角色:除豆包(1,走 API)外,group:1 一律落 Muse
+       角色窗口槽位(muse13/deepseek8/kimi9/gemini10/chatgpt11/
+       qianwen12),同一 Muse 账号多窗口并行;无 group 恒单聊槽。 */
     const char *gk[2] = { "group", "groupMuse" };
-    return wuiGetBool(body, gk, 2, 0) ? 7 : 0;
+    if (!wuiGetBool(body, gk, 2, 0)) return idx;
+    static const int roleSlot[7] = { 13, 1, 8, 9, 10, 11, 12 };
+    return (idx >= 0 && idx < 7) ? roleSlot[idx] : idx;
+}
+/* 角色旁聊:六个 Muse 角色窗各用一条 Muse 旁聊对话,不落
+   主聊天、不共用一条。旁聊完整地址按角色+账号 store 落盘:
+   首次开新对话后轮询捕获 /thread/<id> 等真会话地址存下;
+   下次进群/重启 App 直接切回已存旁聊复用,不再重建。已存
+   地址失效(被删/换账号重定向首页)重试一次后清掉开新条,
+   新地址再存。主聊天首页/登录页永不当旁聊地址存。 */
+static int g_wuiRoleSide474[14];
+static char *g_wuiRoleSideURL474[14];    /* 本轮期望复用的旁聊地址 */
+static double g_wuiRoleSideVerify474[14];/* 复用回读验证时刻 */
+static int g_wuiRoleSideTry474[14];
+static char *g_wuiRoleSidePre474[14]; /* 武装前地址,防新对话没切成还派活 */
+/* 只认 muse.ai 真会话地址,回 path+query(去 fragment);
+   首页主聊天/登录/设置等一律不认,防把主聊天存成旁聊。 */
+static int wuiRoleSidePath474(const char *url, char *out, size_t cap) {
+    static const char *segs474[] = { "/side-chat/", "/sidechat/",
+        "/conversation/", "/thread/", "/session/", "/chat/", "/c/" };
+    static const char *qkeys474[] = { "chat", "chatId", "chat_id",
+        "conversation", "conversationId", "conversation_id",
+        "thread", "threadId", "thread_id", "session", "sessionId",
+        "session_id", "side-chat", "sideChat", "sideChatId" };
+    const char *host474 = "https://muse.ai";
+    size_t hostLen474 = strlen(host474);
+    char path474[1024], only474[1024];
+    if (!url || !out || !cap ||
+        strncmp(url, host474, hostLen474)) return 0;
+    const char *p474 = url + hostLen474;
+    if (*p474 == '/') snprintf(path474, sizeof(path474), "%s", p474);
+    else if (*p474 == '?' || *p474 == '#')
+        snprintf(path474, sizeof(path474), "/%s", p474);
+    else if (*p474) return 0;
+    else snprintf(path474, sizeof(path474), "/");
+    char *frag474 = strchr(path474, '#');
+    if (frag474) *frag474 = 0;
+    size_t len474 = strlen(path474);
+    if (!len474 || len474 >= sizeof(path474) - 1) return 0;
+    for (size_t i = 0; i < len474; i++) {
+        unsigned char c474 = (unsigned char)path474[i];
+        if (c474 <= 32 || c474 == '\\' || c474 == '"' ||
+            c474 == '\'' || c474 == '<' || c474 == '>') return 0;
+    }
+    snprintf(only474, sizeof(only474), "%s", path474);
+    char *query474 = strchr(only474, '?');
+    if (query474) *query474++ = 0;
+    int ok474 = 0;
+    for (size_t i = 0; i < sizeof(segs474) / sizeof(segs474[0]); i++) {
+        size_t sl474 = strlen(segs474[i]);
+        if (!strncmp(only474, segs474[i], sl474) &&
+            strlen(only474 + sl474) >= 8 &&
+            !strchr(only474 + sl474, '/'))
+            ok474 = 1;
+    }
+    if (!ok474 && !strcmp(only474, "/") && query474 && *query474) {
+        char qbuf474[1024];
+        snprintf(qbuf474, sizeof(qbuf474), "%s", query474);
+        for (char *pair474 = qbuf474; pair474 && !ok474; ) {
+            char *amp474 = strchr(pair474, '&');
+            if (amp474) *amp474 = 0;
+            char *eq474 = strchr(pair474, '=');
+            if (eq474 && eq474[1]) {
+                *eq474 = 0;
+                for (size_t i = 0;
+                     i < sizeof(qkeys474) / sizeof(qkeys474[0]); i++)
+                    if (!strcmp(pair474, qkeys474[i])) ok474 = 1;
+            }
+            pair474 = amp474 ? amp474 + 1 : NULL;
+        }
+    }
+    if (!ok474 || len474 + 1 > cap) return 0;
+    snprintf(out, cap, "%s", path474);
+    return 1;
+}
+static int wuiRoleSideNormalize474(const char *url, char *out,
+                                   size_t cap) {
+    char path474[1024];
+    if (!wuiRoleSidePath474(url, path474, sizeof(path474))) return 0;
+    if (snprintf(out, cap, "https://muse.ai%s", path474) >=
+        (int)cap) return 0;
+    return 1;
+}
+static void wuiRoleSideKey474(int idx, id_t vc, char *out, size_t cap) {
+    /* 主账号/第二账号 store 分开存:换 store 不拿旧账号旁聊硬切 */
+    id_t provider474 = vc ? m0(vc, "provider") : NULL;
+    const char *store474 = provider474
+        ? utf8(m0(provider474, "dataStoreId")) : "";
+    snprintf(out, cap, "ceRoleSideChatURL474_%s_%s", daKeyOf(idx),
+             store474 && store474[0] ? "group" : "main");
+}
+static int wuiRoleSideLoad474(int idx, id_t vc, char *out, size_t cap) {
+    char key474[128];
+    wuiRoleSideKey474(idx, vc, key474, sizeof(key474));
+    id_t ud474 = m0(K("NSUserDefaults"), "standardUserDefaults");
+    id_t v474 = ud474 ? m1(ud474, "objectForKey:", ns(key474)) : NULL;
+    if (!v474) return 0;
+    if (wuiRoleSideNormalize474(utf8(v474), out, cap)) return 1;
+    if (ud474 && respondsTo(ud474, "removeObjectForKey:")) {
+        v1(ud474, "removeObjectForKey:", ns(key474));
+        if (respondsTo(ud474, "synchronize")) v0(ud474, "synchronize");
+    }
+    crumbLog("webui 角色旁聊已存地址格式无效已清 slot=%s webui.chat",
+             daKeyOf(idx));
+    return 0;
+}
+static void wuiRoleSideSave474(int idx, id_t vc, const char *url) {
+    char key474[128], old474[1088];
+    if (!url || !url[0]) return;
+    if (wuiRoleSideLoad474(idx, vc, old474, sizeof(old474)) &&
+        !strcmp(old474, url)) return;
+    wuiRoleSideKey474(idx, vc, key474, sizeof(key474));
+    id_t ud474 = m0(K("NSUserDefaults"), "standardUserDefaults");
+    if (!ud474) return;
+    m2(ud474, "setObject:forKey:", ns(url), ns(key474));
+    if (respondsTo(ud474, "synchronize")) v0(ud474, "synchronize");
+    crumbLog("webui 角色旁聊地址已存 slot=%s 下次复用 webui.chat",
+             daKeyOf(idx));
+}
+static void wuiRoleSideClear474(int idx, id_t vc) {
+    char key474[128];
+    wuiRoleSideKey474(idx, vc, key474, sizeof(key474));
+    id_t ud474 = m0(K("NSUserDefaults"), "standardUserDefaults");
+    if (ud474 && respondsTo(ud474, "removeObjectForKey:")) {
+        v1(ud474, "removeObjectForKey:", ns(key474));
+        if (respondsTo(ud474, "synchronize")) v0(ud474, "synchronize");
+    }
+}
+static void wuiRoleSideExpect474(int idx, const char *url) {
+    free(g_wuiRoleSideURL474[idx]);
+    g_wuiRoleSideURL474[idx] = url && url[0] ? wuiDup(url) : NULL;
+}
+static int wuiRoleSideCurrent474(id_t vc, char *out, size_t cap) {
+    if (!vc || !ceSafeSel(vc, "hostCurrentURL474")) return 0;
+    return wuiRoleSideNormalize474(
+        utf8(m0(vc, "hostCurrentURL474")), out, cap);
+}
+static int wuiRoleSideSwitch474(id_t vc, const char *url) {
+    char path474[1024];
+    if (!vc || !ceSafeSel(vc, "hostSwitchConversation:") ||
+        !wuiRoleSidePath474(url, path474, sizeof(path474))) return 0;
+    v1(vc, "hostSwitchConversation:", ns(path474));
+    return 1;
+}
+/* 轮询捕获:新旁聊首发后地址变 /thread/<id> 即存;复用切回后
+   回读验证,没落到已存地址重试一次,仍不行清存开新条。生成中/
+   未登录/离线不判失效,不 yank 正在回复的旁聊、不误删地址。 */
+static void wuiRoleSideCapture474(int idx) {
+    if (idx < 8 || idx >= 14 || !g_wuiRoleSide474[idx]) return;
+    id_t vc = g_daVC[idx];
+    if (!vc) return;
+    char cur474[1088];
+    int hasCur474 = wuiRoleSideCurrent474(vc, cur474, sizeof(cur474));
+    const char *want474 = g_wuiRoleSideURL474[idx];
+    if (hasCur474 && (!want474 || !strcmp(cur474, want474))) {
+        wuiRoleSideSave474(idx, vc, cur474);
+        if (!want474) wuiRoleSideExpect474(idx, cur474);
+        g_wuiRoleSideVerify474[idx] = 0;
+        g_wuiRoleSideTry474[idx] = 0;
+        return;
+    }
+    if (!want474 || !g_wuiRoleSideVerify474[idx] ||
+        caNow() < g_wuiRoleSideVerify474[idx]) return;
+    if (g_wuiChatOn[idx] || mBool0(vc, "generating")) {
+        g_wuiRoleSideVerify474[idx] = caNow() + 5.0;
+        return;
+    }
+    long online474 = ceSafeSel(vc, "hostOnlineState474")
+        ? (long)mLL(vc, "hostOnlineState474") : -1;
+    if ((mBool0(vc, "loggedInKnown") && !mBool0(vc, "loggedIn")) ||
+        online474 == 0) {
+        g_wuiRoleSideVerify474[idx] = caNow() + 10.0;
+        return;
+    }
+    if (g_wuiRoleSideTry474[idx] < 1 &&
+        wuiRoleSideSwitch474(vc, want474)) {
+        g_wuiRoleSideTry474[idx]++;
+        g_wuiRoleSideVerify474[idx] = caNow() + 6.0;
+        crumbLog("webui 角色旁聊复用未落位重试 slot=%s webui.chat",
+                 daKeyOf(idx));
+        return;
+    }
+    wuiRoleSideClear474(idx, vc);
+    wuiRoleSideExpect474(idx, NULL);
+    g_wuiRoleSideVerify474[idx] = 0;
+    g_wuiRoleSideTry474[idx] = 0;
+    if (ceSafeSel(vc, "hostNewConversation"))
+        v0(vc, "hostNewConversation");
+    crumbLog("webui 角色旁聊已存地址失效清存开新 slot=%s webui.chat",
+             daKeyOf(idx));
+}
+static void wuiRoleSideCaptureAll474(void) {
+    for (int i = 8; i < 14; i++) wuiRoleSideCapture474(i);
+}
+/* 回 0=已在旁聊不用等 1=开新对话 2=切回已存旁聊(等导航) */
+static int wuiRoleSideChatArm474(int idx, id_t vc) {
+    if (idx < 8 || idx >= 14 || g_wuiRoleSide474[idx] || !vc) return 0;
+    g_wuiRoleSide474[idx] = 1;
+    char saved474[1088], cur474[1088];
+    int hasSaved474 = wuiRoleSideLoad474(idx, vc, saved474,
+                                         sizeof(saved474));
+    int hasCur474 = wuiRoleSideCurrent474(vc, cur474, sizeof(cur474));
+    free(g_wuiRoleSidePre474[idx]);
+    g_wuiRoleSidePre474[idx] = hasCur474 ? wuiDup(cur474) : NULL;
+    if (hasCur474 && hasSaved474 && !strcmp(cur474, saved474)) {
+        /* 只认已存地址本身;恢复到普通对话/主聊天不当旁聊收养 */
+        wuiRoleSideExpect474(idx, cur474);
+        crumbLog("webui 角色旁聊已在位复用 slot=%s webui.chat",
+                 daKeyOf(idx));
+        return 0;
+    }
+    if (hasSaved474 && wuiRoleSideSwitch474(vc, saved474)) {
+        wuiRoleSideExpect474(idx, saved474);
+        g_wuiRoleSideTry474[idx] = 0;
+        g_wuiRoleSideVerify474[idx] = caNow() + 6.0;
+        crumbLog("webui 角色旁聊切回已存地址复用 slot=%s webui.chat",
+                 daKeyOf(idx));
+        return 2;
+    }
+    if (hasSaved474) wuiRoleSideClear474(idx, vc);
+    wuiRoleSideExpect474(idx, NULL);
+    if (ceSafeSel(vc, "hostNewConversation"))
+        v0(vc, "hostNewConversation");
+    crumbLog("webui 角色旁聊开新对话 slot=%s 不落主聊天 webui.chat",
+             daKeyOf(idx));
+    return 1;
+}
+/* 重置成员旁聊:清已存地址+武装态,已有窗口开新对话;
+   ai<0 全重置,否则按成员下标映射角色槽。 */
+static void wuiGroupResetRoles474(id_t body) {
+    const char *ak[2] = { "ai", "idx" };
+    int found474 = 0;
+    int ai474 = wuiGetInt(body, ak, 2, -1, &found474);
+    static const int roleSlot474[7] = { 13, 1, 8, 9, 10, 11, 12 };
+    for (int slot474 = 8; slot474 < 14; slot474++) {
+        if (found474 && ai474 >= 0 && ai474 < 7 &&
+            roleSlot474[ai474] != slot474) continue;
+        id_t vc474 = g_daVC[slot474];
+        if (vc474) wuiRoleSideClear474(slot474, vc474);
+        else {
+            /* 窗未建也要清存:按主账号 store 键直清 */
+            char key474[128];
+            snprintf(key474, sizeof(key474),
+                     "ceRoleSideChatURL474_%s_main", daKeyOf(slot474));
+            id_t ud474 = m0(K("NSUserDefaults"),
+                            "standardUserDefaults");
+            if (ud474 && respondsTo(ud474, "removeObjectForKey:"))
+                v1(ud474, "removeObjectForKey:", ns(key474));
+        }
+        g_wuiRoleSide474[slot474] = 0;
+        wuiRoleSideExpect474(slot474, NULL);
+        free(g_wuiRoleSidePre474[slot474]);
+        g_wuiRoleSidePre474[slot474] = NULL;
+        g_wuiRoleSideVerify474[slot474] = 0;
+        g_wuiRoleSideTry474[slot474] = 0;
+        if (vc474 && !g_wuiChatOn[slot474] &&
+            !mBool0(vc474, "generating") &&
+            ceSafeSel(vc474, "hostNewConversation"))
+            v0(vc474, "hostNewConversation");
+    }
+    crumbLog("webui 角色旁聊已重置 ai=%d webui.chat", ai474);
 }
 static void wuiGroupMuseMountView474(id_t vc) {
     /* 群 VC view 挂原生 Chat 页最底层保活(网页之下、当前 VC 之下):
@@ -868,7 +1130,14 @@ static id_t wuiGroupMuseEnsure474(void) {
     return vc;
 }
 static id_t wuiChatEnsureAI(int idx) {
-    if (idx == 7) return wuiGroupMuseEnsure474();
+    if (idx >= 7) { /* 第二账号/角色窗口:挂底层保活,不切当前AI */
+        museBuildLazy();
+        id_t vc = daVCEnsure(idx);
+        if (!vc) return NULL;
+        wuiGroupMuseMountView474(vc);
+        daVCActivate(idx);
+        return vc;
+    }
     museBuildLazy();
     if (idx != aiCurIdx()) daCoreSwitchTo(idx);
     else daCoreMountChat();
@@ -880,9 +1149,9 @@ static id_t wuiChatEnsureAI(int idx) {
    正在回复的那家(旧版切走停其轮询,另一边像被打断);目标 VC 挂
    底层保活+激活,两槽各自轮询定稿,回调按 turnId 分流。 */
 static id_t wuiChatEnsureForSend474(int idx) {
-    if (idx == 7) return wuiGroupMuseEnsure474();
+    if (idx >= 7) return wuiChatEnsureAI(idx);
     int otherBusy474 = 0;
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 14; i++)
         if (i != idx && g_wuiChatOn[i]) otherBusy474 = 1;
     if (!otherBusy474) return wuiChatEnsureAI(idx);
     museBuildLazy();
@@ -994,7 +1263,9 @@ static void wuiEmitChatEx2(int idx, const char *state, const char *text,
     snprintf(head, sizeof(head),
              "window.__onNativeChat&&window.__onNativeChat("
              "{ai:%d,state:\"%s\",level:%d,text:\"",
-             idx == 7 ? 0 : idx, state, level); /* 槽位7回网页仍 Muse(0) */
+             idx == 7 || idx == 13 ? 0
+             : idx >= 8 ? idx - 6 : idx, state, level);
+             /* 角色槽位回网页按扮演成员下标(8->2..12->6,13->0) */
     int ok = wuiBufAdd(&js, &len, &cap, head);
     const char *fields[4] = { text, think, search, reason };
     const char *names[4] = { NULL, "\",think:\"", "\",search:\"",
@@ -1018,7 +1289,7 @@ static void wuiEmitChatEx2(int idx, const char *state, const char *text,
              wuiBufAdd(&js, &len, &cap, srcs);
     /* build431 回带 turnId:网页验轮次,迟到回调不落新轮气泡 */
     const char *emitTurn443 = g_wuiEmitTurn443 ? g_wuiEmitTurn443
-        : (idx >= 0 && idx < 8 ? g_wuiChatTurnId[idx] : NULL);
+        : (idx >= 0 && idx < 14 ? g_wuiChatTurnId[idx] : NULL);
     if (ok && emitTurn443 && emitTurn443[0]) {
         char et[512];
         wuiJsonEscape(et, sizeof(et), emitTurn443);
@@ -1193,7 +1464,7 @@ static void wuiChatParkPoll(int idx) {
     g_wuiChatParked[idx] = 1;
 }
 static int wuiChatAnyOn(void) {
-    for (int i = 0; i < 8; i++) if (g_wuiChatOn[i]) return 1;
+    for (int i = 0; i < 14; i++) if (g_wuiChatOn[i]) return 1;
     return 0;
 }
 /* 本轮是否疑似生图/视频:附件宽限与 60s 看门狗只对它放宽,
@@ -1529,7 +1800,7 @@ static void wuiEmitTray(void) {
    重试/队列误发。发送清托盘走 ClearInternal 不删文件。 */
 static void wuiTrayPurgeFile(const char *path) {
     if (!path || !path[0]) return;
-    for (int a = 0; a < 8; a++)
+    for (int a = 0; a < 14; a++)
         for (int i = g_wuiTrayRetainN[a] - 1; i >= 0; i--)
             if (!strcmp(g_wuiTrayRetain[a][i].path, path)) {
                 memmove(&g_wuiTrayRetain[a][i], &g_wuiTrayRetain[a][i + 1],
@@ -1548,7 +1819,7 @@ static void wuiTrayClearInternal(void) {
    副本 muse-ref/tray,清托盘不删文件);重试时托盘为空且
    turnId 对得上(或网页没带 turnId)才恢复,防串轮附件。 */
 static void wuiTrayRetain431(int idx, const char *turnId) {
-    if (idx < 0 || idx >= 8) return;
+    if (idx < 0 || idx >= 14) return;
     int n = g_dbTrayN;
     if (n < 0) n = 0;
     if (n > DB_TRAY_MAX) n = DB_TRAY_MAX;
@@ -1558,7 +1829,7 @@ static void wuiTrayRetain431(int idx, const char *turnId) {
     g_wuiTrayRetainTurn[idx] = wuiDup(turnId ? turnId : "");
 }
 static int wuiTrayRestore431(int idx, const char *turnId) {
-    if (idx < 0 || idx >= 8 || g_dbTrayN > 0) return 0;
+    if (idx < 0 || idx >= 14 || g_dbTrayN > 0) return 0;
     int n = g_wuiTrayRetainN[idx];
     if (n <= 0) return 0;
     if (turnId && turnId[0] && g_wuiTrayRetainTurn[idx] &&
@@ -1657,7 +1928,7 @@ static void wuiChatSend(id_t body) {
     id_t files = NULL;
     if (trayN > 0) {
         const char *err = NULL;
-        files = dbTrayFilesForAI460(idx == 7 ? 0 : idx, &err); /* 36b逐家预检+HEIC转JPEG;群聊无附件,槽位7按Muse口径 */
+        files = dbTrayFilesForAI460(idx >= 7 ? 0 : idx, &err); /* 36b逐家预检+HEIC转JPEG;群聊无附件,槽位7按Muse口径 */
         if (!files) {
             crumbLog("webui chatSend 托盘编码失败 %s webui.chat",
                      err ? err : "?");
@@ -1667,6 +1938,10 @@ static void wuiChatSend(id_t body) {
             return;   /* 不清托盘,用户可删件/重试 */
         }
     }
+    /* 角色旁聊门控:首次派活若预热还没武装,先切回已存旁聊
+       (无存才开新)再发(下方延迟下发),不落主聊天。 */
+    int needSide474 = idx >= 8 && trayN <= 0
+        && wuiRoleSideChatArm474(idx, vc);
     wuiChatClearPoll(idx); /* Clear 会清 turnId,随即按本轮重赋 */
     g_wuiChatTurnId[idx] = wuiDup(turnId ? turnId : "");
     /* build431 标记:preserveText 或非清单聊天文本永不折叠;
@@ -1698,6 +1973,70 @@ static void wuiChatSend(id_t body) {
        发送音等桥真接受事件,不下桥武装 */
     if (files) m3(vc, "hostSendText:files:turnId:", ns(copy), files,
                   ns(turnId ? turnId : ""));
+    else if (needSide474) {
+        /* 等旁聊新对话切好再下发,防派活落进主聊天;状态/轮询
+           已登记,延迟期间 thinking 已上屏。 */
+        char *copy474 = wuiDup(copy);
+        char *turn474 = wuiDup(turnId ? turnId : "");
+        id_t vc474 = vc;
+        int slotSend474 = idx;
+        dispatch_after(dispatch_time(0,
+            (needSide474 == 2 ? 2800LL : 1800LL) * 1000000LL),
+            (void *)&_dispatch_main_q, ^{
+                /* 落位校验:切已存旁聊须真落到该地址;开新须离开
+                   武装前旧会话。没落位重试一次,再不行报错不派活,
+                   绝不把群派活发进主聊天/普通对话。 */
+                char curSend474[1088];
+                int hasCurSend474 = wuiRoleSideCurrent474(
+                    vc474, curSend474, sizeof(curSend474));
+                const char *wantSend474 =
+                    g_wuiRoleSideURL474[slotSend474];
+                const char *preSend474 =
+                    g_wuiRoleSidePre474[slotSend474];
+                int landed474 = wantSend474
+                    ? (hasCurSend474 &&
+                       !strcmp(curSend474, wantSend474))
+                    : (!hasCurSend474 || !preSend474 ||
+                       strcmp(curSend474, preSend474));
+                if (!landed474) {
+                    if (wantSend474)
+                        wuiRoleSideSwitch474(vc474, wantSend474);
+                    else if (ceSafeSel(vc474, "hostNewConversation"))
+                        v0(vc474, "hostNewConversation");
+                    dispatch_after(dispatch_time(0,
+                        2800LL * 1000000LL),
+                        (void *)&_dispatch_main_q, ^{
+                            char cur2_474[1088];
+                            int has2_474 = wuiRoleSideCurrent474(
+                                vc474, cur2_474, sizeof(cur2_474));
+                            const char *want2_474 =
+                                g_wuiRoleSideURL474[slotSend474];
+                            const char *pre2_474 =
+                                g_wuiRoleSidePre474[slotSend474];
+                            int ok2_474 = want2_474
+                                ? (has2_474 &&
+                                   !strcmp(cur2_474, want2_474))
+                                : (!has2_474 || !pre2_474 ||
+                                   strcmp(cur2_474, pre2_474));
+                            if (ok2_474)
+                                m2(vc474, "hostSendText:turnId:",
+                                   ns(copy474), ns(turn474));
+                            else {
+                                g_wuiRoleSide474[slotSend474] = 0;
+                                wuiEmitChat(slotSend474, "error",
+                                    "旁聊没切好,没有发送,请重试");
+                                crumbLog("webui 角色旁聊落位失败不派活 slot=%s webui.chat",
+                                         daKeyOf(slotSend474));
+                            }
+                            free(copy474); free(turn474);
+                        });
+                    return;
+                }
+                m2(vc474, "hostSendText:turnId:", ns(copy474),
+                   ns(turn474));
+                free(copy474); free(turn474);
+            });
+    }
     else m2(vc, "hostSendText:turnId:", ns(copy),
             ns(turnId ? turnId : ""));
     crumbLog("webui chatSend ai=%s len=%lu tray=%d attExpect=%d webui.chat",
@@ -2270,7 +2609,7 @@ static void wuiChatNew(id_t body) {
    失败可重试,不串当前轮;网页未加载时不取走,加载后 tick 再排。 */
 static void wuiDrainSendFailures443(void) {
     if (!g_wuiLoaded) return;
-    for (int idx = 0; idx < 8; idx++) { /* 含槽位7茶话会第二账号 */
+    for (int idx = 0; idx < 14; idx++) { /* 含第二账号/角色窗口 */
         id_t vc = g_daVC[idx];
         if (!vc || !ceSafeSel(vc, "hostTakeSendFailures443")) continue;
         id_t list = m0(vc, "hostTakeSendFailures443");
@@ -2303,8 +2642,9 @@ static void wuiDrainSendFailures443(void) {
 }
 static void wuiChatPollTick(void) {
     wuiDrainSendFailures443();
+    wuiRoleSideCaptureAll474(); /* 旁聊地址捕获/复用验证 */
     double now = caNow();
-    for (int idx = 0; idx < 8; idx++) { /* 含槽位7茶话会第二账号 */
+    for (int idx = 0; idx < 14; idx++) { /* 含第二账号/角色窗口 */
         if (!g_wuiChatOn[idx]) continue;
         id_t vc = g_daVC[idx];
         if (!vc) {
@@ -2762,7 +3102,7 @@ static void wuiChatPollTick(void) {
             !progNew && !replyNew && elapsed < 30.0;
         /* build435 Muse生成中(gen证据在)长思考/工具调用20s无
            正文增量是常态,不误报卡住,放宽到45s;无gen仍20s */
-        double stallAt435 = ((idx == 0 || idx == 7) && (gen || g_wuiChatSawGen[idx])) /* 主/茶话会Muse同口径 */
+        double stallAt435 = ((idx == 0 || idx >= 7) && (gen || g_wuiChatSawGen[idx])) /* 主/茶话会Muse同口径 */
             ? 45.0 : 20.0;
         if (idleEff443 >= stallAt435 && !g_wuiChatStalled[idx] &&
             queuedLeft443 < 0 && !preScrape433) {
@@ -5011,13 +5351,18 @@ static void wuiGroupMode474(id_t body) {
     int on = wuiGetBool(body, ok474, 2, 0);
     g_wuiGroupOn474 = on;
     if (on) {
-        wuiGroupMuseEnsure474();
+        /* 懒建:进群不预建第二账号/六个角色窗,只刷主账号登录态;
+           角色窗首次被派活时才建+切旁聊,省内存。 */
         wuiEmitAccount();
-    } else if (g_daVC[7] && !mBool0(g_daVC[7], "generating")) {
-        daVCDeactivate(7);
-        wuiGroupMuseMountView474(g_daVC[7]); /* 收起后仍挂底层保活 */
+    } else {
+        wuiRoleSideCaptureAll474(); /* 退群前存最新旁聊地址 */
+        for (int i = 7; i < 14; i++)
+            if (g_daVC[i] && !mBool0(g_daVC[i], "generating")) {
+                daVCDeactivate(i);
+                wuiGroupMuseMountView474(g_daVC[i]);
+            }
     }
-    crumbLog("webui groupMode on=%d 茶话会第二账号 webui.chat", on);
+    crumbLog("webui groupMode on=%d 懒建角色窗 webui.chat", on);
 }
 
 /* DawnUI 全屏层(登录/扫码)进出:展开弹簧上滑淡入(damping 0.68
@@ -5128,7 +5473,10 @@ static void wuiOnLoginCloseTap(id_t self, SEL_T cmd, id_t sender) {
 }
 static void wuiChatLogin(id_t body) {
     int valid = 0;
-    int idx = wuiGroupSlot474(body, wuiAiValue(body, &valid));
+    int idx = wuiAiValue(body, &valid);
+    { const char *gk[2] = { "group", "groupMuse" };
+      if (idx == 0 && wuiGetBool(body, gk, 2, 0)) idx = 7; }
+    /* 登录层 group 仍指第二账号槽位7,不落角色窗口 */
     if (!valid) { wuiToast("AI 参数不对"); return; }
     if (!g_rootView) { wuiToast("界面还没就绪,稍后再试"); return; }
     if (g_wuiLoginBox && g_wuiLoginAI == idx) {
@@ -8816,6 +9164,8 @@ static void wuiHandleAction(const char *action, id_t body) {
     else if (!strcmp(action, "accountInfo")) wuiEmitAccount();
     else if (!strcmp(action, "chatLogin")) wuiChatLogin(body);
     else if (!strcmp(action, "groupMode")) wuiGroupMode474(body);
+    else if (!strcmp(action, "groupResetRoles"))
+        wuiGroupResetRoles474(body);
     else if (!strcmp(action, "saveImage")) wuiSaveImage(body);
     else if (!strcmp(action, "saveMedia")) wuiSaveMedia(body);
     else if (!strcmp(action, "scanQR")) wuiScanQR();

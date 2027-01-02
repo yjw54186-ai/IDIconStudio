@@ -56,4 +56,23 @@ static DAProvider *mk(NSString *pid, NSString *name, NSString *url, NSString *br
     }
     return group;
 }
++ (DAProvider *)roleMuseProviderForKey:(NSString *)key
+                        useGroupStore:(BOOL)useGroupStore {
+    static NSMutableDictionary *roles = nil;
+    if (!roles) roles = [[NSMutableDictionary alloc] init];
+    NSString *cacheKey = [NSString stringWithFormat:@"%@|%d",
+        key ?: @"muse", useGroupStore ? 1 : 0];
+    DAProvider *p = [roles objectForKey:cacheKey];
+    if (!p) {
+        p = [mk([NSString stringWithFormat:@"muse-role-%@", key ?: @"muse"],
+                @"Muse", @"https://muse.ai/", @"bridge-claude", 0,
+                0.16, 0.42, 0.95, YES,
+                @"AI茶话会多角色窗口:同一 Muse 账号独立窗口扮演群成员") retain];
+        p.handlerName = @"daBridge_muse";
+        if (useGroupStore)
+            p.dataStoreId = @"7A3E1C42-9B5D-4E8F-A6C1-2D4F8B0E5A97";
+        [roles setObject:p forKey:cacheKey];
+    }
+    return p;
+}
 @end
