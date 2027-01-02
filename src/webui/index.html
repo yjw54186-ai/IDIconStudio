@@ -1804,31 +1804,24 @@ body.kb-open #kbDownBtn{width:44px;height:44px}
 .histRow button,.trayChip,.msgActs button,.myAtts span{border-radius:999px}
 .toolRow button{min-height:44px;border-radius:999px}
 #idFoot .ops button{border-radius:999px;min-height:38px}
-/* 已选悬浮栏:固定定位+固定高度贴 Dock 上方 8px,不随内容/滚动/键盘跳变 */
-#idFoot{position:fixed;left:12px;right:12px;bottom:calc(var(--dockb) + 74px);
-  height:52px;box-sizing:border-box;flex-wrap:nowrap;overflow:hidden;
-  padding:6px 6px 6px 14px;gap:8px;border-radius:999px;
+/* 两处已选悬浮栏统一规格:同高104/同圆角24/同左右边距12/同材质/按钮同高40同宽,
+   内容各自保留。固定定位贴 Dock 上方,不随内容/滚动/键盘跳变 */
+#idFoot,.pendFoot{position:fixed;left:12px;right:12px;bottom:calc(var(--dockb) + 74px);z-index:20;
+  height:104px;box-sizing:border-box;padding:8px 10px;border-radius:24px;--gr:24px;
+  clip-path:inset(0 round 24px);-webkit-clip-path:inset(0 round 24px)}
+#idFoot{flex-direction:column;align-items:stretch;gap:0;flex-wrap:nowrap;overflow:hidden;
   transition:transform .34s var(--dawn-exit),opacity .3s ease-in,visibility 0s .34s}
 #idFoot.show{transition:transform .42s var(--dawn-spring),opacity .3s ease-out}
 body.kb-open #idFoot{bottom:calc(var(--dockb) + 74px)}
-#idFoot .n{height:40px;display:flex;align-items:center}
-#idFoot .ops{flex:1;min-width:0;height:40px;align-items:center;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
-#idFoot .ops::-webkit-scrollbar{display:none}
-#idFoot .ops button{flex:none;height:36px;min-height:36px;padding:0 11px;white-space:nowrap}
-#idFoot .btn{flex:none;height:40px;min-height:40px;padding:0 14px;white-space:nowrap}
-/* 未确认已选栏:原 sticky 随滚动到文末被顶动,且每次重渲染重播 scrRise 位移,
-   故一会儿高一会儿低。改 fixed 固定高度贴 Dock 上方,排除入场动画 */
-.pendFoot{position:fixed;left:12px;right:12px;bottom:calc(var(--dockb) + 74px);z-index:20;
-  height:104px;box-sizing:border-box;padding:8px 10px;border-radius:24px;
-  background:color-mix(in srgb,var(--card) 82%,transparent);
-  -webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);
-  box-shadow:0 10px 30px rgba(0,0,0,.12)}
 .screen.on>.pendFoot{animation:none}
-.pendFoot .pfRow1{display:flex;align-items:center;gap:8px;height:36px;margin-bottom:8px}
-.pendFoot .pfRow1 b{font-size:14px;color:var(--ink);margin-right:auto;white-space:nowrap}
-.pendFoot .pfRow1 .miniBtn{height:36px;min-height:36px;padding:0 14px;white-space:nowrap;flex:none}
-.pendFoot .pfRow2{display:flex;gap:10px;height:44px}
-.pendFoot .pfRow2 .btn{height:44px;min-height:44px;padding:0 8px;white-space:nowrap;overflow:hidden}
+#idFoot .pfRow1,.pendFoot .pfRow1{display:flex;align-items:center;gap:8px;height:40px;margin-bottom:8px}
+#idFoot .pfRow1 .n,.pendFoot .pfRow1 b{font-size:14px;font-weight:700;color:var(--ink);margin-right:auto;white-space:nowrap}
+#idFoot .pfRow1 .n b{color:var(--acc)}
+#idFoot .pfRow2,.pendFoot .pfRow2{display:flex;gap:8px;height:40px}
+#idFoot .pfRow1 button,.pendFoot .pfRow1 button{flex:none;width:84px;height:40px;min-height:40px;
+  padding:0;white-space:nowrap;border-radius:999px;font-size:13px;font-weight:700}
+#idFoot .pfRow2 button,.pendFoot .pfRow2 button{flex:1;min-width:0;height:40px;min-height:40px;
+  padding:0 8px;white-space:nowrap;overflow:hidden;border-radius:999px;font-size:13.5px}
 .pendFootSpacer{height:122px;flex:none}
 .pack .pfoot button{min-height:40px;border-radius:999px}
 .qseg button{border-radius:999px;min-height:40px}
@@ -4865,16 +4858,17 @@ function syncIdFoot(){
   const n=state.selected.size,onLib=state.screen==="idlib";
   f.classList.toggle("show",onLib);
   if(!onLib)return;
-  f.innerHTML=`<span class="n">已选 <b>${n}</b> 个</span>
-    <span class="ops">
-      <button id="idFootAll">全选</button>
-      <button id="idFootInv">反选</button>
-      <button id="idFootClear" ${n?"":"disabled"}>清空</button>
-      <button id="idFootCopy" ${n?"":"disabled"}>复制ID</button>
-      <button id="idFootSave" ${n?"":"disabled"}>保存名单</button>
-      ${state.tab.idlib==="我的库"?`<button id="idFootUnbind" ${n&&!pendingUnbindBatch?"":"disabled"}>解除绑定</button>`:""}
-    </span>
-    <button class="btn" id="idFootAdd" ${n?"":"disabled"}>加入未确认</button>`;
+  f.innerHTML=`<div class="pfRow1"><span class="n">已选 <b>${n}</b> 个</span>
+      <button class="miniBtn" id="idFootAll">全选</button>
+      <button class="miniBtn" id="idFootInv">反选</button>
+      <button class="miniBtn" id="idFootClear" ${n?"":"disabled"}>清空</button>
+    </div>
+    <div class="pfRow2">
+      <button class="btn ghost" id="idFootCopy" ${n?"":"disabled"}>复制ID</button>
+      <button class="btn ghost" id="idFootSave" ${n?"":"disabled"}>保存名单</button>
+      ${state.tab.idlib==="我的库"?`<button class="btn ghost" id="idFootUnbind" ${n&&!pendingUnbindBatch?"":"disabled"}>解除绑定</button>`:""}
+      <button class="btn" id="idFootAdd" ${n?"":"disabled"}>加入未确认</button>
+    </div>`;
   /* 只有一个全选:跨页全部。我的库=已入库全部(搜索过滤时
      过滤结果),其他页=当前列表全部,不再有两个全选打架 */
   const allIds=()=>currentIdApps().map(a=>a.bundleId).filter(Boolean);
@@ -5263,7 +5257,7 @@ function renderPending(){
             ?`原生只回了前 ${list.length} 个（共 ${PENDING_TOTAL} 个），先处理完前面的再刷新即可看到后面的。`
             :`第 ${list.length+1} 个起还没拉到本地，点「加载更多」继续拉；拉不到时先处理前面的，处理完刷新即可看到后面的。`}</p>`:""}
       <div class="pendFootSpacer"></div>
-      <div class="pendFoot">
+      <div class="pendFoot glass">
         <div class="pfRow1">
           <b>已选 ${n} 个</b>
           <button class="miniBtn" id="pendAll">${n>0&&n>=Math.min(PENDING_TOTAL!=null?PENDING_TOTAL:list.length,5000)?"取消全选":"全选"}</button>
@@ -5271,9 +5265,9 @@ function renderPending(){
           <button class="miniBtn" id="pendNone" ${n?"":"disabled"}>清空选择</button>
         </div>
         <div class="pfRow2">
-          <button class="btn" id="pendCommit" style="flex:1.2" ${n?"":"disabled"}>确认入库${n?`（${n}）`:""}</button>
-          <button class="btn ghost" id="pendDelete" style="flex:1;color:var(--danger)" ${n?"":"disabled"}>删除所选</button>
-          <button class="btn ghost" id="pendClear" style="flex:1;color:var(--danger)">清空全部</button>
+          <button class="btn" id="pendCommit" ${n?"":"disabled"}>确认入库${n?`（${n}）`:""}</button>
+          <button class="btn ghost" id="pendDelete" style="color:var(--danger)" ${n?"":"disabled"}>删除所选</button>
+          <button class="btn ghost" id="pendClear" style="color:var(--danger)">清空全部</button>
         </div>
       </div>`}`;
   $("#pendRefresh").onclick=openPending;
